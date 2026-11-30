@@ -61,6 +61,16 @@ Works out of the box inside WSL with Node 20+:
 
 ## Installation
 
+Install globally via **npm** or **pnpm**:
+
+```bash
+npm install -g @rogreyroom/skillctl
+# or
+pnpm add -g @rogreyroom/skillctl
+```
+
+Or build from source:
+
 ```bash
 git clone https://github.com/rogreyroom/skillctl.git
 cd skillctl

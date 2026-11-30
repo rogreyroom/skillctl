@@ -1,8 +1,11 @@
 {
-  "name": "skillctl",
+  "name": "@rogreyroom/skillctl",
   "version": "0.2.0",
   "description": "Manage global, per-project, and Raycast AI agent skills from a central library",
   "license": "MIT",
+  "publishConfig": {
+    "access": "public"
+  },
   "author": "Robert <git@adamczewski.me>",
   "repository": {
     "type": "git",
@@ -37,7 +40,8 @@
     "build": "tsc",
     "dev": "tsx src/cli.ts",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "prepublishOnly": "pnpm typecheck && pnpm build && pnpm test"
   },
   "engines": {
     "node": ">=20"
