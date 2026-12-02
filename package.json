@@ -9,7 +9,7 @@
   "author": "Robert <git@adamczewski.me>",
   "repository": {
     "type": "git",
-    "url": "https://github.com/rogreyroom/skillctl.git"
+    "url": "git+https://github.com/rogreyroom/skillctl.git"
   },
   "homepage": "https://github.com/rogreyroom/skillctl#readme",
   "bugs": {
@@ -34,7 +34,7 @@
     "LICENSE"
   ],
   "bin": {
-    "skillctl": "./dist/cli.js"
+    "skillctl": "dist/cli.js"
   },
   "scripts": {
     "build": "tsc",
