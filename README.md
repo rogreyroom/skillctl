@@ -145,7 +145,7 @@ Run `skillctl --help` or `skillctl <command> --help` for all flags.
 | `skillctl init` | Scan project, capture unknown local skills, suggest matches, and sync |
 | `skillctl add [skills...]` | Add skill(s) to current project (`--link` personal / `--copy` shared) |
 | `skillctl rm [skills...]` | Remove skill(s) from current project |
-| `skillctl sync` | Rebuild symlinks/copies from `.skillctl.json` and `.skillctl.local.json` (`--all` for all tracked projects; auto-inherits local manifest in git worktrees) |
+| `skillctl sync` | Rebuild symlinks/copies (`--all` for all tracked projects; `--from-packages` for `node_modules` bundled skills; `--gitignore` to manage `.gitignore` instead of `.git/info/exclude`) |
 | `skillctl list` (`ls`) | List all library skills (`-p, --project` to show only skills active in the current project) |
 | `skillctl new <name>` | Scaffold a new kebab-case skill with Raycast-valid `SKILL.md` frontmatter and optional match rules |
 | `skillctl edit [skill]` | Open a skill's `SKILL.md` in `$EDITOR` and validate frontmatter on save |

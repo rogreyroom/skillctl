@@ -1,4 +1,5 @@
 export type InstallMode = "link" | "copy";
+export type GitIgnoreTarget = "exclude" | "gitignore" | "none";
 
 export interface AppConfig {
   libraryPath: string;
@@ -40,6 +41,8 @@ export interface ProjectManifest {
   skills: Record<string, ProjectSkillEntry>;
   claude?: boolean;
   gitExclude?: boolean;
+  gitIgnore?: GitIgnoreTarget;
+  includePackageSkills?: boolean;
 }
 
 export interface SkillValidationIssue {

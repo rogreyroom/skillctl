@@ -5,6 +5,12 @@ All notable changes to `skillctl` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - 2026-12-02
+
+### Added
+- **Managed `.gitignore` mode (`--gitignore` / `gitIgnore: "gitignore"`)** — write the fenced `# >>> skillctl managed >>>` block to `.gitignore` instead of `.git/info/exclude` so teams can ignore only installed skills while keeping hand-written repo skills committed in the same `.agents/skills/` folder.
+- **Auto-discover `node_modules` package skills (`skillctl sync --from-packages`)** — detects skills shipped inside direct npm dependencies (`node_modules/<pkg>/skills/*/SKILL.md`), symlinks them without overwriting hand-written repo skills, and adds only those installed paths to the managed ignore block.
+
 ## [0.2.0] - 2026-11-26
 
 ### Added

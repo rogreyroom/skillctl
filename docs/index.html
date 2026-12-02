@@ -677,7 +677,7 @@
         <a href="#quickstart">Quickstart</a>
         <a href="#commands">Commands</a>
         <a href="#platforms">Environments</a>
-        <span class="status-pill">STATUS: <b>MISSION READY</b> · v0.2.0</span>
+        <span class="status-pill">STATUS: <b>MISSION READY</b> · v0.3.0</span>
       </nav>
       <a class="cta" href="https://github.com/rogreyroom/skillctl" target="_blank" rel="noreferrer">
         GITHUB ↗
@@ -705,7 +705,7 @@
             committed team copies, and switch Raycast context in one command.
           </p>
           <div class="ascii-box">
-            <div class="ascii-row"><span>SKILLCTL // CENTRAL SKILL OPS</span><b>v0.2.0 · MIT</b></div>
+            <div class="ascii-row"><span>SKILLCTL // CENTRAL SKILL OPS</span><b>v0.3.0 · MIT</b></div>
             <div class="ascii-row"><span>TARGETS</span><span>.agents/ · .claude/ · .gemini/ · raycast</span></div>
             <div class="ascii-row"><span>SECURITY</span><b>PATH-SAFE · 0 VULNS</b></div>
           </div>
@@ -974,7 +974,7 @@
       ["skillctl init", "Detect project stack, capture unknown local skills, and sync personal, shared, or mixed skills."],
       ["skillctl add [skills...|@group]", "Add skills or @group bundles to current project (--link personal / --copy shared)."],
       ["skillctl rm [skills...|@group]", "Remove skills or @group bundles from current project."],
-      ["skillctl sync [--all]", "Rebuild symlinks/copies (inherits .skillctl.local.json in fresh git worktrees; --all syncs all tracked projects)."],
+      ["skillctl sync [--all] [--from-packages] [--gitignore]", "Rebuild symlinks/copies, link skills bundled in node_modules packages, and manage .gitignore or .git/info/exclude blocks."],
       ["skillctl list [-p|--project]", "List library skills with status badges, or pass -p to verify only skills active in this project."],
       ["skillctl new <name>", "Scaffold a new kebab-case skill with Raycast-valid SKILL.md frontmatter and optional match rules."],
       ["skillctl edit [skill]", "Open a skill's SKILL.md in $EDITOR and validate frontmatter immediately on close."],

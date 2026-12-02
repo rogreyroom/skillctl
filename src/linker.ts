@@ -5,6 +5,7 @@ import {
   saveProjectLocalManifest,
   saveProjectManifest,
 } from "./config.js";
+import { discoverPackageSkills } from "./detect.js";
 import { computeDirHash } from "./library.js";
 import {
   getGlobalAgentsSkillsDir,
@@ -18,7 +19,12 @@ import {
   isSafeSkillSegment,
   resolveSafeChildPath,
 } from "./paths.js";
-import type { AppConfig, LibraryIndex, ProjectManifest } from "./types.js";
+import type {
+  AppConfig,
+  GitIgnoreTarget,
+  LibraryIndex,
+  ProjectManifest,
+} from "./types.js";
 
 const GIT_EXCLUDE_START = "# >>> skillctl managed >>>";
 const GIT_EXCLUDE_END = "# <<< skillctl managed <<<";
@@ -118,9 +124,15 @@ export async function copySkillDir(
   return computeDirHash(destDir);
 }
 
+export interface SyncProjectOptions {
+  gitIgnore?: GitIgnoreTarget;
+  fromPackages?: boolean;
+}
+
 export interface SyncResult {
   linked: string[];
   copied: string[];
+  fromPackages?: string[];
   removed: string[];
   missing: string[];
   skippedGlobal?: string[];
@@ -264,22 +276,26 @@ export async function resolveGitInfo(
   return null;
 }
 
-export async function syncGitExclude(
-  projectDir: string,
+async function writeManagedIgnoreFile(
+  filePath: string,
   patterns: string[],
+  createIfEmpty = false,
 ): Promise<boolean> {
-  const gitInfo = await resolveGitInfo(projectDir);
-  if (!gitInfo) return false;
-
-  const excludePath = path.join(gitInfo.commonGitDir, "info", "exclude");
-  await fs.mkdir(path.dirname(excludePath), { recursive: true });
-
   let existing = "";
+  let fileExisted = false;
   try {
-    existing = await fs.readFile(excludePath, "utf8");
+    existing = await fs.readFile(filePath, "utf8");
+    fileExisted = true;
   } catch {
     existing = "";
   }
+
+  const uniquePatterns = [...new Set(patterns)].sort();
+  if (!fileExisted && uniquePatterns.length === 0 && !createIfEmpty) {
+    return false;
+  }
+
+  await fs.mkdir(path.dirname(filePath), { recursive: true });
 
   const startIdx = existing.indexOf(GIT_EXCLUDE_START);
   const endIdx = existing.indexOf(GIT_EXCLUDE_END);
@@ -294,7 +310,6 @@ export async function syncGitExclude(
     base = existing.trimEnd();
   }
 
-  const uniquePatterns = [...new Set(patterns)].sort();
   let nextContent = base;
   if (uniquePatterns.length > 0) {
     const block = [
@@ -307,22 +322,47 @@ export async function syncGitExclude(
     nextContent += "\n";
   }
 
-  await fs.writeFile(excludePath, nextContent, "utf8");
+  await fs.writeFile(filePath, nextContent, "utf8");
   return true;
+}
+
+export async function syncGitExclude(
+  projectDir: string,
+  patterns: string[],
+): Promise<boolean> {
+  const gitInfo = await resolveGitInfo(projectDir);
+  if (!gitInfo) return false;
+  const excludePath = path.join(gitInfo.commonGitDir, "info", "exclude");
+  return writeManagedIgnoreFile(excludePath, patterns, true);
+}
+
+export async function syncGitIgnoreFile(
+  projectDir: string,
+  patterns: string[],
+): Promise<boolean> {
+  const gitignorePath = path.join(projectDir, ".gitignore");
+  return writeManagedIgnoreFile(gitignorePath, patterns, false);
 }
 
 export async function syncProject(
   projectDir: string,
   config: AppConfig,
   manifestOverride?: ProjectManifest,
+  options?: SyncProjectOptions,
 ): Promise<SyncResult> {
   const loaded = await loadMergedProjectManifest(projectDir);
-  const manifest = manifestOverride ?? loaded.merged;
-  if (!manifest) {
+  const manifest: ProjectManifest = manifestOverride ??
+    loaded.merged ?? { skills: {} };
+
+  const includePackages = Boolean(
+    options?.fromPackages ?? manifest.includePackageSkills,
+  );
+  if (!manifestOverride && !loaded.merged && !includePackages) {
     return { linked: [], copied: [], removed: [], missing: [] };
   }
 
   const librarySkillsDir = getLibrarySkillsDir(config.libraryPath);
+  const nodeModulesDir = path.join(projectDir, "node_modules");
   const useClaude = manifest.claude ?? config.agents.claude;
 
   const targets: Array<{ dir: string; relPrefix: string }> = [
@@ -336,17 +376,24 @@ export async function syncProject(
   }
 
   const desired = new Set(Object.keys(manifest.skills));
+  const pkgSkills = includePackages
+    ? await discoverPackageSkills(projectDir)
+    : [];
+  const pkgSkillNames = new Set(pkgSkills.map((p) => p.name));
+
   const linked = new Set<string>();
   const copied = new Set<string>();
+  const fromPackages = new Set<string>();
   const removed = new Set<string>();
   const missing = new Set<string>();
-  const gitExcludePatterns: string[] = [];
+  const skillIgnorePatterns: string[] = [];
+  const localOnlyExcludePatterns: string[] = [];
   let sharedDirty = false;
   let localDirty = false;
   let overrideDirty = false;
 
   if (await pathExists(getProjectLocalManifestPath(projectDir))) {
-    gitExcludePatterns.push(".skillctl.local.json");
+    localOnlyExcludePatterns.push(".skillctl.local.json");
   }
 
   for (const target of targets) {
@@ -383,22 +430,60 @@ export async function syncProject(
       } else {
         await ensureSymlink(sourceDir, destPath);
         linked.add(skillName);
-        gitExcludePatterns.push(`${target.relPrefix}/${skillName}`);
+        skillIgnorePatterns.push(`${target.relPrefix}/${skillName}`);
       }
     }
 
-    const stale = await cleanupStaleLibraryLinks(
+    // Link skills bundled inside installed node_modules packages (never overwriting repo/library skills)
+    for (const pkgSkill of pkgSkills) {
+      if (desired.has(pkgSkill.name)) continue;
+      const destPath = resolveSafeChildPath(target.dir, pkgSkill.name);
+      if (await pathExists(destPath)) {
+        const isExistingPkgLink = await isSymlinkToLibrary(
+          destPath,
+          nodeModulesDir,
+        );
+        if (!isExistingPkgLink) continue; // Keep hand-written repo skill untouched
+      }
+      await ensureSymlink(pkgSkill.sourcePath, destPath);
+      fromPackages.add(pkgSkill.name);
+      skillIgnorePatterns.push(`${target.relPrefix}/${pkgSkill.name}`);
+    }
+
+    const staleLib = await cleanupStaleLibraryLinks(
       target.dir,
       librarySkillsDir,
       desired,
     );
-    for (const s of stale) removed.add(s);
+    for (const s of staleLib) removed.add(s);
+
+    if (includePackages) {
+      const stalePkg = await cleanupStaleLibraryLinks(
+        target.dir,
+        nodeModulesDir,
+        pkgSkillNames,
+      );
+      for (const s of stalePkg) removed.add(s);
+    }
   }
 
-  if (manifest.gitExclude !== false) {
-    await syncGitExclude(projectDir, gitExcludePatterns);
+  const effectiveGitIgnore: GitIgnoreTarget =
+    options?.gitIgnore ??
+    manifest.gitIgnore ??
+    (manifest.gitExclude === false ? "none" : "exclude");
+
+  if (effectiveGitIgnore === "gitignore") {
+    await syncGitIgnoreFile(projectDir, skillIgnorePatterns);
+    await syncGitExclude(projectDir, localOnlyExcludePatterns);
+  } else if (effectiveGitIgnore === "exclude") {
+    await syncGitExclude(projectDir, [
+      ...localOnlyExcludePatterns,
+      ...skillIgnorePatterns,
+    ]);
+    await syncGitIgnoreFile(projectDir, []);
   } else {
     await syncGitExclude(projectDir, []);
+    await syncGitIgnoreFile(projectDir, []);
   }
 
   if (overrideDirty && manifestOverride) {
@@ -414,6 +499,9 @@ export async function syncProject(
   return {
     linked: [...linked].sort(),
     copied: [...copied].sort(),
+    ...(fromPackages.size > 0
+      ? { fromPackages: [...fromPackages].sort() }
+      : {}),
     removed: [...removed].sort(),
     missing: [...missing].sort(),
   };

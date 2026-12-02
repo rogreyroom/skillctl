@@ -700,4 +700,83 @@ describe("skillctl core", () => {
     });
     await expect(syncProject(projectDir, config)).rejects.toThrow(/unsafe skill name/i);
   });
+
+  it("supports managed .gitignore mode and links node_modules package skills without overwriting repo skills", async () => {
+    await writeSkill(libraryPath, "vitest", "vitest");
+
+    const config = createDefaultConfig();
+    config.libraryPath = libraryPath;
+
+    // Hand-written repo skill already in .agents/skills/my-repo-skill
+    const handWritten = path.join(projectDir, ".agents", "skills", "my-repo-skill");
+    await fs.mkdir(handWritten, { recursive: true });
+    await fs.writeFile(
+      path.join(handWritten, "SKILL.md"),
+      "---\nname: my-repo-skill\ndescription: Hand-written repo skill\n---\n# Keep me\n",
+      "utf8",
+    );
+
+    // Installed npm package shipping a bundled skill + one colliding with hand-written repo skill
+    await fs.writeFile(
+      path.join(projectDir, "package.json"),
+      JSON.stringify({ devDependencies: { "@rspack/core": "^1.0.0" } }),
+      "utf8",
+    );
+    const pkgSkillDir = path.join(
+      projectDir,
+      "node_modules",
+      "@rspack",
+      "core",
+      "skills",
+      "rspack-config",
+    );
+    await fs.mkdir(pkgSkillDir, { recursive: true });
+    await fs.writeFile(
+      path.join(pkgSkillDir, "SKILL.md"),
+      "---\nname: rspack-config\ndescription: Rspack skill\n---\n# Rspack\n",
+      "utf8",
+    );
+    const collidingPkgSkill = path.join(
+      projectDir,
+      "node_modules",
+      "@rspack",
+      "core",
+      "skills",
+      "my-repo-skill",
+    );
+    await fs.mkdir(collidingPkgSkill, { recursive: true });
+    await fs.writeFile(
+      path.join(collidingPkgSkill, "SKILL.md"),
+      "---\nname: my-repo-skill\ndescription: Should not overwrite\n---\n",
+      "utf8",
+    );
+
+    await saveProjectLocalManifest(projectDir, {
+      skills: { vitest: { mode: "link" } },
+      gitIgnore: "gitignore",
+      includePackageSkills: true,
+    });
+
+    const result = await syncProject(projectDir, config);
+    expect(result.linked).toEqual(["vitest"]);
+    expect(result.fromPackages).toEqual(["rspack-config"]);
+
+    // Hand-written repo skill must remain untouched (real dir, not symlink)
+    const handWrittenStat = await fs.lstat(handWritten);
+    expect(handWrittenStat.isSymbolicLink()).toBe(false);
+
+    // .gitignore should ignore ONLY installed skills (vitest + rspack-config), NOT my-repo-skill
+    const gitignore = await fs.readFile(path.join(projectDir, ".gitignore"), "utf8");
+    expect(gitignore).toContain(".agents/skills/vitest");
+    expect(gitignore).toContain(".agents/skills/rspack-config");
+    expect(gitignore).not.toContain("my-repo-skill");
+
+    // .skillctl.local.json stays in .git/info/exclude (never leaked into .gitignore)
+    expect(gitignore).not.toContain(".skillctl.local.json");
+    const exclude = await fs.readFile(
+      path.join(projectDir, ".git", "info", "exclude"),
+      "utf8",
+    );
+    expect(exclude).toContain(".skillctl.local.json");
+  });
 });

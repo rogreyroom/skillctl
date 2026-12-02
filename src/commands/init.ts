@@ -23,7 +23,11 @@ import {
   getProjectLocalManifestPath,
   getProjectManifestPath,
 } from "../paths.js";
-import type { InstallMode, ProjectManifest } from "../types.js";
+import type {
+  GitIgnoreTarget,
+  InstallMode,
+  ProjectManifest,
+} from "../types.js";
 
 export interface InitOptions {
   copy?: boolean;
@@ -345,18 +349,35 @@ export async function runInitCommand(options: InitOptions): Promise<void> {
   }
 
   const hasPersonal = [...skillModes.values()].includes("link");
-  let gitExclude = true;
+  let gitIgnore: GitIgnoreTarget = "exclude";
   if (hasPersonal) {
-    const excludeAnswer = await p.confirm({
-      message:
-        "Exclude personal skills & .skillctl.local.json via .git/info/exclude?",
-      initialValue: existing.merged?.gitExclude ?? true,
+    const ignoreChoice = await p.select({
+      message: "How should linked/installed skills be ignored by Git?",
+      options: [
+        {
+          value: "exclude",
+          label: ".git/info/exclude (personal)",
+          hint: "Local to your machine; never touches the repo's .gitignore",
+        },
+        {
+          value: "gitignore",
+          label: ".gitignore (team-shared managed block)",
+          hint: "Ignores only installed skill paths while keeping hand-written repo skills committed",
+        },
+        {
+          value: "none",
+          label: "None (manage ignore rules yourself)",
+        },
+      ],
+      initialValue:
+        existing.merged?.gitIgnore ??
+        (existing.merged?.gitExclude === false ? "none" : "exclude"),
     });
-    if (p.isCancel(excludeAnswer)) {
+    if (p.isCancel(ignoreChoice)) {
       p.cancel("Init cancelled.");
       return;
     }
-    gitExclude = Boolean(excludeAnswer);
+    gitIgnore = ignoreChoice as GitIgnoreTarget;
   }
 
   const claudeAnswer =
@@ -374,11 +395,13 @@ export async function runInitCommand(options: InitOptions): Promise<void> {
   const sharedManifest: ProjectManifest = {
     skills: {},
     claude: Boolean(claudeAnswer),
+    ...(gitIgnore === "gitignore" ? { gitIgnore } : {}),
   };
   const localManifest: ProjectManifest = {
     skills: {},
     claude: Boolean(claudeAnswer),
-    gitExclude,
+    gitExclude: gitIgnore !== "none",
+    gitIgnore,
   };
 
   for (const [skillName, mode] of skillModes) {

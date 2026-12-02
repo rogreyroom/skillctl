@@ -52,10 +52,10 @@ program
   .description(
     "Manage global, per-project, and Raycast AI agent skills from a central library",
   )
-  .version("0.2.0")
+  .version("0.3.0")
   .addHelpText(
     "beforeAll",
-    `\n${pc.cyan("◆")} ${pc.bold("skillctl")} ${pc.dim("v0.2.0")} ${pc.dim("— central AI agent skill manager")}\n`,
+    `\n${pc.cyan("◆")} ${pc.bold("skillctl")} ${pc.dim("v0.3.0")} ${pc.dim("— central AI agent skill manager")}\n`,
   );
 
 program
@@ -103,8 +103,10 @@ program
 
 program
   .command("sync")
-  .description("Rebuild project skill symlinks/copies from .skillctl.json and .skillctl.local.json")
+  .description("Rebuild project skill symlinks/copies from .skillctl.json, .skillctl.local.json, or node_modules")
   .option("-a, --all", "Sync all tracked projects")
+  .option("--from-packages", "Also link skills bundled inside installed node_modules packages")
+  .option("--gitignore", "Write managed ignore block to .gitignore instead of .git/info/exclude")
   .option("--dir <path>", "Target project directory")
   .action(runProjectSyncCommand);
 

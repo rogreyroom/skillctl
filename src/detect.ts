@@ -1,6 +1,76 @@
 import fs from "node:fs/promises";
 import path from "node:path";
+import { isSafeSkillSegment } from "./paths.js";
 import type { DetectionMatch, LibraryIndex } from "./types.js";
+
+export interface PackageBundledSkill {
+  name: string;
+  packageName: string;
+  sourcePath: string;
+}
+
+export async function discoverPackageSkills(
+  projectDir: string,
+): Promise<PackageBundledSkill[]> {
+  const pkg = await readJsonSafe(path.join(projectDir, "package.json"));
+  if (!pkg) return [];
+
+  const depNames = new Set<string>();
+  for (const field of [
+    "dependencies",
+    "devDependencies",
+    "peerDependencies",
+    "optionalDependencies",
+  ]) {
+    const group = pkg[field];
+    if (group && typeof group === "object") {
+      for (const dep of Object.keys(group as Record<string, unknown>)) {
+        depNames.add(dep);
+      }
+    }
+  }
+
+  const found = new Map<string, PackageBundledSkill>();
+  const nodeModulesDir = path.join(projectDir, "node_modules");
+
+  for (const dep of [...depNames].sort()) {
+    const pkgRoot = path.join(nodeModulesDir, ...dep.split("/"));
+    const candidateRoots = [
+      path.join(pkgRoot, "skills"),
+      path.join(pkgRoot, ".agents", "skills"),
+    ];
+
+    for (const root of candidateRoots) {
+      let entries;
+      try {
+        entries = await fs.readdir(root, { withFileTypes: true });
+      } catch {
+        continue;
+      }
+
+      for (const entry of entries) {
+        if (!isSafeSkillSegment(entry.name)) continue;
+        const skillDir = path.join(root, entry.name);
+        try {
+          const stat = await fs.stat(skillDir);
+          if (!stat.isDirectory()) continue;
+          await fs.access(path.join(skillDir, "SKILL.md"));
+        } catch {
+          continue;
+        }
+        if (!found.has(entry.name)) {
+          found.set(entry.name, {
+            name: entry.name,
+            packageName: dep,
+            sourcePath: skillDir,
+          });
+        }
+      }
+    }
+  }
+
+  return [...found.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
 
 export interface ProjectFacts {
   deps: Set<string>;

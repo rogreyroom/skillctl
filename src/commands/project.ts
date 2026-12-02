@@ -243,8 +243,14 @@ export async function runProjectRmCommand(
 export async function runProjectSyncCommand(options: {
   dir?: string;
   all?: boolean;
+  gitignore?: boolean;
+  fromPackages?: boolean;
 }): Promise<void> {
   const config = await loadConfig();
+  const syncOpts = {
+    ...(options.gitignore ? { gitIgnore: "gitignore" as const } : {}),
+    ...(options.fromPackages ? { fromPackages: true } : {}),
+  };
 
   if (options.all) {
     if (config.trackedProjects.length === 0) {
@@ -258,11 +264,14 @@ export async function runProjectSyncCommand(options: {
         continue;
       }
       const { merged } = await loadMergedProjectManifest(dir);
-      if (!merged) continue;
-      const result = await syncProject(dir, config);
+      if (!merged && !options.fromPackages) continue;
+      const result = await syncProject(dir, config, undefined, syncOpts);
       syncedCount++;
+      const pkgPart = result.fromPackages?.length
+        ? `, ${result.fromPackages.length} from packages`
+        : "";
       console.log(
-        `${pc.green("✓")} ${pc.bold(path.basename(dir))} ${pc.dim(`(${dir})`)}: ${result.linked.length} linked, ${result.copied.length} copied, ${result.removed.length} removed`,
+        `${pc.green("✓")} ${pc.bold(path.basename(dir))} ${pc.dim(`(${dir})`)}: ${result.linked.length} linked, ${result.copied.length} copied${pkgPart}, ${result.removed.length} removed`,
       );
     }
     console.log(pc.cyan(`Synced ${syncedCount} tracked project(s).`));
@@ -291,21 +300,24 @@ export async function runProjectSyncCommand(options: {
     }
   }
 
-  if (!existing.merged) {
+  if (!existing.merged && !options.fromPackages) {
     console.log(
       pc.yellow(
-        `No .skillctl.json or .skillctl.local.json found in ${projectDir}. Run \`skillctl init\` first.`,
+        `No .skillctl.json or .skillctl.local.json found in ${projectDir}. Run \`skillctl init\` or pass \`--from-packages\`.`,
       ),
     );
     return;
   }
 
   await trackProject(config, projectDir);
-  const result = await syncProject(projectDir, config);
+  const result = await syncProject(projectDir, config, undefined, syncOpts);
 
+  const pkgPart = result.fromPackages?.length
+    ? `, ${result.fromPackages.length} from packages (${result.fromPackages.join(", ")})`
+    : "";
   console.log(
     pc.green(
-      `Synced project: ${result.linked.length} linked, ${result.copied.length} copied, ${result.removed.length} removed.`,
+      `Synced project: ${result.linked.length} linked, ${result.copied.length} copied${pkgPart}, ${result.removed.length} removed.`,
     ),
   );
   if (result.missing.length > 0) {

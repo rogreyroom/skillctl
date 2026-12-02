@@ -108,6 +108,8 @@ async function readManifestFile(
       skills: parsed.skills ?? {},
       claude: parsed.claude,
       gitExclude: parsed.gitExclude,
+      gitIgnore: parsed.gitIgnore,
+      includePackageSkills: parsed.includePackageSkills,
     };
   } catch {
     return null;
@@ -127,6 +129,12 @@ async function writeManifestFile(
     ...(manifest.claude !== undefined ? { claude: manifest.claude } : {}),
     ...(manifest.gitExclude !== undefined
       ? { gitExclude: manifest.gitExclude }
+      : {}),
+    ...(manifest.gitIgnore !== undefined
+      ? { gitIgnore: manifest.gitIgnore }
+      : {}),
+    ...(manifest.includePackageSkills !== undefined
+      ? { includePackageSkills: manifest.includePackageSkills }
       : {}),
   };
   await fs.writeFile(
@@ -194,6 +202,9 @@ export async function loadMergedProjectManifest(
     },
     claude: local?.claude ?? shared?.claude,
     gitExclude: local?.gitExclude ?? shared?.gitExclude,
+    gitIgnore: shared?.gitIgnore ?? local?.gitIgnore,
+    includePackageSkills:
+      local?.includePackageSkills ?? shared?.includePackageSkills,
   };
 
   return { shared, local, merged };
