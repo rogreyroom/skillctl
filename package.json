@@ -46,6 +46,7 @@
   "engines": {
     "node": ">=20"
   },
+  "packageManager": "pnpm@12.3.4",
   "dependencies": {
     "@clack/prompts": "^0.10.1",
     "commander": "^13.1.0",
