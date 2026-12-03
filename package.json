@@ -41,6 +41,7 @@
     "dev": "tsx src/cli.ts",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
+    "release": "node scripts/release.mjs",
     "prepublishOnly": "pnpm typecheck && pnpm build && pnpm test"
   },
   "engines": {
