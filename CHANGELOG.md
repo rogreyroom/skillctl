@@ -5,6 +5,15 @@ All notable changes to `skillctl` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] - 2026-12-03
+
+### Added
+- **Selective `skillctl install`** — supports `--select` (interactive picker), `--skill <name>` filter, and GitHub subfolder URLs (`https://github.com/owner/repo/tree/<branch>/<subpath>`).
+- **`skillctl diff [skill]` & `skillctl promote [skill]`** — compare copied (`--copy`) project skills against the central library and promote project improvements back up to the library.
+- **Zero-friction first run** — `skillctl init` guides unconfigured users through first-time setup automatically, and `ensureLibraryScaffold` seeds `index.yaml` with common starter stack rules (Vitest, Nuxt, Next, React, Tailwind, Playwright, Drizzle, Laravel, Rust, Python).
+- **`skillctl library sync [--push]`** — pulls latest library commits (`git pull --rebase --autostash`), optionally pushes, and re-syncs global & Raycast skills in one command.
+- **Machine-readable `--json` output** on `status`, `list`, and `doctor` for CI pipelines and scripting.
+
 ## [0.3.0] - 2026-12-02
 
 ### Added

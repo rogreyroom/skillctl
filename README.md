@@ -141,23 +141,26 @@ Run `skillctl --help` or `skillctl <command> --help` for all flags.
 | Command | Description |
 |---|---|
 | `skillctl setup` | Configure library path, toggle Claude Code & Antigravity targets, and migrate existing skills |
-| `skillctl status` | Show library path, enabled targets, global/project skill counts, worktree state, and Raycast bridge |
-| `skillctl init` | Scan project, capture unknown local skills, suggest matches, and sync |
+| `skillctl status [--json]` | Show library path, enabled targets, global/project skill counts, worktree state, and Raycast bridge |
+| `skillctl init` | Scan project, capture unknown local skills, suggest matches, and sync (auto-runs setup on first run) |
 | `skillctl add [skills...]` | Add skill(s) to current project (`--link` personal / `--copy` shared) |
 | `skillctl rm [skills...]` | Remove skill(s) from current project |
 | `skillctl sync` | Rebuild symlinks/copies (`--all` for all tracked projects; `--from-packages` for `node_modules` bundled skills; `--gitignore` to manage `.gitignore` instead of `.git/info/exclude`) |
-| `skillctl list` (`ls`) | List all library skills (`-p, --project` to show only skills active in the current project) |
+| `skillctl diff [skill]` | Compare copied (`--copy`) project skills against your central library |
+| `skillctl promote [skill]` | Push improvements from copied (`--copy`) project skills back up to your library |
+| `skillctl list` (`ls`) | List all library skills (`-p, --project` for current project only; `--json` for scripting) |
 | `skillctl new <name>` | Scaffold a new kebab-case skill with Raycast-valid `SKILL.md` frontmatter and optional match rules |
 | `skillctl edit [skill]` | Open a skill's `SKILL.md` in `$EDITOR` and validate frontmatter on save |
 | `skillctl search <query>` | Search library skills by name, description, `@group`, or match rules |
 | `skillctl info <skill>` | Show metadata, rules, upstream source, and tracked project usage for a skill |
 | `skillctl group list\|add\|rm` | Create and manage `@group` bundles in `index.yaml` |
+| `skillctl library sync [--push]` | Pull (and optionally push) your git-backed library repo and re-sync global & Raycast links |
 | `skillctl global list\|add\|rm\|sync` | Manage global skills in `~/.agents/skills` (plus `~/.claude/skills` and `~/.gemini/config/skills` if enabled) |
 | `skillctl raycast use\|clear\|add\|rm\|status` | Switch active project or pin skills in `~/.config/raycast/skills` (macOS) |
-| `skillctl install <source>` | Import skill(s) from GitHub (`owner/repo`, git URL) or a local folder into library (records upstream `source`) |
+| `skillctl install <source>` | Import skill(s) from GitHub (`owner/repo`, subfolder tree URL, git URL) or local folder (`--select`, `--skill <name>`) |
 | `skillctl update [skills...]` | Re-pull installed skill(s) from their recorded upstream source in `index.yaml` |
 | `skillctl migrate` | Import existing skills from `~/.agents/skills`, `~/.claude/skills`, `~/.cursor/skills`, `~/.codegpt/skills` |
-| `skillctl doctor [--fix]` | Check/repair broken symlinks, duplicates, legacy `~/.cursor/skills` copies, invalid `SKILL.md`, and copy drift |
+| `skillctl doctor [--fix] [--json]` | Check/repair broken symlinks, duplicates, legacy `~/.cursor/skills` copies, invalid `SKILL.md`, and copy drift |
 | `skillctl completion <zsh\|bash\|fish>` | Print dynamic shell autocompletion script for subcommands, skills, and `@groups` |
 
 ## Library Layout & `index.yaml`

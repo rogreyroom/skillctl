@@ -7,10 +7,55 @@ import { badge, icons, sectionHeader } from "../ui.js";
 export async function runDoctorCommand(options: {
   fix?: boolean;
   dir?: string;
+  json?: boolean;
 }): Promise<void> {
   const projectDir = path.resolve(options.dir ?? process.cwd());
   const config = await loadConfig();
   const issues = await runDoctor(config, projectDir);
+
+  if (options.json) {
+    let fixedCount = 0;
+    const serialized = [];
+    for (const issue of issues) {
+      let fixed = false;
+      if (options.fix && issue.fixable && issue.fix) {
+        await issue.fix();
+        fixed = true;
+        fixedCount++;
+      }
+      serialized.push({
+        severity: issue.severity,
+        scope: issue.scope,
+        code: issue.code,
+        message: issue.message,
+        fixable: issue.fixable,
+        fixed,
+      });
+    }
+    const errorCount = serialized.filter(
+      (i) => i.severity === "error" && !i.fixed,
+    ).length;
+    const warnCount = serialized.filter(
+      (i) => i.severity === "warn" && !i.fixed,
+    ).length;
+    console.log(
+      JSON.stringify(
+        {
+          healthy: errorCount === 0 && warnCount === 0,
+          fixedCount,
+          errorCount,
+          warnCount,
+          issues: serialized,
+        },
+        null,
+        2,
+      ),
+    );
+    if (errorCount > 0) {
+      process.exitCode = 1;
+    }
+    return;
+  }
 
   console.log(sectionHeader("skillctl doctor", projectDir));
 

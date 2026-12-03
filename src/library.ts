@@ -74,7 +74,43 @@ export async function ensureLibraryScaffold(
 # Skills listed under "global" are linked into ~/.agents/skills/
 # Rules under "skills" are used by \`skillctl init\` to suggest matching skills per project.
 global: []
-skills: {}
+skills:
+  vitest:
+    match:
+      deps: [vitest]
+      files: [vitest.config.*]
+  nuxt:
+    match:
+      deps: [nuxt]
+      files: [nuxt.config.*]
+  nextjs:
+    match:
+      deps: [next]
+      files: [next.config.*]
+  react:
+    match:
+      deps: [react]
+  tailwind:
+    match:
+      deps: [tailwindcss]
+      files: [tailwind.config.*]
+  playwright:
+    match:
+      deps: ["@playwright/test", playwright]
+      files: [playwright.config.*]
+  drizzle:
+    match:
+      deps: [drizzle-orm, drizzle-kit]
+      files: [drizzle.config.*]
+  laravel:
+    match:
+      files: [composer.json, artisan]
+  rust:
+    match:
+      files: [Cargo.toml]
+  python:
+    match:
+      files: [pyproject.toml, requirements.txt]
 `;
     await fs.writeFile(indexPath, starter, "utf8");
   }

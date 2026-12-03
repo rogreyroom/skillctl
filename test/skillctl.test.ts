@@ -3,8 +3,10 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { generateCompletionScript } from "../src/commands/completion.js";
+import { runDoctorCommand } from "../src/commands/doctor.js";
 import { runGroupAddCommand, runGroupRmCommand } from "../src/commands/group.js";
 import {
+  parseGitSource,
   runInstallCommand,
   runUpdateCommand,
 } from "../src/commands/install.js";
@@ -17,6 +19,8 @@ import {
   runListCommand,
   runProjectSyncCommand,
 } from "../src/commands/project.js";
+import { runStatusCommand } from "../src/commands/status.js";
+import { runPromoteCommand } from "../src/commands/sync-loop.js";
 import {
   createDefaultConfig,
   loadMergedProjectManifest,
@@ -778,5 +782,115 @@ describe("skillctl core", () => {
       "utf8",
     );
     expect(exclude).toContain(".skillctl.local.json");
+  });
+
+  it("parses GitHub tree URLs safely and installs only --skill filtered skills", async () => {
+    expect(
+      parseGitSource("https://github.com/antfu/skills/tree/main/skills/vitest"),
+    ).toEqual({
+      repoUrl: "https://github.com/antfu/skills.git",
+      branch: "main",
+      subpath: "skills/vitest",
+    });
+    expect(
+      parseGitSource("https://github.com/evil/repo/tree/main/../../etc"),
+    ).toBeNull();
+
+    const config = createDefaultConfig();
+    config.libraryPath = libraryPath;
+    await saveConfig(config);
+
+    const multiRepo = path.join(tmpHome, "multi-repo");
+    for (const name of ["alpha-skill", "beta-skill"]) {
+      const dir = path.join(multiRepo, "skills", name);
+      await fs.mkdir(dir, { recursive: true });
+      await fs.writeFile(
+        path.join(dir, "SKILL.md"),
+        `---\nname: ${name}\ndescription: ${name}\n---\n`,
+        "utf8",
+      );
+    }
+
+    await runInstallCommand(multiRepo, { skill: ["beta-skill"] });
+    const installed = (await listLibrarySkills(libraryPath)).map((s) => s.name);
+    expect(installed).toEqual(["beta-skill"]);
+  });
+
+  it("promotes edits from copied project skills back up to the central library", async () => {
+    await writeSkill(libraryPath, "team-skill", "team-skill", "Use for team", "v1\n");
+
+    const config = createDefaultConfig();
+    config.libraryPath = libraryPath;
+    await saveConfig(config);
+
+    await saveProjectManifest(projectDir, {
+      skills: { "team-skill": { mode: "copy" } },
+    });
+    await syncProject(projectDir, config);
+
+    // Edit project copy locally
+    const projSkillMd = path.join(
+      getProjectAgentsSkillsDir(projectDir),
+      "team-skill",
+      "SKILL.md",
+    );
+    await fs.writeFile(
+      projSkillMd,
+      "---\nname: team-skill\ndescription: Use for team\n---\n\nv2 improved in repo\n",
+      "utf8",
+    );
+
+    await runPromoteCommand("team-skill", { dir: projectDir });
+
+    const libMd = await fs.readFile(
+      path.join(getLibrarySkillsDir(libraryPath), "team-skill", "SKILL.md"),
+      "utf8",
+    );
+    expect(libMd).toContain("v2 improved in repo");
+
+    // Doctor should now see zero drift
+    const issues = await runDoctor(config, projectDir);
+    expect(issues.filter((i) => i.code === "copied-skill-drift")).toEqual([]);
+  });
+
+  it("outputs valid JSON for status, list, and doctor with --json", async () => {
+    await writeSkill(libraryPath, "vitest", "vitest");
+    const config = createDefaultConfig();
+    config.libraryPath = libraryPath;
+    await saveConfig(config);
+    await saveLibraryIndex(libraryPath, { global: ["vitest"], skills: {} });
+
+    const captureJson = async (fn: () => Promise<void>) => {
+      const chunks: string[] = [];
+      const spy = vi
+        .spyOn(console, "log")
+        .mockImplementation((...args: unknown[]) => {
+          chunks.push(args.map(String).join(" "));
+        });
+      try {
+        await fn();
+      } finally {
+        spy.mockRestore();
+      }
+      return JSON.parse(chunks.join("\n"));
+    };
+
+    const statusJson = await captureJson(() =>
+      runStatusCommand({ dir: projectDir, json: true }),
+    );
+    expect(statusJson.libraryCount).toBe(1);
+    expect(statusJson.global).toEqual(["vitest"]);
+
+    const listJson = await captureJson(() =>
+      runListCommand({ dir: projectDir, json: true }),
+    );
+    expect(listJson.skills[0].name).toBe("vitest");
+    expect(listJson.skills[0].global).toBe(true);
+
+    const doctorJson = await captureJson(() =>
+      runDoctorCommand({ dir: projectDir, json: true }),
+    );
+    expect(doctorJson.healthy).toBe(true);
+    expect(doctorJson.errorCount).toBe(0);
   });
 });

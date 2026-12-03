@@ -330,6 +330,7 @@ export async function runProjectSyncCommand(options: {
 export async function runListCommand(options: {
   dir?: string;
   project?: boolean;
+  json?: boolean;
 }): Promise<void> {
   const projectDir = path.resolve(options.dir ?? process.cwd());
   const config = await loadConfig();
@@ -346,6 +347,46 @@ export async function runListCommand(options: {
   const sharedSkills = existing.shared?.skills ?? {};
   const localSkills = existing.local?.skills ?? {};
   const raycastPinned = new Set(config.raycast.pinned);
+
+  if (options.json) {
+    const projectSkillNames = [
+      ...new Set([...Object.keys(sharedSkills), ...Object.keys(localSkills)]),
+    ].sort();
+    const names = options.project
+      ? [...new Set([...projectSkillNames, ...index.global])].sort()
+      : librarySkills.map((s) => s.name);
+
+    const skills = names.map((name) => {
+      const meta = libraryByName.get(name);
+      return {
+        name,
+        description: meta?.description ?? null,
+        global: globalSet.has(name),
+        repo: sharedSkills[name]?.mode ?? null,
+        local: localSkills[name]?.mode ?? null,
+        raycastPinned: raycastPinned.has(name),
+        issues: meta?.issues.length ?? 0,
+      };
+    });
+
+    console.log(
+      JSON.stringify(
+        {
+          libraryPath: config.libraryPath,
+          projectDir,
+          skills,
+          unmanaged: unmanaged.map((u) => ({
+            name: u.name,
+            path: u.relativeSource,
+            description: u.info.description ?? null,
+          })),
+        },
+        null,
+        2,
+      ),
+    );
+    return;
+  }
 
   if (options.project) {
     const projectSkillNames = [

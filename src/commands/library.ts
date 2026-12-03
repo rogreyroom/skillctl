@@ -1,6 +1,7 @@
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { promisify } from "node:util";
 import * as p from "@clack/prompts";
 import pc from "picocolors";
 import { loadConfig, loadMergedProjectManifest } from "../config.js";
@@ -12,7 +13,9 @@ import {
   loadLibraryIndex,
   saveLibraryIndex,
 } from "../library.js";
-import { pathExists, syncGlobal } from "../linker.js";
+import { pathExists, resolveGitInfo, syncGlobal, syncRaycast } from "../linker.js";
+
+const execFileAsync = promisify(execFile);
 import { getLibrarySkillsDir } from "../paths.js";
 import {
   badge,
@@ -339,4 +342,59 @@ export async function runEditCommand(skillName?: string): Promise<void> {
     }
     process.exitCode = 1;
   }
+}
+
+export async function runLibrarySyncCommand(options: {
+  push?: boolean;
+}): Promise<void> {
+  const config = await loadConfig();
+  const gitInfo = await resolveGitInfo(config.libraryPath);
+
+  if (!gitInfo) {
+    console.error(
+      pc.red(
+        `Library at ${config.libraryPath} is not a git repository. Initialize git there first to use \`skillctl library sync\`.`,
+      ),
+    );
+    process.exitCode = 1;
+    return;
+  }
+
+  console.log(pc.dim(`Pulling latest changes in ${config.libraryPath}...`));
+  try {
+    const { stdout } = await execFileAsync(
+      "git",
+      ["pull", "--rebase", "--autostash"],
+      { cwd: config.libraryPath },
+    );
+    if (stdout.trim()) {
+      console.log(pc.dim(stdout.trim()));
+    }
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.error(pc.red(`git pull failed: ${msg}`));
+    process.exitCode = 1;
+    return;
+  }
+
+  if (options.push) {
+    console.log(pc.dim(`Pushing changes in ${config.libraryPath}...`));
+    try {
+      await execFileAsync("git", ["push"], { cwd: config.libraryPath });
+      console.log(`${icons.ok} ${pc.green("Pushed library commits.")}`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.error(pc.red(`git push failed: ${msg}`));
+      process.exitCode = 1;
+      return;
+    }
+  }
+
+  const index = await loadLibraryIndex(config.libraryPath);
+  const globalRes = await syncGlobal(config, index);
+  await syncRaycast(config, index);
+
+  console.log(
+    `${icons.ok} ${pc.green(`Library synced (${globalRes.linked.length} global skill(s) linked, ${globalRes.removed.length} removed).`)}`,
+  );
 }

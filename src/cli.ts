@@ -26,6 +26,7 @@ import {
 import {
   runEditCommand,
   runInfoCommand,
+  runLibrarySyncCommand,
   runNewSkillCommand,
   runSearchCommand,
 } from "./commands/library.js";
@@ -44,6 +45,7 @@ import {
 } from "./commands/raycast.js";
 import { runSetupCommand } from "./commands/setup.js";
 import { runStatusCommand } from "./commands/status.js";
+import { runDiffCommand, runPromoteCommand } from "./commands/sync-loop.js";
 
 const program = new Command();
 
@@ -52,10 +54,10 @@ program
   .description(
     "Manage global, per-project, and Raycast AI agent skills from a central library",
   )
-  .version("0.3.0")
+  .version("0.4.0")
   .addHelpText(
     "beforeAll",
-    `\n${pc.cyan("◆")} ${pc.bold("skillctl")} ${pc.dim("v0.3.0")} ${pc.dim("— central AI agent skill manager")}\n`,
+    `\n${pc.cyan("◆")} ${pc.bold("skillctl")} ${pc.dim("v0.4.0")} ${pc.dim("— central AI agent skill manager")}\n`,
   );
 
 program
@@ -73,6 +75,7 @@ program
   .command("status")
   .description("Show library path, enabled targets, global/project counts, and Raycast state")
   .option("--dir <path>", "Target project directory")
+  .option("--json", "Output machine-readable JSON")
   .action(runStatusCommand);
 
 program
@@ -160,7 +163,20 @@ program
   .description("List library skills or only skills active in the current project (-p)")
   .option("-p, --project", "Show only skills active in the current project (plus unmanaged & global)")
   .option("--dir <path>", "Target project directory")
+  .option("--json", "Output machine-readable JSON")
   .action(runListCommand);
+
+program
+  .command("diff [skill]")
+  .description("Compare copied (--copy) project skill(s) against your central library")
+  .option("--dir <path>", "Target project directory")
+  .action(runDiffCommand);
+
+program
+  .command("promote [skill]")
+  .description("Push improvements from copied (--copy) project skill(s) back up to your library")
+  .option("--dir <path>", "Target project directory")
+  .action(runPromoteCommand);
 
 const globalCmd = program
   .command("global")
@@ -222,9 +238,26 @@ raycastCmd
 
 program
   .command("install <source>")
-  .description("Import skill(s) from a git repo (owner/repo or URL) or local folder into library")
+  .description("Import skill(s) from GitHub (owner/repo, tree URL, git URL) or local folder into library")
   .option("--overwrite", "Overwrite existing skills with the same name")
+  .option("--select", "Interactively pick which skills to install from a multi-skill repo")
+  .option(
+    "-s, --skill <name>",
+    "Install only specific skill name(s) (repeatable or comma-separated)",
+    (val: string, prev: string[]) => [...prev, val],
+    [] as string[],
+  )
   .action(runInstallCommand);
+
+const libraryCmd = program
+  .command("library")
+  .description("Manage your central git-backed skill library");
+
+libraryCmd
+  .command("sync")
+  .description("Pull latest library commits (git pull --rebase) and re-sync global & Raycast skills")
+  .option("--push", "Also push local library commits to origin")
+  .action(runLibrarySyncCommand);
 
 program
   .command("update [skills...]")
@@ -242,6 +275,7 @@ program
   .description("Check for broken symlinks, duplicates, invalid SKILL.md files, and copy drift")
   .option("--fix", "Automatically repair fixable issues")
   .option("--dir <path>", "Target project directory")
+  .option("--json", "Output machine-readable JSON (useful for CI)")
   .action(runDoctorCommand);
 
 program

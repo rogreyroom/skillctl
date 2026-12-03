@@ -3,6 +3,7 @@ import path from "node:path";
 import * as p from "@clack/prompts";
 import pc from "picocolors";
 import {
+  configExists,
   loadConfig,
   loadMergedProjectManifest,
   removeManifestIfEmpty,
@@ -10,6 +11,7 @@ import {
   saveProjectManifest,
   trackProject,
 } from "../config.js";
+import { runSetupCommand } from "./setup.js";
 import { detectProjectSkills } from "../detect.js";
 import { findGlobalDuplicates } from "../duplicates.js";
 import {
@@ -39,6 +41,23 @@ export interface InitOptions {
 
 export async function runInitCommand(options: InitOptions): Promise<void> {
   const projectDir = path.resolve(options.dir ?? process.cwd());
+
+  // Zero-friction first run: guide new users through setup automatically
+  if (!options.yes && !(await configExists())) {
+    const runSetup = await p.confirm({
+      message:
+        "skillctl isn't configured yet. Run first-time setup now?",
+      initialValue: true,
+    });
+    if (p.isCancel(runSetup)) {
+      p.cancel("Init cancelled.");
+      return;
+    }
+    if (runSetup) {
+      await runSetupCommand({});
+    }
+  }
+
   const config = await loadConfig();
   const index = await loadLibraryIndex(config.libraryPath);
   const existing = await loadMergedProjectManifest(projectDir);

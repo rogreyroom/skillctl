@@ -11,6 +11,7 @@ import { badge, renderCard } from "../ui.js";
 
 export async function runStatusCommand(options: {
   dir?: string;
+  json?: boolean;
 }): Promise<void> {
   const projectDir = path.resolve(options.dir ?? process.cwd());
   const config = await loadConfig();
@@ -23,13 +24,37 @@ export async function runStatusCommand(options: {
   );
   const gitInfo = await resolveGitInfo(projectDir);
 
+  const repoCount = Object.keys(existing.shared?.skills ?? {}).length;
+  const localCount = Object.keys(existing.local?.skills ?? {}).length;
+
+  if (options.json) {
+    const payload = {
+      libraryPath: config.libraryPath,
+      libraryCount: librarySkills.length,
+      targets: {
+        agents: true,
+        claude: config.agents.claude,
+        antigravity: config.agents.antigravity,
+      },
+      global: index.global,
+      project: {
+        dir: projectDir,
+        name: path.basename(projectDir),
+        isWorktree: Boolean(gitInfo?.isWorktree),
+        repoCount,
+        localCount,
+        unmanagedCount: unmanaged.length,
+      },
+      raycast: config.raycast,
+    };
+    console.log(JSON.stringify(payload, null, 2));
+    return;
+  }
+
   const enabledTargets = [pc.cyan("~/.agents/skills")];
   if (config.agents.claude) enabledTargets.push(pc.cyan("~/.claude/skills"));
   if (config.agents.antigravity)
     enabledTargets.push(pc.cyan("~/.gemini/config/skills"));
-
-  const repoCount = Object.keys(existing.shared?.skills ?? {}).length;
-  const localCount = Object.keys(existing.local?.skills ?? {}).length;
 
   const projectValue =
     `${pc.bold(path.basename(projectDir))} ${pc.dim(`(${projectDir})`)}` +

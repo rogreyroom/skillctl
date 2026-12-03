@@ -677,7 +677,7 @@
         <a href="#quickstart">Quickstart</a>
         <a href="#commands">Commands</a>
         <a href="#platforms">Environments</a>
-        <span class="status-pill">STATUS: <b>MISSION READY</b> · v0.3.0</span>
+        <span class="status-pill">STATUS: <b>MISSION READY</b> · v0.4.0</span>
       </nav>
       <a class="cta" href="https://github.com/rogreyroom/skillctl" target="_blank" rel="noreferrer">
         GITHUB ↗
@@ -705,7 +705,7 @@
             committed team copies, and switch Raycast context in one command.
           </p>
           <div class="ascii-box">
-            <div class="ascii-row"><span>SKILLCTL // CENTRAL SKILL OPS</span><b>v0.3.0 · MIT</b></div>
+            <div class="ascii-row"><span>SKILLCTL // CENTRAL SKILL OPS</span><b>v0.4.0 · MIT</b></div>
             <div class="ascii-row"><span>TARGETS</span><span>.agents/ · .claude/ · .gemini/ · raycast</span></div>
             <div class="ascii-row"><span>SECURITY</span><b>PATH-SAFE · 0 VULNS</b></div>
           </div>
@@ -970,21 +970,23 @@
 
     const COMMANDS = [
       ["skillctl setup", "Configure library path, toggle Antigravity & Claude Code targets, and migrate existing skills."],
-      ["skillctl status", "Show library path, enabled global targets, project skill counts, worktree state, and Raycast bridge."],
+      ["skillctl status [--json]", "Show library path, enabled global targets, project skill counts, worktree state, and Raycast bridge."],
       ["skillctl init", "Detect project stack, capture unknown local skills, and sync personal, shared, or mixed skills."],
       ["skillctl add [skills...|@group]", "Add skills or @group bundles to current project (--link personal / --copy shared)."],
       ["skillctl rm [skills...|@group]", "Remove skills or @group bundles from current project."],
       ["skillctl sync [--all] [--from-packages] [--gitignore]", "Rebuild symlinks/copies, link skills bundled in node_modules packages, and manage .gitignore or .git/info/exclude blocks."],
-      ["skillctl list [-p|--project]", "List library skills with status badges, or pass -p to verify only skills active in this project."],
+      ["skillctl diff / promote [skill]", "Compare copied (--copy) project skills against your library and push improvements back up."],
+      ["skillctl list [-p|--project] [--json]", "List library skills with status badges, or pass -p to verify only skills active in this project."],
       ["skillctl new <name>", "Scaffold a new kebab-case skill with Raycast-valid SKILL.md frontmatter and optional match rules."],
       ["skillctl edit [skill]", "Open a skill's SKILL.md in $EDITOR and validate frontmatter immediately on close."],
       ["skillctl search <query>", "Search library skills by keyword, description, @group, or match rules."],
       ["skillctl info <skill>", "Inspect full metadata, upstream source, match rules, and tracked project usage."],
       ["skillctl group list|add|rm", "Create and manage @group bundles in index.yaml."],
+      ["skillctl library sync [--push]", "Pull (and optionally push) your git-backed library repo and re-sync global & Raycast skills."],
       ["skillctl global list|add|rm|sync", "Manage global skills in ~/.agents/skills (+ ~/.gemini/config/skills & ~/.claude/skills if enabled)."],
       ["skillctl raycast use|clear|add|rm|status", "Switch active project or pin skills in ~/.config/raycast/skills (macOS)."],
-      ["skillctl install / update / migrate", "Import from GitHub (owner/repo) or local folders, re-pull upstream updates, or migrate legacy folders."],
-      ["skillctl doctor [--fix]", "Check and auto-fix broken symlinks, duplicates, legacy ~/.cursor copies, invalid SKILL.md, and copy drift."],
+      ["skillctl install / update / migrate", "Import from GitHub (owner/repo or subfolder tree URL) with --select/--skill, re-pull upstream updates, or migrate legacy folders."],
+      ["skillctl doctor [--fix] [--json]", "Check and auto-fix broken symlinks, duplicates, legacy ~/.cursor copies, invalid SKILL.md, and copy drift."],
       ["skillctl completion <zsh|bash|fish>", "Print dynamic shell autocompletion script for subcommands, live skills, and @groups."]
     ];
 
