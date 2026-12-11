@@ -46,6 +46,7 @@ import {
 import { runSetupCommand } from "./commands/setup.js";
 import { runStatusCommand } from "./commands/status.js";
 import { runDiffCommand, runPromoteCommand } from "./commands/sync-loop.js";
+import { PKG_VERSION } from "./version.js";
 
 const program = new Command();
 
@@ -54,10 +55,10 @@ program
   .description(
     "Manage global, per-project, and Raycast AI agent skills from a central library",
   )
-  .version("0.4.1")
+  .version(PKG_VERSION)
   .addHelpText(
     "beforeAll",
-    `\n${pc.cyan("◆")} ${pc.bold("skillctl")} ${pc.dim("v0.4.1")} ${pc.dim("— central AI agent skill manager")}\n`,
+    `\n${pc.cyan("◆")} ${pc.bold("skillctl")} ${pc.dim(`v${PKG_VERSION}`)} ${pc.dim("— central AI agent skill manager")}\n`,
   );
 
 program

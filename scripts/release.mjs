@@ -78,10 +78,11 @@ function main() {
   }
 
   // 3. Run checks
-  console.log("→ Running typecheck, build, tests, and audit...");
+  console.log("→ Running typecheck, build, tests, smoke-test, and audit...");
   run("pnpm", ["typecheck"]);
   run("pnpm", ["build"]);
   run("pnpm", ["test"]);
+  run("pnpm", ["smoke-test"]);
   run("pnpm", ["audit"]);
 
   if (dryRun) {
@@ -91,16 +92,9 @@ function main() {
     return;
   }
 
-  // 4. Bump version in package.json, src/cli.ts, and docs/index.html
+  // 4. Bump version in package.json (single source of truth for CLI) and docs/index.html
   pkg.version = nextVersion;
   fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + "\n", "utf8");
-
-  const cliPath = path.join(rootDir, "src", "cli.ts");
-  let cliSrc = fs.readFileSync(cliPath, "utf8");
-  cliSrc = cliSrc
-    .replace(`.version("${currentVersion}")`, `.version("${nextVersion}")`)
-    .replace(`v${currentVersion}`, `v${nextVersion}`);
-  fs.writeFileSync(cliPath, cliSrc, "utf8");
 
   const docsPath = path.join(rootDir, "docs", "index.html");
   if (fs.existsSync(docsPath)) {
@@ -109,11 +103,11 @@ function main() {
     fs.writeFileSync(docsPath, docsSrc, "utf8");
   }
 
-  // 5. Rebuild dist/ with new version
+  // 5. Rebuild dist/
   run("pnpm", ["build"]);
 
   // 6. Commit, tag, push (tag push triggers .github/workflows/release.yml)
-  run("git", ["add", "package.json", "src/cli.ts", "docs/index.html"]);
+  run("git", ["add", "package.json", "docs/index.html"]);
   run("git", ["commit", "-m", `chore: release v${nextVersion}`]);
   run("git", ["tag", "-a", `v${nextVersion}`, "-m", `v${nextVersion}`]);
   run("git", ["push", "origin", "main", "--tags"]);

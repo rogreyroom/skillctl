@@ -11,7 +11,7 @@
     "type": "git",
     "url": "git+https://github.com/rogreyroom/skillctl.git"
   },
-  "homepage": "https://github.com/rogreyroom/skillctl#readme",
+  "homepage": "https://rogreyroom.github.io/skillctl/",
   "bugs": {
     "url": "https://github.com/rogreyroom/skillctl/issues"
   },
@@ -19,17 +19,22 @@
     "ai",
     "skills",
     "agent-skills",
+    "skill-md",
     "cursor",
     "claude-code",
     "codex",
+    "copilot",
+    "vscode",
     "raycast",
     "antigravity",
+    "t3-code",
+    "mcp",
     "cli",
     "dotfiles"
   ],
   "type": "module",
   "files": [
-    "dist",
+    "dist/**/*.js",
     "README.md",
     "LICENSE"
   ],
@@ -37,9 +42,10 @@
     "skillctl": "dist/cli.js"
   },
   "scripts": {
-    "build": "tsc",
+    "build": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && tsc",
     "dev": "tsx src/cli.ts",
     "test": "vitest run",
+    "smoke-test": "node scripts/smoke-test.mjs",
     "typecheck": "tsc --noEmit",
     "release": "node scripts/release.mjs",
     "prepublishOnly": "pnpm typecheck && pnpm build && pnpm test"
