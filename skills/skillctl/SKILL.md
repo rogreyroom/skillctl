@@ -51,6 +51,9 @@ skillctl update
 
 # Expose current project skills to Raycast (macOS)
 skillctl raycast use
+
+# Upgrade skillctl itself to the latest version from npm
+skillctl upgrade
 ```
 
 ## Rules When Editing Skill Files

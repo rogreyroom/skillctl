@@ -22,6 +22,7 @@ const TOP_LEVEL_COMMANDS = [
   "update",
   "migrate",
   "doctor",
+  "upgrade",
   "completion",
   "help",
 ];
@@ -82,6 +83,7 @@ _skillctl() {
     'update:Update installed skill(s) from upstream source'
     'migrate:Import existing skills from agent folders'
     'doctor:Check and fix broken links, duplicates, and drift'
+    'upgrade:Check for and install the latest version of skillctl'
     'completion:Output shell completion script (zsh, bash, fish)'
   )
 

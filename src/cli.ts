@@ -46,6 +46,7 @@ import {
 import { runSetupCommand } from "./commands/setup.js";
 import { runStatusCommand } from "./commands/status.js";
 import { runDiffCommand, runPromoteCommand } from "./commands/sync-loop.js";
+import { runUpgradeCommand } from "./commands/upgrade.js";
 import { startUpdateCheck } from "./update-check.js";
 import { PKG_VERSION } from "./version.js";
 
@@ -281,6 +282,15 @@ program
   .action(runDoctorCommand);
 
 program
+  .command("upgrade")
+  .description("Check for and install the latest version of skillctl from npm")
+  .option("--check", "Only check if a newer version is available without installing")
+  .option("--force", "Reinstall @latest even if already on the latest version")
+  .option("--manager <npm|pnpm|bun>", "Override auto-detected global package manager")
+  .option("--json", "Output machine-readable JSON (implies --check)")
+  .action(runUpgradeCommand);
+
+program
   .command("completion <shell>")
   .description("Print shell autocompletion script (zsh, bash, or fish)")
   .action(runCompletionCommand);
@@ -306,6 +316,7 @@ Examples:
   $ skillctl update                    Update remotely installed skills from upstream
   $ skillctl raycast use               Expose current project's skills to Raycast
   $ skillctl doctor --fix              Find and auto-repair broken links, duplicates, or drift
+  $ skillctl upgrade                   Upgrade skillctl itself to the latest npm version
 `,
 );
 

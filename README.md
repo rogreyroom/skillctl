@@ -173,6 +173,7 @@ Run `skillctl --help` or `skillctl <command> --help` for all flags.
 | `skillctl update [skills...]` | Re-pull installed skill(s) from their recorded upstream source in `index.yaml` |
 | `skillctl migrate` | Import existing skills from `~/.agents/skills`, `~/.claude/skills`, `~/.cursor/skills`, `~/.codegpt/skills` |
 | `skillctl doctor [--fix] [--json]` | Check/repair broken symlinks, duplicates, legacy `~/.cursor/skills` copies, invalid `SKILL.md`, and copy drift |
+| `skillctl upgrade [--check] [--manager npm\|pnpm\|bun]` | Check for and install the latest version of `skillctl` itself from npm |
 | `skillctl completion <zsh\|bash\|fish>` | Print dynamic shell autocompletion script for subcommands, skills, and `@groups` |
 
 ## Library Layout & `index.yaml`

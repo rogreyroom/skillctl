@@ -44,7 +44,8 @@ export function shouldCheckForUpdates(
     args.includes("--version") ||
     args.includes("-V") ||
     args[0] === "completion" ||
-    args[0] === "__complete"
+    args[0] === "__complete" ||
+    args[0] === "upgrade"
   ) {
     return false;
   }
@@ -72,10 +73,18 @@ function readCache(cachePath: string): UpdateCache | null {
   }
 }
 
-function writeCache(cachePath: string, cache: UpdateCache): void {
+export function writeUpdateCache(
+  latest: string,
+  checkedAt: number = Date.now(),
+): void {
   try {
+    const cachePath = getCachePath();
     fs.mkdirSync(path.dirname(cachePath), { recursive: true });
-    fs.writeFileSync(cachePath, JSON.stringify(cache, null, 2) + "\n", "utf8");
+    fs.writeFileSync(
+      cachePath,
+      JSON.stringify({ checkedAt, latest }, null, 2) + "\n",
+      "utf8",
+    );
   } catch {
     // Best-effort only
   }
@@ -137,13 +146,10 @@ export function startUpdateCheck(options?: {
         .then((latest) => {
           if (latest) {
             latestKnown = latest;
-            writeCache(cachePath, { checkedAt: now, latest });
+            writeUpdateCache(latest, now);
           } else {
             // Avoid retrying on every command while offline
-            writeCache(cachePath, {
-              checkedAt: now,
-              latest: cached?.latest ?? currentVersion,
-            });
+            writeUpdateCache(cached?.latest ?? currentVersion, now);
           }
         })
         .catch(() => {})
@@ -162,7 +168,7 @@ export function startUpdateCheck(options?: {
       }
       if (latestKnown && compareSemver(latestKnown, currentVersion) > 0) {
         writeLine(
-          `\n${pc.dim("Update available:")} ${pc.dim(`v${currentVersion}`)} → ${pc.yellow(`v${latestKnown}`)}  ${pc.dim(`npm install -g ${pkgName}`)}`,
+          `\n${pc.dim("Update available:")} ${pc.dim(`v${currentVersion}`)} → ${pc.yellow(`v${latestKnown}`)}  ${pc.dim("Run")} ${pc.cyan("skillctl upgrade")}`,
         );
       }
     },

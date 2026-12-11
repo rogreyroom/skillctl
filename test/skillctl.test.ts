@@ -22,6 +22,11 @@ import {
 import { runStatusCommand } from "../src/commands/status.js";
 import { runPromoteCommand } from "../src/commands/sync-loop.js";
 import {
+  detectInstallMethod,
+  getUpgradeCommand,
+  runUpgradeCommand,
+} from "../src/commands/upgrade.js";
+import {
   compareSemver,
   shouldCheckForUpdates,
   startUpdateCheck,
@@ -971,5 +976,94 @@ describe("skillctl core", () => {
     );
     expect(manifestSchema.$id).toContain("/schemas/manifest.schema.json");
     expect(indexSchema.$id).toContain("/schemas/index.schema.json");
+  });
+
+  it("detects package manager and runs skillctl upgrade cleanly", async () => {
+    const fakeGlobalPkg = path.join(tmpHome, "fake-global-npm", "skillctl");
+    await fs.mkdir(fakeGlobalPkg, { recursive: true });
+
+    expect(detectInstallMethod(fakeGlobalPkg, "/opt/homebrew/bin/skillctl")).toEqual({
+      manager: "npm",
+      isLocalCheckout: false,
+    });
+    expect(
+      detectInstallMethod(
+        path.join(tmpHome, "pnpm", "global", "skillctl"),
+        "/Users/test/Library/pnpm/skillctl",
+      ),
+    ).toEqual({
+      manager: "pnpm",
+      isLocalCheckout: false,
+    });
+    expect(
+      detectInstallMethod(
+        path.join(tmpHome, ".bun", "install", "skillctl"),
+        "/Users/test/.bun/bin/skillctl",
+      ),
+    ).toEqual({
+      manager: "bun",
+      isLocalCheckout: false,
+    });
+    expect(getUpgradeCommand("pnpm", "@rogreyroom/skillctl")).toEqual({
+      cmd: "pnpm",
+      args: ["add", "-g", "@rogreyroom/skillctl@latest"],
+      display: "pnpm add -g @rogreyroom/skillctl@latest",
+    });
+
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ version: "1.2.0" }),
+    })) as unknown as typeof fetch;
+
+    // 1. --json reports update availability without executing install
+    const logs: string[] = [];
+    const logSpy = vi
+      .spyOn(console, "log")
+      .mockImplementation((...args: unknown[]) => {
+        logs.push(args.map(String).join(" "));
+      });
+    const execMock = vi.fn();
+    try {
+      await runUpgradeCommand({
+        json: true,
+        currentVersion: "0.5.0",
+        pkgRoot: fakeGlobalPkg,
+        argv1: "/opt/homebrew/bin/skillctl",
+        fetchFn: fetchMock,
+        execFn: execMock,
+      });
+      const parsed = JSON.parse(logs.join("\n"));
+      expect(parsed.updateAvailable).toBe(true);
+      expect(parsed.latest).toBe("1.2.0");
+      expect(parsed.manager).toBe("npm");
+      expect(execMock).not.toHaveBeenCalled();
+
+      // 2. Full upgrade runs the detected package manager command
+      await runUpgradeCommand({
+        currentVersion: "0.5.0",
+        pkgRoot: fakeGlobalPkg,
+        argv1: "/opt/homebrew/bin/skillctl",
+        fetchFn: fetchMock,
+        execFn: execMock,
+      });
+      expect(execMock).toHaveBeenCalledWith("npm", [
+        "install",
+        "-g",
+        "@rogreyroom/skillctl@latest",
+      ]);
+
+      // 3. Already up-to-date skips exec unless --force
+      execMock.mockClear();
+      await runUpgradeCommand({
+        currentVersion: "1.2.0",
+        pkgRoot: fakeGlobalPkg,
+        argv1: "/opt/homebrew/bin/skillctl",
+        fetchFn: fetchMock,
+        execFn: execMock,
+      });
+      expect(execMock).not.toHaveBeenCalled();
+    } finally {
+      logSpy.mockRestore();
+    }
   });
 });
