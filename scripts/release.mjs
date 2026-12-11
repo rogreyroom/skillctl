@@ -32,12 +32,12 @@ function bumpVersion(current, bump) {
 function main() {
   const args = process.argv.slice(2);
   const dryRun = args.includes("--dry-run");
-  const skipNpm = args.includes("--skip-npm");
+  const localNpm = args.includes("--local-npm");
   const bumpArg = args.find((a) => !a.startsWith("-"));
 
   if (!bumpArg) {
     console.error(
-      "Usage: pnpm release <patch|minor|major|X.Y.Z> [--dry-run] [--skip-npm]",
+      "Usage: pnpm release <patch|minor|major|X.Y.Z> [--dry-run] [--local-npm]",
     );
     process.exit(1);
   }
@@ -66,13 +66,13 @@ function main() {
     process.exit(1);
   }
 
-  // 2. Verify npm auth before mutating anything
-  if (!skipNpm) {
+  // 2. Verify local npm auth only when --local-npm is explicitly requested
+  if (localNpm) {
     try {
       const user = run("npm", ["whoami"], { capture: true }).trim();
       console.log(`✓ npm authenticated as ${user}`);
     } catch {
-      console.error("Error: not logged into npm. Run `npm login` first (or pass --skip-npm).");
+      console.error("Error: not logged into npm. Run `npm login` first (or omit --local-npm to publish via GitHub Actions).");
       process.exit(1);
     }
   }
@@ -86,7 +86,7 @@ function main() {
 
   if (dryRun) {
     console.log(
-      `\n✓ Dry run passed! Would bump ${currentVersion} → ${nextVersion}, tag v${nextVersion}, push to origin/main, and run npm publish.\n`,
+      `\n✓ Dry run passed! Would bump ${currentVersion} → ${nextVersion}, tag v${nextVersion}, and push to origin/main${localNpm ? " + run local npm publish" : " (triggering GitHub Actions release + npm provenance)"}.\n`,
     );
     return;
   }
@@ -112,21 +112,30 @@ function main() {
   // 5. Rebuild dist/ with new version
   run("pnpm", ["build"]);
 
-  // 6. Commit, tag, push
+  // 6. Commit, tag, push (tag push triggers .github/workflows/release.yml)
   run("git", ["add", "package.json", "src/cli.ts", "docs/index.html"]);
   run("git", ["commit", "-m", `chore: release v${nextVersion}`]);
   run("git", ["tag", "-a", `v${nextVersion}`, "-m", `v${nextVersion}`]);
   run("git", ["push", "origin", "main", "--tags"]);
 
-  // 7. Publish to npm
-  if (!skipNpm) {
+  // 7. Optional local npm publish (default is GitHub Actions with provenance)
+  if (localNpm) {
     run("npm", ["publish"]);
   }
 
-  console.log(`\n✓ Released @rogreyroom/skillctl@${nextVersion}!`);
-  console.log(
-    `  Create GitHub Release: https://github.com/rogreyroom/skillctl/releases/new?tag=v${nextVersion}\n`,
-  );
+  console.log(`\n✓ Tagged and pushed @rogreyroom/skillctl@${nextVersion}!`);
+  if (localNpm) {
+    console.log(
+      `  Published locally. GitHub Release: https://github.com/rogreyroom/skillctl/releases/tag/v${nextVersion}\n`,
+    );
+  } else {
+    console.log(
+      `  GitHub Actions will now publish with npm provenance and create the GitHub Release:`,
+    );
+    console.log(
+      `  https://github.com/rogreyroom/skillctl/actions/workflows/release.yml\n`,
+    );
+  }
 }
 
 main();

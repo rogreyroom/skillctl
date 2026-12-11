@@ -275,6 +275,12 @@
       flex-wrap: wrap;
     }
     .ascii-box b { color: var(--orange); font-weight: 500; }
+    .ascii-link {
+      color: var(--orange);
+      font-weight: 500;
+      text-decoration: none;
+      transition: opacity 140ms var(--ease-out);
+    }
     .hero-actions { display: flex; gap: 10px; flex-wrap: wrap; }
     .hatch {
       height: 28px;
@@ -565,6 +571,155 @@
       overscroll-behavior-x: contain;
     }
 
+    /* Downloads Telemetry */
+    .dl-stats {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      border: 1px solid var(--line);
+      border-bottom: 0;
+      background: var(--surface);
+    }
+    .dl-stat {
+      padding: 16px 20px;
+      border-right: 1px solid var(--line);
+      min-width: 0;
+    }
+    .dl-stat:last-child { border-right: 0; }
+    .dl-stat-label {
+      font-family: var(--mono);
+      font-size: 11px;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: var(--muted);
+      margin-bottom: 6px;
+    }
+    .dl-stat-val {
+      font-family: var(--mono);
+      font-size: clamp(22px, 2.4vw, 30px);
+      font-weight: 600;
+      letter-spacing: -0.02em;
+      color: var(--ink);
+      line-height: 1.1;
+    }
+    .dl-stat:first-child .dl-stat-val { color: var(--orange); }
+    .dl-stat-sub {
+      margin-top: 6px;
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--muted);
+      letter-spacing: 0.04em;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .dl-panel {
+      border: 1px solid var(--line);
+      background: var(--surface-2);
+      position: relative;
+      min-width: 0;
+    }
+    .dl-panel::before, .dl-panel::after {
+      content: "";
+      position: absolute;
+      width: 11px;
+      height: 11px;
+      border-color: var(--orange);
+      border-style: solid;
+      pointer-events: none;
+    }
+    .dl-panel::before { top: -1px; left: -1px; border-width: 2px 0 0 2px; }
+    .dl-panel::after  { bottom: -1px; right: -1px; border-width: 0 2px 2px 0; }
+
+    .dl-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      border-bottom: 1px solid var(--line);
+      min-width: 0;
+    }
+    .dl-tabs {
+      position: relative;
+      display: flex;
+      overflow-x: auto;
+      overscroll-behavior-x: contain;
+      scrollbar-width: none;
+    }
+    .dl-tabs::-webkit-scrollbar { display: none; }
+    .dl-tabs[data-ready] .tab-indicator {
+      transition:
+        transform 200ms var(--ease-out),
+        width 200ms var(--ease-out);
+    }
+    .dl-readout {
+      padding: 0 16px;
+      font-family: var(--mono);
+      font-size: 11.5px;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .dl-readout b { color: var(--orange); font-weight: 600; }
+
+    .dl-stage {
+      padding: 18px 18px 12px;
+      min-height: 248px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .dl-svg {
+      width: 100%;
+      height: auto;
+      display: block;
+      overflow: visible;
+    }
+    .dl-grid { stroke: rgba(236, 230, 216, 0.1); stroke-dasharray: 3 4; }
+    .dl-axis { stroke: rgba(236, 230, 216, 0.2); }
+    .dl-tick {
+      fill: var(--muted);
+      font-family: var(--mono);
+      font-size: 10.5px;
+    }
+    .dl-bar-rect {
+      fill: rgba(255, 85, 0, 0.72);
+      transition: fill 120ms var(--ease-out);
+    }
+    .dl-bar-rect.is-active { fill: var(--orange); }
+    .dl-bar-cap { fill: #ff945c; pointer-events: none; }
+    .dl-val-label {
+      fill: var(--muted);
+      font-family: var(--mono);
+      font-size: 10.5px;
+      pointer-events: none;
+      transition: fill 120ms var(--ease-out);
+    }
+    .dl-val-label.is-active { fill: var(--ink); font-weight: 600; }
+    .dl-hit { fill: transparent; cursor: pointer; }
+    .dl-line { fill: none; stroke: var(--orange); stroke-width: 2.2; stroke-linejoin: miter; }
+    .dl-crosshair { stroke: rgba(255, 85, 0, 0.45); stroke-dasharray: 3 3; pointer-events: none; }
+    .dl-dot {
+      fill: var(--surface-2);
+      stroke: var(--orange);
+      stroke-width: 2;
+      pointer-events: none;
+      transition: r 110ms var(--ease-out), fill 110ms var(--ease-out);
+    }
+    .dl-dot.is-active { fill: var(--orange); }
+    .dl-status-msg {
+      font-family: var(--mono);
+      font-size: 12.5px;
+      color: var(--muted);
+      text-align: center;
+      padding: 24px 12px;
+      line-height: 1.6;
+    }
+    .dl-status-msg a { color: var(--orange); text-decoration: none; }
+
     /* Footer */
     .footer {
       display: flex;
@@ -580,16 +735,19 @@
       text-transform: uppercase;
     }
     .footer a { color: var(--ink); text-decoration: none; padding: 6px 0; }
+    .console-foot a.copy-sm { text-decoration: none; display: inline-flex; align-items: center; }
 
     /* Gate ALL hover effects behind pointer capability (mobile-native §1) */
     @media (hover: hover) and (pointer: fine) {
       .nav-links a:hover { color: var(--orange); }
+      .ascii-link:hover { opacity: 0.8; }
       .cta:hover { background: var(--orange); color: #111; }
       .btn-ghost:hover { border-color: var(--orange); color: var(--orange); }
       .cmd-tab:hover { color: var(--ink); }
       .cmd-tab[data-active]:hover { color: #111; }
       .copy-sm:hover { border-color: var(--orange); color: var(--orange); }
       .card:hover { border-color: rgba(255, 85, 0, 0.45); }
+      .dl-status-msg a:hover { text-decoration: underline; }
       .footer a:hover { color: var(--orange); }
     }
 
@@ -641,6 +799,14 @@
       .grid-3, .steps, .platforms { grid-template-columns: 1fr; }
       .step, .plat { border-right: 0; border-bottom: 1px solid var(--line); }
       .step:last-child, .plat:last-child { border-bottom: 0; }
+      .dl-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .dl-stat { border-bottom: 1px solid var(--line); }
+      .dl-stat:nth-child(2n) { border-right: 0; }
+      .dl-stat:nth-last-child(-n+2) { border-bottom: 0; }
+      .dl-bar { flex-direction: column; align-items: stretch; gap: 0; }
+      .dl-tabs { border-bottom: 1px solid var(--line); }
+      .dl-readout { padding: 9px 14px; }
+      .dl-stage { padding: 14px 10px 10px; min-height: 190px; }
     }
 
     /* Transform command table into clean stacked cards on phones */
@@ -677,6 +843,7 @@
         <a href="#quickstart">Quickstart</a>
         <a href="#commands">Commands</a>
         <a href="#platforms">Environments</a>
+        <a href="#downloads">Downloads</a>
         <span class="status-pill">STATUS: <b>MISSION READY</b> · v0.4.0</span>
       </nav>
       <a class="cta" href="https://github.com/rogreyroom/skillctl" target="_blank" rel="noreferrer">
@@ -708,6 +875,7 @@
             <div class="ascii-row"><span>SKILLCTL // CENTRAL SKILL OPS</span><b>v0.4.0 · MIT</b></div>
             <div class="ascii-row"><span>TARGETS</span><span>.agents/ · .claude/ · .gemini/ · raycast</span></div>
             <div class="ascii-row"><span>SECURITY</span><b>PATH-SAFE · 0 VULNS</b></div>
+            <div class="ascii-row"><span>NPM DOWNLOADS</span><a class="ascii-link" id="hero-downloads" href="#downloads">LOADING…</a></div>
           </div>
           <div class="hero-actions">
             <button
@@ -897,12 +1065,70 @@
           </div>
         </div>
       </section>
+
+      <section id="downloads" class="section">
+        <div class="section-head">
+          <h2>npm Download Telemetry</h2>
+          <span class="section-kicker">05 // LIVE NPM REGISTRY</span>
+        </div>
+
+        <div class="dl-stats" aria-label="npm download summary">
+          <div class="dl-stat">
+            <div class="dl-stat-label">Last 7 Days</div>
+            <div class="dl-stat-val" id="dl-week">—</div>
+            <div class="dl-stat-sub" id="dl-week-sub">LOADING…</div>
+          </div>
+          <div class="dl-stat">
+            <div class="dl-stat-label">Last 30 Days</div>
+            <div class="dl-stat-val" id="dl-month">—</div>
+            <div class="dl-stat-sub" id="dl-month-sub">ROLLING 30D</div>
+          </div>
+          <div class="dl-stat">
+            <div class="dl-stat-label">All-Time Total</div>
+            <div class="dl-stat-val" id="dl-total">—</div>
+            <div class="dl-stat-sub" id="dl-total-sub">SINCE LAUNCH</div>
+          </div>
+          <div class="dl-stat">
+            <div class="dl-stat-label">Daily Peak</div>
+            <div class="dl-stat-val" id="dl-peak">—</div>
+            <div class="dl-stat-sub" id="dl-peak-sub">HIGHEST SINGLE DAY</div>
+          </div>
+        </div>
+
+        <div class="dl-panel" aria-label="Interactive npm downloads chart">
+          <div class="dl-bar">
+            <div class="dl-tabs" role="tablist" aria-label="Download chart view">
+              <span class="tab-indicator" aria-hidden="true"></span>
+              <button class="cmd-tab" role="tab" data-chart="weekly">weekly</button>
+              <button class="cmd-tab" role="tab" data-chart="daily">daily</button>
+              <button class="cmd-tab" role="tab" data-chart="cumulative" data-active>all-time</button>
+            </div>
+            <div class="dl-readout" id="dl-readout">FETCHING NPM TELEMETRY…</div>
+          </div>
+          <div class="dl-stage" id="dl-stage">
+            <div class="dl-status-msg">Querying <code>api.npmjs.org</code> for <code>@rogreyroom/skillctl</code>…</div>
+          </div>
+          <div class="console-foot">
+            <span id="dl-meta">SOURCE: API.NPMJS.ORG · @ROGREYROOM/SKILLCTL · UPDATED DAILY (UTC)</span>
+            <a
+              class="copy-sm"
+              href="https://www.npmjs.com/package/@rogreyroom/skillctl"
+              target="_blank"
+              rel="noreferrer"
+            >
+              VIEW ON NPM ↗
+            </a>
+          </div>
+        </div>
+      </section>
     </main>
 
     <footer class="footer">
       <span>◆ SKILLCTL · MIT LICENSE</span>
       <span>
         <a href="https://github.com/rogreyroom/skillctl" target="_blank" rel="noreferrer">GITHUB</a>
+        &nbsp;·&nbsp;
+        <a href="https://www.npmjs.com/package/@rogreyroom/skillctl" target="_blank" rel="noreferrer">NPM</a>
         &nbsp;·&nbsp;
         <a href="https://github.com/rogreyroom/skillctl/blob/main/CHANGELOG.md" target="_blank" rel="noreferrer">CHANGELOG</a>
         &nbsp;·&nbsp;
@@ -1065,6 +1291,423 @@
     }
     filterInput.addEventListener("input", (e) => renderCommands(e.target.value));
     renderCommands();
+
+    // Live npm Download Telemetry (client-side via api.npmjs.org)
+    (() => {
+      const PKG_NAME = "@rogreyroom/skillctl";
+      const NPM_URL = `https://www.npmjs.com/package/${PKG_NAME}`;
+      const LAUNCH_DATE = "2026-11-30";
+      const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+      const numFmt = new Intl.NumberFormat("en-US");
+
+      const dlTabsContainer = document.querySelector(".dl-tabs");
+      const dlIndicator = dlTabsContainer.querySelector(".tab-indicator");
+      const dlTabs = [...dlTabsContainer.querySelectorAll(".cmd-tab")];
+      const stageEl = document.getElementById("dl-stage");
+      const readoutEl = document.getElementById("dl-readout");
+      const heroDlEl = document.getElementById("hero-downloads");
+      const weekEl = document.getElementById("dl-week");
+      const weekSubEl = document.getElementById("dl-week-sub");
+      const monthEl = document.getElementById("dl-month");
+      const monthSubEl = document.getElementById("dl-month-sub");
+      const totalEl = document.getElementById("dl-total");
+      const totalSubEl = document.getElementById("dl-total-sub");
+      const peakEl = document.getElementById("dl-peak");
+      const peakSubEl = document.getElementById("dl-peak-sub");
+
+      let activeChartTab = dlTabs.find((t) => t.hasAttribute("data-active")) || dlTabs[0];
+      let activeMode = activeChartTab.dataset.chart;
+      let telemetry = null;
+
+      function syncDlIndicator(el) {
+        dlIndicator.style.width = el.offsetWidth + "px";
+        dlIndicator.style.transform = `translateX(${el.offsetLeft}px)`;
+      }
+
+      function isoDateUtc(d) {
+        return d.toISOString().slice(0, 10);
+      }
+
+      function addUtcDays(iso, delta) {
+        const d = new Date(iso + "T00:00:00Z");
+        d.setUTCDate(d.getUTCDate() + delta);
+        return isoDateUtc(d);
+      }
+
+      function shortDate(iso) {
+        const [, m, day] = iso.split("-").map(Number);
+        return `${MONTHS[m - 1]} ${String(day).padStart(2, "0")}`;
+      }
+
+      function fullDate(iso) {
+        const [y, m, day] = iso.split("-").map(Number);
+        return `${MONTHS[m - 1]} ${String(day).padStart(2, "0")}, ${y}`;
+      }
+
+      function niceMax(val) {
+        if (val <= 0) return 4;
+        const rawStep = val / 4;
+        const mag = Math.pow(10, Math.floor(Math.log10(rawStep)));
+        const norm = rawStep / mag;
+        const niceStep =
+          norm <= 1 ? 1 :
+          norm <= 1.5 ? 1.5 :
+          norm <= 2 ? 2 :
+          norm <= 2.5 ? 2.5 :
+          norm <= 3 ? 3 :
+          norm <= 4 ? 4 :
+          norm <= 5 ? 5 :
+          norm <= 6 ? 6 :
+          norm <= 8 ? 8 : 10;
+        return Math.ceil(niceStep * mag) * 4;
+      }
+
+      function chartDims() {
+        const w = Math.max(360, Math.min(880, Math.round((stageEl.clientWidth || 880) - 24)));
+        const compact = w < 520;
+        return {
+          W: w,
+          H: compact ? 205 : 248,
+          compact,
+          maxXLabels: compact ? 4 : 7
+        };
+      }
+
+      function formatAxisTick(n) {
+        if (n >= 1000000) return `${(n / 1000000).toFixed(1).replace(/\.0$/, "")}M`;
+        if (n >= 1000) return `${(n / 1000).toFixed(1).replace(/\.0$/, "")}k`;
+        return String(n);
+      }
+
+      async function fetchAllDownloads() {
+        const now = new Date();
+        const yesterday = isoDateUtc(new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - 1)));
+        const start = LAUNCH_DATE <= yesterday ? LAUNCH_DATE : yesterday;
+        const cacheKey = `skillctl_npm_dl_v1_${yesterday}`;
+
+        try {
+          const cached = sessionStorage.getItem(cacheKey);
+          if (cached) return JSON.parse(cached);
+        } catch {}
+
+        const chunks = [];
+        let cursor = start;
+        while (cursor <= yesterday) {
+          const chunkEnd = addUtcDays(cursor, 364);
+          const end = chunkEnd < yesterday ? chunkEnd : yesterday;
+          chunks.push([cursor, end]);
+          cursor = addUtcDays(end, 1);
+        }
+
+        const results = await Promise.all(
+          chunks.map(async ([from, to]) => {
+            const url = `https://api.npmjs.org/downloads/range/${from}:${to}/${PKG_NAME}`;
+            const res = await fetch(url);
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            const json = await res.json();
+            return Array.isArray(json.downloads) ? json.downloads : [];
+          })
+        );
+
+        const merged = results.flat().sort((a, b) => a.day.localeCompare(b.day));
+        const firstNonZero = merged.findIndex((d) => d.downloads > 0);
+        const trimmed = firstNonZero >= 0 ? merged.slice(firstNonZero) : merged;
+
+        try {
+          sessionStorage.setItem(cacheKey, JSON.stringify(trimmed));
+        } catch {}
+        return trimmed;
+      }
+
+      function buildTelemetry(days) {
+        const last7 = days.slice(-7);
+        const last30 = days.slice(-30);
+        const weekSum = last7.reduce((s, d) => s + d.downloads, 0);
+        const monthSum = last30.reduce((s, d) => s + d.downloads, 0);
+
+        let running = 0;
+        let peak = days[0] || { day: LAUNCH_DATE, downloads: 0 };
+        const cumulative = days.map((d) => {
+          running += d.downloads;
+          if (d.downloads > peak.downloads) peak = d;
+          return {
+            day: d.day,
+            value: running,
+            delta: d.downloads,
+            label: shortDate(d.day),
+            readout: `${fullDate(d.day)} · <b>${numFmt.format(running)} TOTAL</b> (+${numFmt.format(d.downloads)})`
+          };
+        });
+
+        const dailySlice = days.slice(-90);
+        const daily = dailySlice.map((d) => ({
+          day: d.day,
+          value: d.downloads,
+          label: shortDate(d.day),
+          readout: `${fullDate(d.day)} · <b>${numFmt.format(d.downloads)} DOWNLOAD${d.downloads === 1 ? "" : "S"}</b>`
+        }));
+
+        // Group backwards in 7-day buckets so the latest bar matches npmjs.com's 7-day figure
+        const weeklyRev = [];
+        for (let i = days.length; i > 0 && weeklyRev.length < 52; i -= 7) {
+          const slice = days.slice(Math.max(0, i - 7), i);
+          const sum = slice.reduce((s, d) => s + d.downloads, 0);
+          const sDay = slice[0].day;
+          const eDay = slice[slice.length - 1].day;
+          const partialNote = slice.length < 7 ? ` (${slice.length}D)` : "";
+          weeklyRev.push({
+            start: sDay,
+            end: eDay,
+            value: sum,
+            label: slice.length === 1 ? shortDate(sDay) : `${shortDate(sDay)}–${shortDate(eDay)}`,
+            readout: `${shortDate(sDay)} – ${fullDate(eDay)}${partialNote} · <b>${numFmt.format(sum)} DOWNLOAD${sum === 1 ? "" : "S"}</b>`
+          });
+        }
+        const weekly = weeklyRev.reverse();
+
+        return {
+          days,
+          weekSum,
+          weekRange: last7.length ? `${shortDate(last7[0].day)} – ${shortDate(last7[last7.length - 1].day)}` : "LAST 7D",
+          monthSum,
+          monthDays: last30.length,
+          total: running,
+          firstDay: days[0]?.day || LAUNCH_DATE,
+          lastDay: days[days.length - 1]?.day || LAUNCH_DATE,
+          peak,
+          weekly,
+          daily,
+          cumulative
+        };
+      }
+
+      function renderBarChart(items) {
+        const { W, H, compact, maxXLabels } = chartDims();
+        const pad = { top: 24, right: compact ? 10 : 18, bottom: 32, left: compact ? 38 : 48 };
+        const plotW = W - pad.left - pad.right;
+        const plotH = H - pad.top - pad.bottom;
+        const maxY = niceMax(Math.max(...items.map((d) => d.value), 1));
+        const slotW = plotW / Math.max(items.length, 1);
+        const barW = Math.min(64, Math.max(4, slotW * 0.62));
+        const showValLabels = items.length <= (compact ? 12 : 16);
+        const labelStep = Math.max(1, Math.ceil(items.length / maxXLabels));
+
+        let gridSvg = "";
+        for (let i = 0; i <= 4; i++) {
+          const val = Math.round((maxY * i) / 4);
+          const y = pad.top + plotH - (plotH * i) / 4;
+          gridSvg += `<line class="${i === 0 ? "dl-axis" : "dl-grid"}" x1="${pad.left}" y1="${y.toFixed(1)}" x2="${W - pad.right}" y2="${y.toFixed(1)}" />`;
+          gridSvg += `<text class="dl-tick" x="${pad.left - 8}" y="${(y + 3.5).toFixed(1)}" text-anchor="end">${formatAxisTick(val)}</text>`;
+        }
+
+        let barsSvg = "";
+        let xLabelsSvg = "";
+        let hitsSvg = "";
+        const defaultIdx = items.length - 1;
+
+        items.forEach((item, idx) => {
+          const cx = pad.left + slotW * idx + slotW / 2;
+          const x = cx - barW / 2;
+          const h = Math.max(item.value > 0 ? 2 : 0, (item.value / maxY) * plotH);
+          const y = pad.top + plotH - h;
+          const activeCls = idx === defaultIdx ? " is-active" : "";
+
+          barsSvg += `<rect class="dl-bar-rect${activeCls}" data-idx="${idx}" x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" />`;
+          if (h >= 2) {
+            barsSvg += `<rect class="dl-bar-cap" x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="2" />`;
+          }
+          if (showValLabels) {
+            barsSvg += `<text class="dl-val-label${activeCls}" data-idx="${idx}" x="${cx.toFixed(1)}" y="${Math.max(14, y - 7).toFixed(1)}" text-anchor="middle">${numFmt.format(item.value)}</text>`;
+          }
+
+          const isEdge = idx === 0 || idx === items.length - 1;
+          const isStep = idx % labelStep === 0 && items.length - 1 - idx >= Math.ceil(labelStep / 2);
+          if (items.length <= maxXLabels || isEdge || isStep) {
+            xLabelsSvg += `<text class="dl-tick" x="${cx.toFixed(1)}" y="${H - 10}" text-anchor="middle">${item.label}</text>`;
+          }
+
+          hitsSvg += `<rect class="dl-hit" data-idx="${idx}" x="${(pad.left + slotW * idx).toFixed(1)}" y="${pad.top}" width="${slotW.toFixed(1)}" height="${plotH}" />`;
+        });
+
+        stageEl.innerHTML = `<svg class="dl-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="npm downloads bar chart">${gridSvg}${barsSvg}${xLabelsSvg}${hitsSvg}</svg>`;
+
+        const rects = [...stageEl.querySelectorAll(".dl-bar-rect")];
+        const labels = [...stageEl.querySelectorAll(".dl-val-label")];
+
+        function setActive(idx) {
+          rects.forEach((r, i) => r.classList.toggle("is-active", i === idx));
+          labels.forEach((l, i) => l.classList.toggle("is-active", i === idx));
+          readoutEl.innerHTML = items[idx].readout;
+        }
+
+        stageEl.querySelectorAll(".dl-hit").forEach((hit) => {
+          const idx = Number(hit.dataset.idx);
+          hit.addEventListener("pointerenter", () => setActive(idx));
+          hit.addEventListener("click", () => setActive(idx));
+        });
+        setActive(defaultIdx);
+      }
+
+      function renderCumulativeChart(items) {
+        const { W, H, compact, maxXLabels } = chartDims();
+        const pad = { top: 24, right: compact ? 12 : 20, bottom: 32, left: compact ? 38 : 48 };
+        const plotW = W - pad.left - pad.right;
+        const plotH = H - pad.top - pad.bottom;
+        const maxY = niceMax(Math.max(...items.map((d) => d.value), 1));
+        const count = items.length;
+        const labelStep = Math.max(1, Math.ceil(count / maxXLabels));
+
+        const pts = items.map((item, idx) => {
+          const x = count === 1 ? pad.left + plotW / 2 : pad.left + (plotW * idx) / (count - 1);
+          const y = pad.top + plotH - (item.value / maxY) * plotH;
+          return { x, y, item };
+        });
+
+        let gridSvg = "";
+        for (let i = 0; i <= 4; i++) {
+          const val = Math.round((maxY * i) / 4);
+          const y = pad.top + plotH - (plotH * i) / 4;
+          gridSvg += `<line class="${i === 0 ? "dl-axis" : "dl-grid"}" x1="${pad.left}" y1="${y.toFixed(1)}" x2="${W - pad.right}" y2="${y.toFixed(1)}" />`;
+          gridSvg += `<text class="dl-tick" x="${pad.left - 8}" y="${(y + 3.5).toFixed(1)}" text-anchor="end">${formatAxisTick(val)}</text>`;
+        }
+
+        const linePoints = pts.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
+        const baseY = (pad.top + plotH).toFixed(1);
+        const areaPoints = `${pts[0].x.toFixed(1)},${baseY} ${linePoints} ${pts[pts.length - 1].x.toFixed(1)},${baseY}`;
+
+        let xLabelsSvg = "";
+        let dotsSvg = "";
+        let hitsSvg = "";
+        const showAllDots = count <= 40;
+        const defaultIdx = count - 1;
+        const sliceW = plotW / Math.max(count, 1);
+
+        pts.forEach((p, idx) => {
+          const isEdge = idx === 0 || idx === count - 1;
+          const isStep = idx % labelStep === 0 && count - 1 - idx >= Math.ceil(labelStep / 2);
+          if (count <= maxXLabels || isEdge || isStep) {
+            const anchor = idx === 0 ? "start" : idx === count - 1 ? "end" : "middle";
+            xLabelsSvg += `<text class="dl-tick" x="${p.x.toFixed(1)}" y="${H - 10}" text-anchor="${anchor}">${p.item.label}</text>`;
+          }
+          if (showAllDots) {
+            const active = idx === defaultIdx;
+            dotsSvg += `<circle class="dl-dot${active ? " is-active" : ""}" data-idx="${idx}" cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${active ? 4.5 : 3}" />`;
+          }
+          const hx = count === 1 ? pad.left : Math.max(pad.left, p.x - sliceW / 2);
+          const hw = count === 1 ? plotW : Math.min(W - pad.right - hx, sliceW);
+          hitsSvg += `<rect class="dl-hit" data-idx="${idx}" x="${hx.toFixed(1)}" y="${pad.top}" width="${Math.max(hw, 4).toFixed(1)}" height="${plotH}" />`;
+        });
+
+        const defPt = pts[defaultIdx];
+        const activeDotSvg = showAllDots
+          ? ""
+          : `<circle class="dl-dot is-active" id="dl-single-dot" cx="${defPt.x.toFixed(1)}" cy="${defPt.y.toFixed(1)}" r="4.5" />`;
+
+        stageEl.innerHTML = `<svg class="dl-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="npm all-time cumulative downloads chart">
+          <defs>
+            <linearGradient id="dl-area-grad" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="#ff5500" stop-opacity="0.30" />
+              <stop offset="100%" stop-color="#ff5500" stop-opacity="0.02" />
+            </linearGradient>
+          </defs>
+          ${gridSvg}
+          <polygon points="${areaPoints}" fill="url(#dl-area-grad)" />
+          <polyline class="dl-line" points="${linePoints}" />
+          <line class="dl-crosshair" id="dl-crosshair" x1="${defPt.x.toFixed(1)}" y1="${pad.top}" x2="${defPt.x.toFixed(1)}" y2="${baseY}" />
+          ${dotsSvg}${activeDotSvg}${xLabelsSvg}${hitsSvg}
+        </svg>`;
+
+        const crosshair = stageEl.querySelector("#dl-crosshair");
+        const dots = [...stageEl.querySelectorAll(".dl-dot")];
+        const singleDot = stageEl.querySelector("#dl-single-dot");
+
+        function setActive(idx) {
+          const p = pts[idx];
+          crosshair.setAttribute("x1", p.x.toFixed(1));
+          crosshair.setAttribute("x2", p.x.toFixed(1));
+          if (singleDot) {
+            singleDot.setAttribute("cx", p.x.toFixed(1));
+            singleDot.setAttribute("cy", p.y.toFixed(1));
+          } else {
+            dots.forEach((dot, i) => {
+              const on = i === idx;
+              dot.classList.toggle("is-active", on);
+              dot.setAttribute("r", on ? "4.5" : "3");
+            });
+          }
+          readoutEl.innerHTML = p.item.readout;
+        }
+
+        stageEl.querySelectorAll(".dl-hit").forEach((hit) => {
+          const idx = Number(hit.dataset.idx);
+          hit.addEventListener("pointerenter", () => setActive(idx));
+          hit.addEventListener("click", () => setActive(idx));
+        });
+        setActive(defaultIdx);
+      }
+
+      function showChart(mode) {
+        activeMode = mode;
+        dlTabs.forEach((t) => {
+          const on = t.dataset.chart === mode;
+          t.toggleAttribute("data-active", on);
+          t.setAttribute("aria-selected", String(on));
+          if (on) activeChartTab = t;
+        });
+        syncDlIndicator(activeChartTab);
+
+        if (!telemetry || !telemetry.days.length) return;
+        if (mode === "weekly") {
+          renderBarChart(telemetry.weekly);
+        } else if (mode === "daily") {
+          renderBarChart(telemetry.daily);
+        } else {
+          renderCumulativeChart(telemetry.cumulative);
+        }
+      }
+
+      let resizeTimer = null;
+      dlTabs.forEach((t) => t.addEventListener("click", () => showChart(t.dataset.chart)));
+      window.addEventListener("resize", () => {
+        syncDlIndicator(activeChartTab);
+        clearTimeout(resizeTimer);
+        resizeTimer = setTimeout(() => {
+          if (telemetry) showChart(activeMode);
+        }, 120);
+      });
+      syncDlIndicator(activeChartTab);
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() => dlTabsContainer.setAttribute("data-ready", ""))
+      );
+
+      fetchAllDownloads()
+        .then((days) => {
+          if (!days.length) throw new Error("No download records");
+          telemetry = buildTelemetry(days);
+
+          weekEl.textContent = numFmt.format(telemetry.weekSum);
+          weekSubEl.textContent = telemetry.weekRange.toUpperCase();
+          monthEl.textContent = numFmt.format(telemetry.monthSum);
+          monthSubEl.textContent = telemetry.monthDays < 30 ? `LAST ${telemetry.monthDays} DAYS` : "ROLLING 30D";
+          totalEl.textContent = numFmt.format(telemetry.total);
+          totalSubEl.textContent = `SINCE ${fullDate(telemetry.firstDay).toUpperCase()}`;
+          peakEl.textContent = numFmt.format(telemetry.peak.downloads);
+          peakSubEl.textContent = fullDate(telemetry.peak.day).toUpperCase();
+
+          heroDlEl.textContent = `${numFmt.format(telemetry.weekSum)} / 7D · ${numFmt.format(telemetry.total)} TOTAL ↓`;
+
+          // Show weekly by default once 4+ weeks exist; all-time cumulative curve for brand-new packages
+          showChart(telemetry.weekly.length >= 4 ? "weekly" : "cumulative");
+        })
+        .catch(() => {
+          heroDlEl.textContent = "VIEW ON NPMJS.COM ↗";
+          heroDlEl.href = NPM_URL;
+          heroDlEl.target = "_blank";
+          heroDlEl.rel = "noreferrer";
+          readoutEl.textContent = "LIVE API UNAVAILABLE";
+          stageEl.innerHTML = `<div class="dl-status-msg">Could not reach <code>api.npmjs.org</code> from this browser.<br /><a href="${NPM_URL}" target="_blank" rel="noreferrer">View live download stats for ${PKG_NAME} on npmjs.com ↗</a></div>`;
+        });
+    })();
   </script>
 </body>
 </html>
