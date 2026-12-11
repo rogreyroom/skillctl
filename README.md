@@ -65,6 +65,14 @@ Works out of the box inside WSL with Node 20+:
 
 ## Installation
 
+Try it without installing globally:
+
+```bash
+npx @rogreyroom/skillctl --help
+# or
+pnpm dlx @rogreyroom/skillctl status
+```
+
 Install globally via **npm** or **pnpm**:
 
 ```bash
@@ -214,6 +222,26 @@ skills:
 ```
 
 Use groups anywhere skills are accepted (e.g. `skillctl add @nuxt`, `skillctl rm @nuxt`, `skillctl raycast add @nuxt`).
+
+### Editor Autocomplete (JSON Schemas)
+
+For inline validation and autocomplete in VS Code / Cursor:
+
+* In `.skillctl.json` / `.skillctl.local.json`:
+  ```json
+  {
+    "$schema": "https://rogreyroom.github.io/skillctl/schemas/manifest.schema.json",
+    "skills": {}
+  }
+  ```
+* At the top of `index.yaml` (with the YAML extension):
+  ```yaml
+  # yaml-language-server: $schema=https://rogreyroom.github.io/skillctl/schemas/index.schema.json
+  ```
+
+### Bundled Agent Skill
+
+`@rogreyroom/skillctl` ships its own `skills/skillctl/SKILL.md` inside the npm package, so projects with `@rogreyroom/skillctl` as a dependency can expose it automatically via `skillctl sync --from-packages` (or import it directly from `rogreyroom/skillctl`).
 
 ## Development
 

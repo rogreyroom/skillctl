@@ -22,6 +22,12 @@ import {
 import { runStatusCommand } from "../src/commands/status.js";
 import { runPromoteCommand } from "../src/commands/sync-loop.js";
 import {
+  compareSemver,
+  shouldCheckForUpdates,
+  startUpdateCheck,
+} from "../src/update-check.js";
+import { PKG_NAME, PKG_VERSION } from "../src/version.js";
+import {
   createDefaultConfig,
   loadMergedProjectManifest,
   loadProjectManifest,
@@ -892,5 +898,78 @@ describe("skillctl core", () => {
     );
     expect(doctorJson.healthy).toBe(true);
     expect(doctorJson.errorCount).toBe(0);
+  });
+
+  it("checks for npm updates with 24h caching and skips in CI / --json / non-TTY", async () => {
+    expect(compareSemver("0.5.0", "0.4.1")).toBeGreaterThan(0);
+    expect(compareSemver("0.4.1", "0.4.1")).toBe(0);
+    expect(compareSemver("0.4.0", "0.4.1")).toBeLessThan(0);
+
+    expect(shouldCheckForUpdates(["node", "skillctl", "status"], {}, true)).toBe(true);
+    expect(shouldCheckForUpdates(["node", "skillctl", "status", "--json"], {}, true)).toBe(false);
+    expect(shouldCheckForUpdates(["node", "skillctl", "completion", "zsh"], {}, true)).toBe(false);
+    expect(shouldCheckForUpdates(["node", "skillctl", "status"], { CI: "true" }, true)).toBe(false);
+    expect(shouldCheckForUpdates(["node", "skillctl", "status"], {}, false)).toBe(false);
+
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ version: "9.9.9" }),
+    })) as unknown as typeof fetch;
+
+    const lines: string[] = [];
+    const t0 = 1_700_000_000_000;
+    const handle1 = startUpdateCheck({
+      currentVersion: "0.4.1",
+      pkgName: PKG_NAME,
+      now: t0,
+      fetchFn: fetchMock,
+      argv: ["node", "skillctl", "status"],
+      env: {},
+      isTty: true,
+      graceMs: 500,
+      writeLine: (m) => lines.push(m),
+    });
+    await handle1.notifyIfAvailable();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(lines.length).toBe(1);
+    expect(lines[0]).toContain("v0.4.1");
+    expect(lines[0]).toContain("v9.9.9");
+
+    // Second run within 24h uses cache without calling fetch again
+    const lines2: string[] = [];
+    const handle2 = startUpdateCheck({
+      currentVersion: "0.4.1",
+      pkgName: PKG_NAME,
+      now: t0 + 60_000,
+      fetchFn: fetchMock,
+      argv: ["node", "skillctl", "status"],
+      env: {},
+      isTty: true,
+      graceMs: 500,
+      writeLine: (m) => lines2.push(m),
+    });
+    await handle2.notifyIfAvailable();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(lines2.length).toBe(1);
+  });
+
+  it("ships a valid bundled skillctl SKILL.md and valid JSON schemas", async () => {
+    const repoRoot = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
+    const bundledSkill = await inspectSkillDir(path.join(repoRoot, "skills", "skillctl"));
+    expect(bundledSkill.name).toBe("skillctl");
+    expect(bundledSkill.frontmatterName).toBe("skillctl");
+    expect(bundledSkill.issues).toEqual([]);
+
+    const pkg = JSON.parse(await fs.readFile(path.join(repoRoot, "package.json"), "utf8"));
+    expect(PKG_VERSION).toBe(pkg.version);
+
+    const manifestSchema = JSON.parse(
+      await fs.readFile(path.join(repoRoot, "docs", "schemas", "manifest.schema.json"), "utf8"),
+    );
+    const indexSchema = JSON.parse(
+      await fs.readFile(path.join(repoRoot, "docs", "schemas", "index.schema.json"), "utf8"),
+    );
+    expect(manifestSchema.$id).toContain("/schemas/manifest.schema.json");
+    expect(indexSchema.$id).toContain("/schemas/index.schema.json");
   });
 });

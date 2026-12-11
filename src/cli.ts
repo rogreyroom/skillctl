@@ -46,6 +46,7 @@ import {
 import { runSetupCommand } from "./commands/setup.js";
 import { runStatusCommand } from "./commands/status.js";
 import { runDiffCommand, runPromoteCommand } from "./commands/sync-loop.js";
+import { startUpdateCheck } from "./update-check.js";
 import { PKG_VERSION } from "./version.js";
 
 const program = new Command();
@@ -308,7 +309,12 @@ Examples:
 `,
 );
 
-program.parseAsync(process.argv).catch((err) => {
-  console.error(err instanceof Error ? err.message : String(err));
-  process.exit(1);
-});
+const updateNotifier = startUpdateCheck();
+
+program
+  .parseAsync(process.argv)
+  .then(() => updateNotifier.notifyIfAvailable())
+  .catch((err) => {
+    console.error(err instanceof Error ? err.message : String(err));
+    process.exit(1);
+  });

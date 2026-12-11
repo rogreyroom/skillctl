@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rogreyroom.github.io/skillctl/schemas/manifest.schema.json",
+  "title": "skillctl Project Manifest",
+  "description": "Schema for .skillctl.json (shared repo skills) and .skillctl.local.json (personal local skills).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["skills"],
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "JSON Schema URI for editor autocomplete and validation."
+    },
+    "skills": {
+      "type": "object",
+      "description": "Map of skill names (kebab-case) to their installation mode and optional drift hash.",
+      "additionalProperties": false,
+      "patternProperties": {
+        "^[a-z0-9]+(?:-[a-z0-9]+)*$": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["mode"],
+          "properties": {
+            "mode": {
+              "type": "string",
+              "enum": ["link", "copy"],
+              "description": "'link' symlinks from your central library; 'copy' copies files into the repo for teammates and CI."
+            },
+            "hash": {
+              "type": "string",
+              "description": "SHA-256 content hash recorded for copied skills to detect drift via `skillctl doctor` or `skillctl diff`."
+            }
+          }
+        }
+      }
+    },
+    "claude": {
+      "type": "boolean",
+      "description": "Override whether skills are also synced into .claude/skills/ for this project."
+    },
+    "gitExclude": {
+      "type": "boolean",
+      "description": "Legacy toggle for managing .git/info/exclude entries (prefer `gitIgnore`)."
+    },
+    "gitIgnore": {
+      "type": "string",
+      "enum": ["exclude", "gitignore", "none"],
+      "description": "Where to write managed ignore entries for personal/linked skills: '.git/info/exclude', '.gitignore', or 'none'."
+    },
+    "includePackageSkills": {
+      "type": "boolean",
+      "description": "Whether `skillctl sync` should also link skills bundled inside direct dependencies under node_modules/*/skills/."
+    }
+  }
+}

@@ -1,0 +1,60 @@
+---
+name: skillctl
+description: Manage global, per-project, and Raycast AI agent skills with the skillctl CLI (`@rogreyroom/skillctl`). Use when configuring a dotfiles skill library, linking or copying skills into a repo, syncing manifests, checking health, or exposing project skills to Raycast.
+---
+
+# skillctl
+
+Use `skillctl` to manage AI agent skills (`SKILL.md` directories) from one central dotfiles library across VS Code (Copilot), Cursor, Antigravity, T3 Code (Codex + Claude Code), and Raycast.
+
+## Core Concepts
+
+- **Central library:** `~/dotfiles/agent-skills/` (`skills/<kebab-case>/SKILL.md` + `index.yaml`).
+- **Global skills:** Linked into `~/.agents/skills/` (and optionally `~/.claude/skills/` and `~/.gemini/config/skills/`). Keep global skills lean.
+- **Personal project skills:** Recorded in `.skillctl.local.json` with `mode: "link"` (symlinked into `.agents/skills/` and excluded via `.git/info/exclude`).
+- **Shared team skills:** Recorded in `.skillctl.json` with `mode: "copy"` (real files committed to git, with SHA-256 drift checks).
+- **Raycast bridge (macOS):** `~/.config/raycast/skills/` exposes the active project's skills (`skillctl raycast use`) without duplicating global skills.
+
+## Common Workflows
+
+```bash
+# Inspect current setup (pass --json for scripting)
+skillctl status --json
+
+# First-time setup or target configuration
+skillctl setup
+
+# Detect stack, capture unmanaged repo skills, and sync project skills
+skillctl init
+
+# Add personal symlink or shared committed copy (supports @group bundles)
+skillctl add <skill|@group>
+skillctl add <skill|@group> --copy
+skillctl rm <skill|@group>
+
+# Re-sync symlinks/copies (or include skills bundled in node_modules packages)
+skillctl sync
+skillctl sync --from-packages
+skillctl sync --all
+
+# Compare and push local edits in --copy skills back to the central library
+skillctl diff [skill]
+skillctl promote [skill]
+
+# Validate frontmatter, repair broken symlinks, remove duplicates, fix copy drift
+skillctl doctor --json
+skillctl doctor --fix
+
+# Import skills from GitHub (repo or subfolder tree URL) and update later
+skillctl install owner/repo --skill <name>
+skillctl update
+
+# Expose current project skills to Raycast (macOS)
+skillctl raycast use
+```
+
+## Rules When Editing Skill Files
+
+- Keep skill folder names in `kebab-case` matching the `name` field in `SKILL.md` YAML frontmatter (required by Raycast and validated by `skillctl doctor`).
+- Never commit `.skillctl.local.json` or symlinked personal skills; use `--copy` (`.skillctl.json`) when teammates or CI need a skill in git.
+- Prefer `--json` flags (`status --json`, `list --json`, `doctor --json`) when inspecting state programmatically.

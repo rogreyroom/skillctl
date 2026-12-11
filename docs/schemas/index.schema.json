@@ -1,0 +1,78 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rogreyroom.github.io/skillctl/schemas/index.schema.json",
+  "title": "skillctl Library Index",
+  "description": "Schema for index.yaml inside your central skillctl library (e.g. ~/dotfiles/agent-skills/index.yaml).",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "global": {
+      "type": "array",
+      "description": "Skills always linked globally into ~/.agents/skills (and optional Claude/Antigravity global targets).",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+      },
+      "uniqueItems": true
+    },
+    "groups": {
+      "type": "object",
+      "description": "Named skill bundles referenced with @group syntax (e.g. `skillctl add @nuxt`).",
+      "additionalProperties": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+        },
+        "uniqueItems": true
+      }
+    },
+    "skills": {
+      "type": "object",
+      "description": "Per-skill matching rules, default install mode, and upstream install sources.",
+      "additionalProperties": false,
+      "patternProperties": {
+        "^[a-z0-9]+(?:-[a-z0-9]+)*$": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "match": {
+              "type": "object",
+              "additionalProperties": false,
+              "description": "Auto-detection rules evaluated during `skillctl init`.",
+              "properties": {
+                "deps": {
+                  "type": "array",
+                  "description": "Dependency names matched against package.json, composer.json, pyproject.toml, or Cargo.toml.",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "files": {
+                  "type": "array",
+                  "description": "File names or glob patterns (e.g. 'nuxt.config.*') matched in the project root.",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "defaultMode": {
+              "type": "string",
+              "enum": ["link", "copy"],
+              "description": "Preferred installation mode when adding this skill to a project."
+            },
+            "description": {
+              "type": "string",
+              "description": "Optional short summary override shown in library listings."
+            },
+            "source": {
+              "type": "string",
+              "description": "Recorded upstream source (e.g. GitHub repo or subfolder URL) used by `skillctl update`."
+            }
+          }
+        }
+      }
+    }
+  }
+}
