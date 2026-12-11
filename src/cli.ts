@@ -54,10 +54,10 @@ program
   .description(
     "Manage global, per-project, and Raycast AI agent skills from a central library",
   )
-  .version("0.4.0")
+  .version("0.4.1")
   .addHelpText(
     "beforeAll",
-    `\n${pc.cyan("◆")} ${pc.bold("skillctl")} ${pc.dim("v0.4.0")} ${pc.dim("— central AI agent skill manager")}\n`,
+    `\n${pc.cyan("◆")} ${pc.bold("skillctl")} ${pc.dim("v0.4.1")} ${pc.dim("— central AI agent skill manager")}\n`,
   );
 
 program
