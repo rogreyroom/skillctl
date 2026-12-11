@@ -5,6 +5,13 @@ All notable changes to `skillctl` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.1] - 2026-12-11
+
+### Added
+- **Automated releases with npm provenance** — pushing a `vX.Y.Z` tag now runs CI checks, publishes `@rogreyroom/skillctl` via npm OIDC Trusted Publishing with cryptographic provenance attestation, and creates a GitHub Release from `CHANGELOG.md`.
+- **Live npm download telemetry in docs** — added an interactive `weekly`, `daily`, and `all-time` SVG downloads chart and KPI strip to the GitHub Pages site.
+- **npm & CI badges in README** — added live version, weekly/total download, and CI status badges.
+
 ## [0.4.0] - 2026-12-03
 
 ### Added
