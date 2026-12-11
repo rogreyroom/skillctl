@@ -5,6 +5,18 @@ All notable changes to `skillctl` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0] - 2026-12-11
+
+### Added
+- **Non-blocking update notifier** — checks `registry.npmjs.org` at most once every 24h (cached in `~/.config/skillctl/update-check.json`) and displays a 1-line update hint on interactive runs; automatically skipped in CI, non-TTY, `--json`, and shell completion modes.
+- **Bundled `skillctl` agent skill** — ships `skills/skillctl/SKILL.md` directly inside `@rogreyroom/skillctl` for automatic discovery via `skillctl sync --from-packages`.
+- **JSON Schemas for editor autocomplete** — published schemas for `.skillctl.json`/`.skillctl.local.json` and `index.yaml` under `https://rogreyroom.github.io/skillctl/schemas/`.
+- **Packaged CLI smoke test & Dependabot** — verifies the packed `.tgz` installs cleanly and runs `--version`, `--help`, and `status --json` across Node 20, 22, and 24 in CI and before every release.
+- **Social preview card & `npx` quick-try** — added a `1200×630` Open Graph / Twitter preview card (`docs/og-image.png`) and `npx @rogreyroom/skillctl` quick-try instructions.
+
+### Changed
+- **Slimmer npm tarball (~46% smaller)** — removed unused `.d.ts` and `.js.map` files from the published CLI tarball, cleaned `dist/` before builds, pointed `package.json#homepage` to `https://rogreyroom.github.io/skillctl/`, and read the CLI version directly from `package.json`.
+
 ## [0.4.1] - 2026-12-11
 
 ### Added
