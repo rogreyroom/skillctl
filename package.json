@@ -56,15 +56,15 @@
   },
   "packageManager": "pnpm@12.3.4",
   "dependencies": {
-    "@clack/prompts": "^0.10.1",
-    "commander": "^13.1.0",
+    "@clack/prompts": "^1.9.0",
+    "commander": "^15.1.0",
     "picocolors": "^1.1.1",
     "yaml": "^2.7.1"
   },
   "devDependencies": {
-    "@types/node": "^22.13.10",
+    "@types/node": "^26.6.11",
     "tsx": "^4.19.3",
-    "typescript": "^5.8.2",
-    "vitest": "^4.1.12"
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
   }
 }
