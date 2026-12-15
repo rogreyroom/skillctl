@@ -23,7 +23,13 @@ import {
   isSafeSkillSegment,
   resolveSafeChildPath,
 } from "../paths.js";
-import { copySkillDir, ensurePrivateLibraryIgnored } from "../linker.js";
+import {
+  copySkillDir,
+  ensurePrivateLibraryIgnored,
+  pathExists,
+  syncGlobal,
+  syncRaycast,
+} from "../linker.js";
 import { badge, formatSkillRow, sanitizeTerminalText, sectionHeader } from "../ui.js";
 
 const execFileAsync = promisify(execFile);
@@ -743,6 +749,43 @@ export async function runInstallCommand(
     const headSha = npmPkgSpec ? undefined : await getGitHeadSha(repoRootForGit);
     const nowIso = new Date().toISOString();
 
+    // Detect if newly installed private skills shadow existing free/public copies in agent-skills/skills/
+    const shadowedPublic: string[] = [];
+    if (isPrivateInstall && installed.length > 0) {
+      for (const skillName of installed) {
+        const pubDir = resolveSafeChildPath(librarySkillsDir, skillName);
+        if (await pathExists(pubDir)) {
+          shadowedPublic.push(skillName);
+        }
+      }
+    }
+
+    let removedShadowedPublic: string[] = [];
+    if (shadowedPublic.length > 0) {
+      let shouldRemovePublic = Boolean(options.overwrite);
+      if (
+        !shouldRemovePublic &&
+        !options.json &&
+        Boolean(process.stdout.isTTY && process.stdin.isTTY)
+      ) {
+        const answer = await p.confirm({
+          message: `Found ${shadowedPublic.length} matching skill(s) in your public library (${shadowedPublic.join(", ")}). Remove superseded public copies so private-skills/ is the single source of truth?`,
+          initialValue: true,
+        });
+        if (!p.isCancel(answer)) {
+          shouldRemovePublic = Boolean(answer);
+        }
+      }
+
+      if (shouldRemovePublic) {
+        for (const skillName of shadowedPublic) {
+          const pubDir = resolveSafeChildPath(librarySkillsDir, skillName);
+          await fs.rm(pubDir, { recursive: true, force: true });
+          removedShadowedPublic.push(skillName);
+        }
+      }
+    }
+
     if (installed.length > 0 || (groupName && selected.length > 0)) {
       const index = await loadLibraryIndex(config.libraryPath);
       const recordedSource = npmPkgSpec
@@ -768,6 +811,12 @@ export async function runInstallCommand(
         };
       }
       await saveLibraryIndex(config.libraryPath, index);
+
+      // Re-sync global & Raycast symlinks whenever private skills replace or shadow public ones
+      if (isPrivateInstall && shadowedPublic.length > 0) {
+        await syncGlobal(config, index);
+        await syncRaycast(config, index);
+      }
     }
 
     if (installed.length > 0) {
@@ -779,6 +828,24 @@ export async function runInstallCommand(
           console.log(
             pc.dim(
               `  Ensured "${gitIgnoreNote.pattern}" is ignored in ${path.join(gitIgnoreNote.repoRoot, ".gitignore")}.`,
+            ),
+          );
+        }
+        if (removedShadowedPublic.length > 0) {
+          console.log(
+            pc.dim(
+              `  Removed ${removedShadowedPublic.length} superseded public copy(s) from ${librarySkillsDir}: ${removedShadowedPublic.join(", ")}`,
+            ),
+          );
+          console.log(
+            pc.dim(
+              "  Tip: run `skillctl sync --all` to retarget existing project symlinks to private-skills/.",
+            ),
+          );
+        } else if (shadowedPublic.length > 0) {
+          console.log(
+            pc.yellow(
+              `  Note: ${shadowedPublic.length} skill(s) also exist in ${librarySkillsDir} (${shadowedPublic.join(", ")}). Private versions take precedence — run \`skillctl doctor --fix\` or pass \`--overwrite\` to remove the old public copies.`,
             ),
           );
         }

@@ -20,7 +20,9 @@ import {
   isPrivateLibraryGitIgnored,
   pathExists,
   removeProjectSkillFiles,
+  syncGlobal,
   syncProject,
+  syncRaycast,
 } from "./linker.js";
 import {
   getConfigPath,
@@ -113,6 +115,29 @@ export async function runDoctor(
           await ensurePrivateLibraryIgnored(privateLibraryDir);
         },
       });
+    }
+
+    // Warn when a private skill also has a duplicate/superseded copy in public agent-skills/skills/
+    for (const privName of privateNames) {
+      if (!isSafeSkillSegment(privName)) continue;
+      const pubDupPath = resolveSafeChildPath(librarySkillsDir, privName);
+      if (await pathExists(pubDupPath)) {
+        issues.push({
+          severity: "warn",
+          scope: "library",
+          code: "private-shadows-public",
+          message: `Skill "${privName}" exists in both private-skills/ and agent-skills/skills/ (private version takes precedence).`,
+          fixable: true,
+          fix: async () => {
+            await fs.rm(pubDupPath, { recursive: true, force: true });
+            await syncGlobal(config, index);
+            await syncRaycast(config, index);
+            if (projectDir) {
+              await syncProject(projectDir, config);
+            }
+          },
+        });
+      }
     }
   }
 

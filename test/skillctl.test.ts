@@ -1497,5 +1497,35 @@ describe("skillctl core", () => {
         "utf8",
       ),
     ).toContain("public-skill");
+
+    // 11. Shadowed free/public skill when installing paid/private version:
+    //     detected by doctor (`private-shadows-public`), fixable with --fix, or auto-cleaned with --overwrite
+    await writeSkill(libraryPath, "animate", "animate", "Free public version");
+    await runInstallCommand("@aiforui/install@latest", {
+      token: "super-secret-token-123",
+      npmInstallerRunner: async ({ sandboxRoot }) => {
+        const dir = path.join(sandboxRoot, ".claude", "skills", "animate");
+        await fs.mkdir(dir, { recursive: true });
+        await fs.writeFile(
+          path.join(dir, "SKILL.md"),
+          "---\nname: animate\ndescription: Paid private version\n---\n# Paid\n",
+          "utf8",
+        );
+      },
+    });
+    const shadowIssues = await runDoctor(config, projectDir);
+    const shadowIssue = shadowIssues.find((i) => i.code === "private-shadows-public");
+    expect(shadowIssue).toBeDefined();
+    expect(shadowIssue?.fixable).toBe(true);
+    await shadowIssue!.fix!();
+    await expect(
+      fs.access(path.join(getLibrarySkillsDir(libraryPath), "animate")),
+    ).rejects.toThrow();
+    expect(
+      await fs.readFile(
+        path.join(dotfilesRoot, "private-skills", "animate", "SKILL.md"),
+        "utf8",
+      ),
+    ).toContain("# Paid");
   });
 });
