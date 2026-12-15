@@ -597,7 +597,77 @@ export async function runInstallCommand(
   }
 }
 
-export async function runUpdateCommand(skillNames: string[]): Promise<void> {
+async function collectRelativeFiles(
+  rootDir: string,
+): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+
+  async function walk(dir: string): Promise<void> {
+    let entries;
+    try {
+      entries = await fs.readdir(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (entry.name === ".DS_Store" || entry.name === ".git") continue;
+      const full = path.join(dir, entry.name);
+      const rel = path.relative(rootDir, full).split(path.sep).join("/");
+      const lstat = await fs.lstat(full);
+      if (lstat.isSymbolicLink()) continue;
+      if (lstat.isDirectory()) {
+        await walk(full);
+      } else if (lstat.isFile()) {
+        out.set(rel, await fs.readFile(full, "utf8"));
+      }
+    }
+  }
+
+  await walk(rootDir);
+  return out;
+}
+
+async function diffSkillDirs(
+  localDir: string,
+  upstreamDir: string,
+): Promise<{ added: string[]; modified: string[]; removed: string[] }> {
+  const [localFiles, upstreamFiles] = await Promise.all([
+    collectRelativeFiles(localDir),
+    collectRelativeFiles(upstreamDir),
+  ]);
+  const added: string[] = [];
+  const modified: string[] = [];
+  const removed: string[] = [];
+
+  for (const [rel, upContent] of upstreamFiles) {
+    if (!localFiles.has(rel)) {
+      added.push(rel);
+    } else if (localFiles.get(rel) !== upContent) {
+      modified.push(rel);
+    }
+  }
+  for (const rel of localFiles.keys()) {
+    if (!upstreamFiles.has(rel)) {
+      removed.push(rel);
+    }
+  }
+  return {
+    added: added.sort(),
+    modified: modified.sort(),
+    removed: removed.sort(),
+  };
+}
+
+export interface UpdateCommandOptions {
+  dryRun?: boolean;
+  json?: boolean;
+}
+
+export async function runUpdateCommand(
+  skillNames: string[],
+  options: UpdateCommandOptions = {},
+): Promise<void> {
+  const dryRun = Boolean(options.dryRun);
   const config = await loadConfig();
   const index = await loadLibraryIndex(config.libraryPath);
 
@@ -609,6 +679,16 @@ export async function runUpdateCommand(skillNames: string[]): Promise<void> {
           .map(([name]) => name);
 
   if (candidates.length === 0) {
+    if (options.json) {
+      console.log(
+        JSON.stringify(
+          { dryRun, updated: [], unchanged: [], details: [] },
+          null,
+          2,
+        ),
+      );
+      return;
+    }
     console.log(
       pc.yellow(
         "No skills with a tracked upstream source in index.yaml. Install remote skills with `skillctl install <owner/repo>` first.",
@@ -631,7 +711,7 @@ export async function runUpdateCommand(skillNames: string[]): Promise<void> {
     bySource.set(src, list);
   }
 
-  if (noSource.length > 0) {
+  if (noSource.length > 0 && !options.json) {
     console.log(
       pc.yellow(`No upstream source recorded for: ${noSource.join(", ")}`),
     );
@@ -639,9 +719,23 @@ export async function runUpdateCommand(skillNames: string[]): Promise<void> {
 
   const librarySkillsDir = getLibrarySkillsDir(config.libraryPath);
   const updated: string[] = [];
+  const unchanged: string[] = [];
+  const details: Array<{
+    name: string;
+    source: string;
+    status: "updated" | "would-update" | "unchanged";
+    previousCommit?: string;
+    upstreamCommit?: string;
+    added: string[];
+    modified: string[];
+    removed: string[];
+  }> = [];
+  let indexDirty = false;
+  const nowIso = new Date().toISOString();
 
   for (const [source, wanted] of bySource) {
     let searchRoot = path.resolve(source);
+    let repoRootForGit = searchRoot;
     let tempDir: string | null = null;
     try {
       let isLocal = false;
@@ -655,23 +749,31 @@ export async function runUpdateCommand(skillNames: string[]): Promise<void> {
       if (!isLocal) {
         const parsed = parseGitSource(source);
         if (!parsed) {
-          console.error(pc.red(`Invalid source "${source}", skipping.`));
+          if (!options.json) {
+            console.error(pc.red(`Invalid source "${source}", skipping.`));
+          }
           continue;
         }
         tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "skillctl-update-"));
-        console.log(pc.dim(`Updating from ${parsed.repoUrl}...`));
+        if (!options.json) {
+          console.log(pc.dim(`Checking ${parsed.repoUrl}...`));
+        }
         const cloneArgs = ["clone", "--depth", "1"];
         if (parsed.branch) {
           cloneArgs.push("--branch", parsed.branch);
         }
         cloneArgs.push("--", parsed.repoUrl, tempDir);
         await execFileAsync("git", cloneArgs);
+        repoRootForGit = tempDir;
         searchRoot = parsed.subpath
           ? path.resolve(tempDir, parsed.subpath)
           : tempDir;
       }
 
-      const skillDirs = await findSkillDirsRecursive(searchRoot);
+      const upstreamSha = await getGitHeadSha(repoRootForGit);
+      const skillDirs = await findSkillDirsRecursive(searchRoot, {
+        includeDeprecated: true,
+      });
       const wantedSet = new Set(wanted);
 
       for (const dir of skillDirs) {
@@ -680,8 +782,64 @@ export async function runUpdateCommand(skillNames: string[]): Promise<void> {
         if (!wantedSet.has(name) || !isSafeSkillSegment(name)) continue;
 
         const destDir = resolveSafeChildPath(librarySkillsDir, name);
-        await copySkillDir(dir, destDir);
+        let localHash: string | null = null;
+        try {
+          await fs.access(destDir);
+          localHash = await computeDirHash(destDir);
+        } catch {
+          localHash = null;
+        }
+
+        const upstreamHash = await computeDirHash(dir);
+        const prevCommit = index.skills[name]?.commit;
+
+        if (localHash && localHash === upstreamHash) {
+          unchanged.push(name);
+          details.push({
+            name,
+            source,
+            status: "unchanged",
+            previousCommit: prevCommit,
+            upstreamCommit: upstreamSha,
+            added: [],
+            modified: [],
+            removed: [],
+          });
+          if (!dryRun && upstreamSha && prevCommit !== upstreamSha) {
+            index.skills[name] = {
+              ...(index.skills[name] ?? {}),
+              commit: upstreamSha,
+              updatedAt: nowIso,
+            };
+            indexDirty = true;
+          }
+          continue;
+        }
+
+        const diff = localHash
+          ? await diffSkillDirs(destDir, dir)
+          : { added: ["SKILL.md"], modified: [], removed: [] };
+
+        if (!dryRun) {
+          await copySkillDir(dir, destDir);
+          index.skills[name] = {
+            ...(index.skills[name] ?? {}),
+            source,
+            ...(upstreamSha ? { commit: upstreamSha } : {}),
+            updatedAt: nowIso,
+          };
+          indexDirty = true;
+        }
+
         updated.push(name);
+        details.push({
+          name,
+          source,
+          status: dryRun ? "would-update" : "updated",
+          previousCommit: prevCommit,
+          upstreamCommit: upstreamSha,
+          ...diff,
+        });
       }
     } finally {
       if (tempDir) {
@@ -690,16 +848,64 @@ export async function runUpdateCommand(skillNames: string[]): Promise<void> {
     }
   }
 
-  if (updated.length > 0) {
+  if (indexDirty && !dryRun) {
+    await saveLibraryIndex(config.libraryPath, index);
+  }
+
+  if (options.json) {
     console.log(
-      pc.green(
-        `Updated ${updated.length} skill(s): ${updated.sort().join(", ")}`,
+      JSON.stringify(
+        {
+          dryRun,
+          updated: updated.sort(),
+          unchanged: unchanged.sort(),
+          details,
+        },
+        null,
+        2,
       ),
     );
+    return;
+  }
+
+  for (const item of details) {
+    if (item.status === "unchanged") continue;
+    const parts: string[] = [];
+    if (item.added.length > 0) parts.push(pc.green(`+${item.added.length} added`));
+    if (item.modified.length > 0) parts.push(pc.yellow(`~${item.modified.length} modified`));
+    if (item.removed.length > 0) parts.push(pc.red(`-${item.removed.length} removed`));
+    const shaNote =
+      item.previousCommit && item.upstreamCommit && item.previousCommit !== item.upstreamCommit
+        ? ` ${pc.dim(`(${item.previousCommit.slice(0, 7)} → ${item.upstreamCommit.slice(0, 7)})`)}`
+        : item.upstreamCommit
+          ? ` ${pc.dim(`(@${item.upstreamCommit.slice(0, 7)})`)}`
+          : "";
+    const tag = dryRun ? badge("UPDATE", "yellow") : badge("UPDATED", "green");
     console.log(
-      pc.dim(
-        "Tip: run `skillctl sync --all` if any projects use --copy mode for these skills.",
-      ),
+      `  ${tag} ${pc.bold(item.name)}${shaNote}${parts.length > 0 ? ` ${pc.dim("·")} ${parts.join(", ")}` : ""}`,
+    );
+  }
+
+  if (updated.length > 0) {
+    console.log(
+      dryRun
+        ? pc.yellow(
+            `Dry run: ${updated.length} skill(s) have upstream updates: ${updated.sort().join(", ")}`,
+          )
+        : pc.green(
+            `Updated ${updated.length} skill(s): ${updated.sort().join(", ")}`,
+          ),
+    );
+    if (!dryRun) {
+      console.log(
+        pc.dim(
+          "Tip: run `skillctl sync --all` if any projects use --copy mode for these skills.",
+        ),
+      );
+    }
+  } else if (unchanged.length > 0) {
+    console.log(
+      pc.green(`All ${unchanged.length} tracked skill(s) are already up to date.`),
     );
   } else {
     console.log(pc.yellow("No skills were updated."));

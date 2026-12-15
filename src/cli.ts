@@ -241,6 +241,8 @@ libraryCmd
 program
   .command("update [skills...]")
   .description("Re-pull installed skill(s) from their recorded upstream source in index.yaml")
+  .option("--dry-run", "Preview upstream changes without overwriting local library files")
+  .option("--json", "Output machine-readable JSON summary")
   .action(lazy(() => import("./commands/install.js").then((m) => m.runUpdateCommand)));
 
 program

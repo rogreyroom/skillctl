@@ -1233,4 +1233,69 @@ describe("skillctl core", () => {
     const installedAfterExclude = (await listLibrarySkills(libraryPath)).map((s) => s.name);
     expect(installedAfterExclude).toEqual(["my-deep-skill", "pdf", "xlsx"]);
   });
+
+  it("supports update --dry-run --json with file-level diff and skips unchanged skills", async () => {
+    const config = createDefaultConfig();
+    config.libraryPath = libraryPath;
+    await saveConfig(config);
+
+    const upstream = path.join(tmpHome, "upstream-update-repo");
+    const skillSrc = path.join(upstream, "skills", "alpha-skill");
+    await fs.mkdir(skillSrc, { recursive: true });
+    await fs.writeFile(
+      path.join(skillSrc, "SKILL.md"),
+      "---\nname: alpha-skill\ndescription: v1\n---\n# v1\n",
+      "utf8",
+    );
+
+    await runInstallCommand(upstream, { all: true });
+
+    // Mutate upstream (modify SKILL.md + add a reference file)
+    await fs.writeFile(
+      path.join(skillSrc, "SKILL.md"),
+      "---\nname: alpha-skill\ndescription: v2\n---\n# v2\n",
+      "utf8",
+    );
+    await fs.writeFile(path.join(skillSrc, "extra.md"), "# extra\n", "utf8");
+
+    const captureUpdateJson = async (opts: { dryRun?: boolean; json?: boolean }) => {
+      const chunks: string[] = [];
+      const spy = vi.spyOn(console, "log").mockImplementation((...args: unknown[]) => {
+        chunks.push(args.map(String).join(" "));
+      });
+      try {
+        await runUpdateCommand(["alpha-skill"], opts);
+      } finally {
+        spy.mockRestore();
+      }
+      return JSON.parse(chunks.join("\n"));
+    };
+
+    // 1. Dry run detects changes without overwriting library
+    const dryRes = await captureUpdateJson({ dryRun: true, json: true });
+    expect(dryRes.dryRun).toBe(true);
+    expect(dryRes.updated).toEqual(["alpha-skill"]);
+    expect(dryRes.details[0].status).toBe("would-update");
+    expect(dryRes.details[0].modified).toEqual(["SKILL.md"]);
+    expect(dryRes.details[0].added).toEqual(["extra.md"]);
+    const stillV1 = await fs.readFile(
+      path.join(getLibrarySkillsDir(libraryPath), "alpha-skill", "SKILL.md"),
+      "utf8",
+    );
+    expect(stillV1).toContain("# v1");
+
+    // 2. Real update applies changes
+    const applyRes = await captureUpdateJson({ json: true });
+    expect(applyRes.updated).toEqual(["alpha-skill"]);
+    const nowV2 = await fs.readFile(
+      path.join(getLibrarySkillsDir(libraryPath), "alpha-skill", "SKILL.md"),
+      "utf8",
+    );
+    expect(nowV2).toContain("# v2");
+
+    // 3. Re-running update reports unchanged
+    const noopRes = await captureUpdateJson({ json: true });
+    expect(noopRes.updated).toEqual([]);
+    expect(noopRes.unchanged).toEqual(["alpha-skill"]);
+  });
 });
