@@ -246,6 +246,27 @@ export async function runInfoCommand(skillName: string): Promise<void> {
     ],
     ["Global", isGlobal ? badge("global", "cyan") : pc.dim("no")],
   ];
+  const sizeParts = [
+    `~${skill.estimatedTokens ?? 0} tokens`,
+    `${skill.descriptionChars ?? 0}/1024 desc chars`,
+  ];
+  const extras: string[] = [];
+  if (skill.hasScripts) extras.push(badge("scripts/", "blue"));
+  if (skill.hasReferences) extras.push(badge("references/", "blue"));
+  rows.push([
+    "Context size",
+    `${pc.dim(sizeParts.join(" · "))}${extras.length > 0 ? ` ${extras.join(" ")}` : ""}`,
+  ]);
+
+  if (skill.license) {
+    rows.push(["License", sanitizeTerminalText(skill.license)]);
+  }
+  if (skill.compatibility) {
+    rows.push(["Compatibility", sanitizeTerminalText(skill.compatibility)]);
+  }
+  if (skill.allowedTools) {
+    rows.push(["Allowed tools", pc.dim(sanitizeTerminalText(skill.allowedTools))]);
+  }
   if (isRaycastPinned) {
     rows.push(["Raycast", badge("pinned", "magenta")]);
   }
@@ -253,7 +274,10 @@ export async function runInfoCommand(skillName: string): Promise<void> {
     rows.push(["Groups", groups.map((g) => badge(g, "magenta")).join(" ")]);
   }
   if (entry?.source) {
-    rows.push(["Source", pc.dim(sanitizeTerminalText(entry.source))]);
+    const commitSuffix = entry.commit
+      ? ` ${pc.dim(`@${entry.commit.slice(0, 7)}`)}`
+      : "";
+    rows.push(["Source", `${pc.dim(sanitizeTerminalText(entry.source))}${commitSuffix}`]);
   }
   if (entry?.match) {
     const parts: string[] = [];

@@ -24,6 +24,8 @@ export interface SkillIndexEntry {
   defaultMode?: InstallMode;
   description?: string;
   source?: string;
+  commit?: string;
+  updatedAt?: string;
 }
 
 export interface LibraryIndex {
@@ -49,10 +51,13 @@ export interface SkillValidationIssue {
   code:
     | "missing-skill-md"
     | "invalid-frontmatter"
+    | "duplicate-frontmatter-key"
     | "missing-name"
     | "invalid-name-format"
+    | "name-too-long"
     | "name-mismatch"
-    | "missing-description";
+    | "missing-description"
+    | "description-too-long";
   message: string;
 }
 
@@ -62,6 +67,15 @@ export interface SkillInfo {
   skillMdPath: string;
   frontmatterName?: string;
   description?: string;
+  license?: string;
+  compatibility?: string;
+  allowedTools?: string;
+  metadata?: Record<string, string>;
+  descriptionChars?: number;
+  bodyChars?: number;
+  estimatedTokens?: number;
+  hasScripts?: boolean;
+  hasReferences?: boolean;
   issues: SkillValidationIssue[];
 }
 

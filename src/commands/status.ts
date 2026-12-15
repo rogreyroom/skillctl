@@ -3,8 +3,11 @@ import pc from "picocolors";
 import { loadConfig, loadMergedProjectManifest } from "../config.js";
 import {
   discoverProjectUnmanagedSkills,
+  estimateTokens,
   listLibrarySkills,
   loadLibraryIndex,
+  RECOMMENDED_MAX_GLOBAL_DESC_CHARS,
+  RECOMMENDED_MAX_GLOBAL_SKILLS,
 } from "../library.js";
 import { resolveGitInfo } from "../linker.js";
 import { badge, renderCard } from "../ui.js";
@@ -27,6 +30,16 @@ export async function runStatusCommand(options: {
   const repoCount = Object.keys(existing.shared?.skills ?? {}).length;
   const localCount = Object.keys(existing.local?.skills ?? {}).length;
 
+  const skillMap = new Map(librarySkills.map((s) => [s.name, s]));
+  const globalDescChars = index.global.reduce(
+    (sum, name) => sum + (skillMap.get(name)?.descriptionChars ?? 0),
+    0,
+  );
+  const globalPromptTokens = estimateTokens(globalDescChars);
+  const globalBudgetHeavy =
+    index.global.length > RECOMMENDED_MAX_GLOBAL_SKILLS ||
+    globalDescChars > RECOMMENDED_MAX_GLOBAL_DESC_CHARS;
+
   if (options.json) {
     const payload = {
       libraryPath: config.libraryPath,
@@ -37,6 +50,12 @@ export async function runStatusCommand(options: {
         antigravity: config.agents.antigravity,
       },
       global: index.global,
+      globalContextBudget: {
+        skillCount: index.global.length,
+        descriptionChars: globalDescChars,
+        estimatedDescriptionTokens: globalPromptTokens,
+        heavy: globalBudgetHeavy,
+      },
       project: {
         dir: projectDir,
         name: path.basename(projectDir),
@@ -73,6 +92,11 @@ export async function runStatusCommand(options: {
     `pinned: ${config.raycast.pinned.length > 0 ? pc.magenta(String(config.raycast.pinned.length)) : pc.dim("0")}`,
   ].join(pc.dim(" · "));
 
+  const globalBudgetValue =
+    index.global.length > 0
+      ? `${globalBudgetHeavy ? pc.yellow(`~${globalPromptTokens} desc tokens`) : pc.green(`~${globalPromptTokens} desc tokens`)} ${pc.dim(`(${index.global.length} always-on)`)}`
+      : pc.dim("~0 tokens");
+
   const rows: Array<[string, string]> = [
     [
       "Library",
@@ -85,6 +109,7 @@ export async function runStatusCommand(options: {
         ? index.global.map((g) => pc.cyan(g)).join(pc.dim(", "))
         : pc.dim("(none)"),
     ],
+    ["Global budget", globalBudgetValue],
     ["Project", projectValue],
     ["Project skills", projectCounts],
     ["Raycast", raycastValue],

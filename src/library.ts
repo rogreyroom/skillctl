@@ -18,6 +18,14 @@ import type {
 } from "./types.js";
 
 export const KEBAB_CASE_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+export const MAX_SKILL_NAME_LENGTH = 64;
+export const MAX_SKILL_DESCRIPTION_LENGTH = 1024;
+export const RECOMMENDED_MAX_GLOBAL_SKILLS = 10;
+export const RECOMMENDED_MAX_GLOBAL_DESC_CHARS = 4000;
+
+export function estimateTokens(chars: number): number {
+  return Math.ceil(chars / 4);
+}
 
 export function isValidSkillName(name: string): boolean {
   return KEBAB_CASE_RE.test(name);
@@ -208,19 +216,30 @@ function skipLeadingPreamble(content: string): {
   return { offset: i };
 }
 
-export function parseSkillFrontmatter(content: string): {
+export interface ParsedFrontmatter {
   name?: string;
   description?: string;
+  license?: string;
+  compatibility?: string;
+  allowedTools?: string;
+  metadata?: Record<string, string>;
+  bodyChars?: number;
   error?: string;
-} {
+  errorCode?: "invalid-frontmatter" | "duplicate-frontmatter-key";
+}
+
+export function parseSkillFrontmatter(content: string): ParsedFrontmatter {
   const preamble = skipLeadingPreamble(content);
   if (preamble.error) {
-    return { error: preamble.error };
+    return { error: preamble.error, errorCode: "invalid-frontmatter" };
   }
 
   const start = preamble.offset;
   if (!content.startsWith("---", start)) {
-    return { error: "Missing YAML frontmatter delimited by ---" };
+    return {
+      error: "Missing YAML frontmatter delimited by ---",
+      errorCode: "invalid-frontmatter",
+    };
   }
 
   let bodyStart = start + 3;
@@ -229,12 +248,16 @@ export function parseSkillFrontmatter(content: string): {
   } else if (content[bodyStart] === "\n") {
     bodyStart += 1;
   } else {
-    return { error: "Missing YAML frontmatter delimited by ---" };
+    return {
+      error: "Missing YAML frontmatter delimited by ---",
+      errorCode: "invalid-frontmatter",
+    };
   }
 
   // Linear scan for closing `---` on its own line (no quadratic regex backtracking)
   let cursor = bodyStart;
   let closingStart = -1;
+  let afterClosing = content.length;
   while (cursor <= content.length) {
     const lineEnd = content.indexOf("\n", cursor);
     const rawLine =
@@ -242,6 +265,7 @@ export function parseSkillFrontmatter(content: string): {
     const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
     if (line === "---") {
       closingStart = cursor;
+      afterClosing = lineEnd === -1 ? content.length : lineEnd + 1;
       break;
     }
     if (lineEnd === -1) break;
@@ -249,26 +273,91 @@ export function parseSkillFrontmatter(content: string): {
   }
 
   if (closingStart === -1) {
-    return { error: "Missing YAML frontmatter delimited by ---" };
+    return {
+      error: "Missing YAML frontmatter delimited by ---",
+      errorCode: "invalid-frontmatter",
+    };
   }
 
   const yamlBlock = content.slice(bodyStart, closingStart);
+  const bodyChars = content.slice(afterClosing).trim().length;
+
   try {
-    const data = YAML.parse(yamlBlock) as Record<string, unknown> | null;
-    if (!data || typeof data !== "object") {
-      return { error: "Frontmatter must be a YAML mapping" };
+    const doc = YAML.parseDocument(yamlBlock, {
+      strict: true,
+      uniqueKeys: true,
+    });
+    if (doc.errors.length > 0) {
+      const firstErr = doc.errors[0]!;
+      const msg = firstErr.message.split("\n")[0] ?? firstErr.message;
+      const isDuplicate = /map keys must be unique|duplicate/i.test(msg);
+      return {
+        error: `Invalid YAML frontmatter: ${msg}`,
+        errorCode: isDuplicate
+          ? "duplicate-frontmatter-key"
+          : "invalid-frontmatter",
+      };
     }
+
+    const data = doc.toJS() as Record<string, unknown> | null;
+    if (!data || typeof data !== "object" || Array.isArray(data)) {
+      return {
+        error: "Frontmatter must be a YAML mapping",
+        errorCode: "invalid-frontmatter",
+      };
+    }
+
+    let metadata: Record<string, string> | undefined;
+    if (
+      data.metadata &&
+      typeof data.metadata === "object" &&
+      !Array.isArray(data.metadata)
+    ) {
+      const entries = Object.entries(
+        data.metadata as Record<string, unknown>,
+      ).filter(([, v]) => v !== null && v !== undefined);
+      if (entries.length > 0) {
+        metadata = Object.fromEntries(entries.map(([k, v]) => [k, String(v)]));
+      }
+    }
+
+    const rawAllowedTools = data["allowed-tools"];
+    const allowedTools =
+      typeof rawAllowedTools === "string"
+        ? rawAllowedTools.trim()
+        : Array.isArray(rawAllowedTools)
+          ? rawAllowedTools.map(String).join(" ").trim()
+          : undefined;
+
     return {
       name: typeof data.name === "string" ? data.name.trim() : undefined,
       description:
         typeof data.description === "string"
           ? data.description.trim()
           : undefined,
+      license:
+        typeof data.license === "string" ? data.license.trim() : undefined,
+      compatibility:
+        typeof data.compatibility === "string"
+          ? data.compatibility.trim()
+          : undefined,
+      allowedTools: allowedTools || undefined,
+      metadata,
+      bodyChars,
     };
   } catch (err) {
     return {
       error: `Invalid YAML frontmatter: ${err instanceof Error ? err.message : String(err)}`,
+      errorCode: "invalid-frontmatter",
     };
+  }
+}
+
+async function dirExists(p: string): Promise<boolean> {
+  try {
+    return (await fs.stat(p)).isDirectory();
+  } catch {
+    return false;
   }
 }
 
@@ -285,6 +374,17 @@ export async function inspectSkillDir(
       message: `Folder name "${folderName}" must be kebab-case (lowercase letters, digits, hyphens).`,
     });
   }
+  if (folderName.length > MAX_SKILL_NAME_LENGTH) {
+    issues.push({
+      code: "name-too-long",
+      message: `Folder name "${folderName}" exceeds ${MAX_SKILL_NAME_LENGTH} characters (${folderName.length}).`,
+    });
+  }
+
+  const [hasScripts, hasReferences] = await Promise.all([
+    dirExists(path.join(skillDir, "scripts")),
+    dirExists(path.join(skillDir, "references")),
+  ]);
 
   let content: string;
   try {
@@ -298,6 +398,8 @@ export async function inspectSkillDir(
       name: folderName,
       dirPath: skillDir,
       skillMdPath,
+      hasScripts,
+      hasReferences,
       issues,
     };
   }
@@ -305,7 +407,7 @@ export async function inspectSkillDir(
   const parsed = parseSkillFrontmatter(content);
   if (parsed.error) {
     issues.push({
-      code: "invalid-frontmatter",
+      code: parsed.errorCode ?? "invalid-frontmatter",
       message: parsed.error,
     });
   } else {
@@ -321,6 +423,12 @@ export async function inspectSkillDir(
           message: `Frontmatter name "${parsed.name}" must be kebab-case.`,
         });
       }
+      if (parsed.name.length > MAX_SKILL_NAME_LENGTH) {
+        issues.push({
+          code: "name-too-long",
+          message: `Frontmatter name "${parsed.name}" exceeds the agentskills.io limit of ${MAX_SKILL_NAME_LENGTH} characters (${parsed.name.length}).`,
+        });
+      }
       if (parsed.name !== folderName) {
         issues.push({
           code: "name-mismatch",
@@ -334,8 +442,16 @@ export async function inspectSkillDir(
         code: "missing-description",
         message: "SKILL.md frontmatter is missing a `description` field.",
       });
+    } else if (parsed.description.length > MAX_SKILL_DESCRIPTION_LENGTH) {
+      issues.push({
+        code: "description-too-long",
+        message: `Frontmatter description exceeds the agentskills.io limit of ${MAX_SKILL_DESCRIPTION_LENGTH} characters (${parsed.description.length}).`,
+      });
     }
   }
+
+  const descriptionChars = parsed.description?.length ?? 0;
+  const bodyChars = parsed.bodyChars ?? 0;
 
   return {
     name: folderName,
@@ -343,6 +459,15 @@ export async function inspectSkillDir(
     skillMdPath,
     frontmatterName: parsed.name,
     description: parsed.description,
+    license: parsed.license,
+    compatibility: parsed.compatibility,
+    allowedTools: parsed.allowedTools,
+    metadata: parsed.metadata,
+    descriptionChars,
+    bodyChars,
+    estimatedTokens: estimateTokens(content.length),
+    hasScripts,
+    hasReferences,
     issues,
   };
 }

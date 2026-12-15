@@ -8,8 +8,11 @@ import {
 } from "./config.js";
 import {
   computeDirHash,
+  estimateTokens,
   listLibrarySkills,
   loadLibraryIndex,
+  RECOMMENDED_MAX_GLOBAL_DESC_CHARS,
+  RECOMMENDED_MAX_GLOBAL_SKILLS,
 } from "./library.js";
 import {
   copySkillDir,
@@ -88,7 +91,10 @@ export async function runDoctor(
     for (const valIssue of skill.issues) {
       issues.push({
         severity:
-          valIssue.code === "missing-description" ? "warn" : "error",
+          valIssue.code === "missing-description" ||
+          valIssue.code === "description-too-long"
+            ? "warn"
+            : "error",
         scope: "library",
         code: valIssue.code,
         message: `[${skill.name}] ${valIssue.message}`,
@@ -97,7 +103,9 @@ export async function runDoctor(
     }
   }
 
-  // 2. Check index.yaml references to missing skills
+  // 2. Check index.yaml references to missing skills & global context budget
+  const skillByName = new Map(librarySkills.map((s) => [s.name, s]));
+  let globalDescChars = 0;
   for (const globalSkill of index.global) {
     if (!availableNames.has(globalSkill)) {
       issues.push({
@@ -107,7 +115,22 @@ export async function runDoctor(
         message: `Global skill "${globalSkill}" in index.yaml does not exist in ${librarySkillsDir}.`,
         fixable: false,
       });
+    } else {
+      globalDescChars += skillByName.get(globalSkill)?.descriptionChars ?? 0;
     }
+  }
+
+  if (
+    index.global.length > RECOMMENDED_MAX_GLOBAL_SKILLS ||
+    globalDescChars > RECOMMENDED_MAX_GLOBAL_DESC_CHARS
+  ) {
+    issues.push({
+      severity: "warn",
+      scope: "global",
+      code: "global-context-budget",
+      message: `Global skills are heavy: ${index.global.length} always-on skills (~${estimateTokens(globalDescChars)} description tokens). Consider moving stack-specific skills to per-project manifests.`,
+      fixable: false,
+    });
   }
 
   // 3. Broken symlinks in global and raycast folders
