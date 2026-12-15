@@ -74,6 +74,19 @@ export function getLibrarySkillsDir(libraryPath: string): string {
   return path.join(expandHome(libraryPath), "skills");
 }
 
+export function getDefaultPrivateLibraryPath(libraryPath: string): string {
+  return path.join(path.dirname(expandHome(libraryPath)), "private-skills");
+}
+
+export function getPrivateLibraryPath(config: {
+  libraryPath: string;
+  privateLibraryPath?: string;
+}): string {
+  return config.privateLibraryPath
+    ? expandHome(config.privateLibraryPath)
+    : getDefaultPrivateLibraryPath(config.libraryPath);
+}
+
 export function getLibraryIndexPath(libraryPath: string): string {
   return path.join(expandHome(libraryPath), "index.yaml");
 }

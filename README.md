@@ -145,6 +145,7 @@ You can mix personal and team-shared skills in the same repository:
 - `skillctl init` offers **All personal**, **All shared in repo**, or **Mixed**.
 - `skillctl add <skill>` (or `--link`) adds a personal symlink to `.skillctl.local.json`.
 - `skillctl add <skill> --copy` adds a committed copy to `.skillctl.json`.
+- **Private / licensed skills** (e.g. `skillctl install @aiforui/install@latest --token=...` or `--private`): stored in sibling `~/dotfiles/private-skills/` (automatically added to `~/dotfiles/.gitignore`), never store your token, can never be `--copy`ed into repos or exported to plugins, and show a **`PRIVATE`** badge in `skillctl list`. To let teammates who have their own token opt in on a shared repo, run `skillctl add <skill> --private-ref` — `.skillctl.json` stores only a reference (no files, no token), auto-linking for teammates who installed it locally and skipping cleanly with an install hint for everyone else.
 
 ## Command Reference
 
@@ -155,12 +156,12 @@ Run `skillctl --help` or `skillctl <command> --help` for all flags.
 | `skillctl setup` | Configure library path, toggle Claude Code & Antigravity targets, and migrate existing skills |
 | `skillctl status [--json]` | Show library path, enabled targets, global/project skill counts, worktree state, and Raycast bridge |
 | `skillctl init` | Scan project, capture unknown local skills, suggest matches, and sync (auto-runs setup on first run) |
-| `skillctl add [skills...]` | Add skill(s) to current project (`--link` personal / `--copy` shared) |
+| `skillctl add [skills...]` | Add skill(s) to current project (`--link` personal / `--copy` shared / `--private-ref` optional private reference for licensed teammates) |
 | `skillctl rm [skills...]` | Remove skill(s) from current project |
 | `skillctl sync` | Rebuild symlinks/copies (`--all` for all tracked projects; `--from-packages` for `node_modules` bundled skills; `--gitignore` to manage `.gitignore` instead of `.git/info/exclude`) |
 | `skillctl diff [skill]` | Compare copied (`--copy`) project skills against your central library |
 | `skillctl promote [skill]` | Push improvements from copied (`--copy`) project skills back up to your library |
-| `skillctl list` (`ls`) | List all library skills (`-p, --project` for current project only; `--json` for scripting) |
+| `skillctl list` (`ls`) | List all library skills (`-p, --project` for current project; `--private` for private skills only; `--json` for scripting) |
 | `skillctl new <name>` | Scaffold a new kebab-case skill with Raycast-valid `SKILL.md` frontmatter and optional match rules |
 | `skillctl edit [skill]` | Open a skill's `SKILL.md` in `$EDITOR` and validate frontmatter on save |
 | `skillctl search <query>` | Search library skills by name, description, `@group`, or match rules |
@@ -170,8 +171,9 @@ Run `skillctl --help` or `skillctl <command> --help` for all flags.
 | `skillctl library export-plugin` | Export `.claude-plugin/marketplace.json` & `plugin.json` from your library and `@groups` |
 | `skillctl global list\|add\|rm\|sync` | Manage global skills in `~/.agents/skills` (plus `~/.claude/skills` and `~/.gemini/config/skills` if enabled) |
 | `skillctl raycast use\|clear\|add\|rm\|status` | Switch active project or pin skills in `~/.config/raycast/skills` (macOS) |
-| `skillctl install <source>` | Import skill(s) from GitHub (`owner/repo`, tree URL, git URL) or local folder (`--list`, `--plugin`, `--group`, `--skill`, `--exclude`, `--select`, `--all`) |
-| `skillctl update [skills...]` | Re-pull installed skill(s) from upstream with file-level diff & commit tracking (`--dry-run`, `--json`) |
+| `skillctl install <source>` | Import skill(s) from GitHub (`owner/repo`, tree URL, git URL), npm CLI installer (`@scope/pkg@latest --token=...`), or local folder (`--list`, `--plugin`, `--group`, `--private`, `--skill`, `--exclude`, `--select`, `--all`) |
+| `skillctl private list\|add\|rm` | Manage private/licensed skills stored in git-ignored `~/dotfiles/private-skills/` |
+| `skillctl update [skills...]` | Re-pull installed skill(s) from upstream with file-level diff & commit tracking (`--dry-run`, `--token`, `--json`) |
 | `skillctl migrate` | Import existing skills from `~/.agents/skills`, `~/.claude/skills`, `~/.cursor/skills`, `~/.codegpt/skills` |
 | `skillctl doctor [--fix] [--json]` | Check/repair broken symlinks, duplicates, legacy `~/.cursor/skills` copies, invalid `SKILL.md`, and copy drift |
 | `skillctl upgrade [--check] [--manager npm\|pnpm\|bun]` | Check for and install the latest version of `skillctl` itself from npm |

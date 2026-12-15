@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -19,10 +19,11 @@ import {
   getGlobalClaudeSkillsDir,
   getHomeDir,
   getLibrarySkillsDir,
+  getPrivateLibraryPath,
   isSafeSkillSegment,
   resolveSafeChildPath,
 } from "../paths.js";
-import { copySkillDir } from "../linker.js";
+import { copySkillDir, ensurePrivateLibraryIgnored } from "../linker.js";
 import { badge, formatSkillRow, sanitizeTerminalText, sectionHeader } from "../ui.js";
 
 const execFileAsync = promisify(execFile);
@@ -251,6 +252,142 @@ export function parseGitSource(source: string): ParsedGitSource | null {
   return null;
 }
 
+const NPM_PKG_SPEC_RE =
+  /^(?:@[a-z0-9_.-]+\/)?[a-z0-9_.-]+(?:@[a-z0-9_.~^-]+)?$/i;
+const SCOPED_NPM_PKG_RE =
+  /^@[a-z0-9_.-]+\/[a-z0-9_.-]+(?:@[a-z0-9_.~^-]+)?$/i;
+
+const SANDBOX_SKIP_DIRS = new Set([
+  "node_modules",
+  ".npm",
+  ".cache",
+  ".pnpm-store",
+  ".git",
+]);
+
+/**
+ * Detect npm CLI skill installer specs:
+ * - explicit `npm:<pkg>` (e.g. `npm:@aiforui/install@latest`)
+ * - scoped npm package starting with `@` (e.g. `@aiforui/install@latest`)
+ */
+export function parseNpmInstallSource(source: string): string | null {
+  if (source.startsWith("npm:")) {
+    const spec = source.slice(4).trim();
+    if (!spec || spec.startsWith("-") || !NPM_PKG_SPEC_RE.test(spec)) {
+      return null;
+    }
+    return spec;
+  }
+  if (source.startsWith("@") && SCOPED_NPM_PKG_RE.test(source.trim())) {
+    return source.trim();
+  }
+  return null;
+}
+
+/**
+ * Scan an isolated installer sandbox (including agent dot-directories like
+ * `.agents/`, `.claude/`, `.cursor/`, `.gemini/`, etc.) and deduplicate
+ * discovered SKILL.md folders by skill name (preferring real dirs over symlinks).
+ */
+export async function findInstalledSkillsInSandbox(
+  sandboxRoot: string,
+  maxDepth = 6,
+): Promise<string[]> {
+  const byName = new Map<string, { dir: string; isSymlink: boolean }>();
+
+  async function walk(dir: string, depth: number): Promise<void> {
+    if (depth > maxDepth) return;
+    try {
+      await fs.access(path.join(dir, "SKILL.md"));
+      const lstat = await fs.lstat(dir);
+      const isSymlink = lstat.isSymbolicLink();
+      const info = await inspectSkillDir(dir);
+      const name = info.frontmatterName || info.name;
+      if (isSafeSkillSegment(name)) {
+        const existing = byName.get(name);
+        if (!existing || (existing.isSymlink && !isSymlink)) {
+          byName.set(name, { dir, isSymlink });
+        }
+      }
+      return;
+    } catch {
+      // keep walking
+    }
+
+    let entries;
+    try {
+      entries = await fs.readdir(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+
+    for (const entry of entries) {
+      if (SANDBOX_SKIP_DIRS.has(entry.name)) continue;
+      if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
+      const fullPath = path.join(dir, entry.name);
+      try {
+        const stat = await fs.stat(fullPath);
+        if (!stat.isDirectory()) continue;
+      } catch {
+        continue;
+      }
+      await walk(fullPath, depth + 1);
+    }
+  }
+
+  await walk(sandboxRoot, 0);
+  return [...byName.values()].map((v) => v.dir).sort();
+}
+
+export type NpmInstallerRunner = (params: {
+  pkgSpec: string;
+  token?: string;
+  sandboxRoot: string;
+  workDir: string;
+}) => Promise<void>;
+
+async function defaultRunNpmSkillInstaller(params: {
+  pkgSpec: string;
+  token?: string;
+  sandboxRoot: string;
+  workDir: string;
+}): Promise<void> {
+  const args = ["--yes", params.pkgSpec];
+  if (params.token) {
+    args.push(`--token=${params.token}`);
+  }
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    HOME: params.sandboxRoot,
+    USERPROFILE: params.sandboxRoot,
+    XDG_CONFIG_HOME: path.join(params.sandboxRoot, ".config"),
+    npm_config_cache:
+      process.env.npm_config_cache ||
+      path.join(os.tmpdir(), "skillctl-npm-cache"),
+  };
+
+  await new Promise<void>((resolve, reject) => {
+    const child = spawn("npx", args, {
+      cwd: params.workDir,
+      env,
+      stdio: "inherit",
+      shell: process.platform === "win32",
+    });
+    child.on("error", reject);
+    child.on("exit", (code) => {
+      if (code === 0) {
+        resolve();
+      } else {
+        reject(
+          new Error(
+            `Installer "${params.pkgSpec}" exited with code ${code ?? "unknown"}.`,
+          ),
+        );
+      }
+    });
+  });
+}
+
 export interface InstallOptions {
   overwrite?: boolean;
   select?: boolean;
@@ -262,7 +399,11 @@ export interface InstallOptions {
   dryRun?: boolean;
   all?: boolean;
   includeDeprecated?: boolean;
+  private?: boolean;
+  token?: string;
   json?: boolean;
+  // Injectable hook for tests
+  npmInstallerRunner?: NpmInstallerRunner;
 }
 
 export async function runInstallCommand(
@@ -270,6 +411,8 @@ export async function runInstallCommand(
   options: InstallOptions,
 ): Promise<void> {
   const isPreviewOnly = Boolean(options.list || options.dryRun);
+  const effectiveToken = options.token ?? process.env.SKILLCTL_INSTALL_TOKEN;
+  const isPrivateInstall = Boolean(options.private || effectiveToken);
   const groupName = options.group?.replace(/^@/, "").trim();
   if (groupName && !isValidSkillName(groupName)) {
     console.error(
@@ -286,10 +429,13 @@ export async function runInstallCommand(
     await ensureLibraryScaffold(config.libraryPath);
   }
   const librarySkillsDir = getLibrarySkillsDir(config.libraryPath);
+  const privateLibraryDir = getPrivateLibraryPath(config);
+  const destBaseDir = isPrivateInstall ? privateLibraryDir : librarySkillsDir;
 
   let searchRoot = path.resolve(source);
   let repoRootForGit = searchRoot;
   let tempDir: string | null = null;
+  let npmPkgSpec: string | null = null;
 
   try {
     let isLocal = false;
@@ -301,44 +447,74 @@ export async function runInstallCommand(
     }
 
     if (!isLocal) {
-      const parsed = parseGitSource(source);
-      if (!parsed) {
-        console.error(
-          pc.red(
-            `Source "${source}" is neither an existing local path nor a valid git URL / owner/repo.`,
-          ),
+      npmPkgSpec = parseNpmInstallSource(source);
+      if (npmPkgSpec) {
+        tempDir = await fs.mkdtemp(
+          path.join(os.tmpdir(), "skillctl-npm-install-"),
         );
-        process.exitCode = 1;
-        return;
-      }
-      tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "skillctl-install-"));
-      if (!options.json) {
-        console.log(pc.dim(`Cloning ${parsed.repoUrl}...`));
-      }
-      const cloneArgs = ["clone", "--depth", "1"];
-      if (parsed.branch) {
-        cloneArgs.push("--branch", parsed.branch);
-      }
-      cloneArgs.push("--", parsed.repoUrl, tempDir);
-      await execFileAsync("git", cloneArgs);
-      repoRootForGit = tempDir;
-      searchRoot = parsed.subpath
-        ? path.resolve(tempDir, parsed.subpath)
-        : tempDir;
-      if (
-        searchRoot !== tempDir &&
-        !searchRoot.startsWith(tempDir + path.sep)
-      ) {
-        console.error(pc.red(`Unsafe subpath "${parsed.subpath}" in URL.`));
-        process.exitCode = 1;
-        return;
+        const workDir = path.join(tempDir, "workspace");
+        await fs.mkdir(workDir, { recursive: true });
+        if (!options.json) {
+          console.log(
+            pc.dim(
+              `Running npm installer ${npmPkgSpec} in isolated sandbox${effectiveToken ? " (with token)" : ""}...`,
+            ),
+          );
+        }
+        const runner =
+          options.npmInstallerRunner ?? defaultRunNpmSkillInstaller;
+        await runner({
+          pkgSpec: npmPkgSpec,
+          token: effectiveToken,
+          sandboxRoot: tempDir,
+          workDir,
+        });
+        searchRoot = tempDir;
+        repoRootForGit = tempDir;
+      } else {
+        const parsed = parseGitSource(source);
+        if (!parsed) {
+          console.error(
+            pc.red(
+              `Source "${source}" is neither an existing local path, npm package (@scope/pkg or npm:<pkg>), nor a valid git URL / owner/repo.`,
+            ),
+          );
+          process.exitCode = 1;
+          return;
+        }
+        tempDir = await fs.mkdtemp(
+          path.join(os.tmpdir(), "skillctl-install-"),
+        );
+        if (!options.json) {
+          console.log(pc.dim(`Cloning ${parsed.repoUrl}...`));
+        }
+        const cloneArgs = ["clone", "--depth", "1"];
+        if (parsed.branch) {
+          cloneArgs.push("--branch", parsed.branch);
+        }
+        cloneArgs.push("--", parsed.repoUrl, tempDir);
+        await execFileAsync("git", cloneArgs);
+        repoRootForGit = tempDir;
+        searchRoot = parsed.subpath
+          ? path.resolve(tempDir, parsed.subpath)
+          : tempDir;
+        if (
+          searchRoot !== tempDir &&
+          !searchRoot.startsWith(tempDir + path.sep)
+        ) {
+          console.error(pc.red(`Unsafe subpath "${parsed.subpath}" in URL.`));
+          process.exitCode = 1;
+          return;
+        }
       }
     }
 
-    const plugins = await discoverRepoPlugins(
-      searchRoot,
-      Boolean(options.includeDeprecated),
-    );
+    const plugins = npmPkgSpec
+      ? []
+      : await discoverRepoPlugins(
+          searchRoot,
+          Boolean(options.includeDeprecated),
+        );
     const pluginBySkillDir = new Map<string, string[]>();
     for (const pl of plugins) {
       for (const d of pl.skillDirs) {
@@ -349,7 +525,9 @@ export async function runInstallCommand(
     }
 
     let skillDirs: string[];
-    if (options.plugin) {
+    if (npmPkgSpec) {
+      skillDirs = await findInstalledSkillsInSandbox(searchRoot);
+    } else if (options.plugin) {
       const wantedPlugin = plugins.find(
         (pl) => pl.name.toLowerCase() === options.plugin!.trim().toLowerCase(),
       );
@@ -444,7 +622,8 @@ export async function runInstallCommand(
         console.log(
           JSON.stringify(
             {
-              source,
+              source: npmPkgSpec ? `npm:${npmPkgSpec}` : source,
+              private: isPrivateInstall,
               plugins: plugins.map((pl) => ({
                 name: pl.name,
                 description: pl.description ?? null,
@@ -467,7 +646,7 @@ export async function runInstallCommand(
       console.log(
         sectionHeader(
           `Available skills (${selected.length})`,
-          sanitizeTerminalText(source),
+          sanitizeTerminalText(npmPkgSpec ? `npm:${npmPkgSpec}` : source),
         ),
       );
       if (plugins.length > 0 && !options.plugin) {
@@ -480,6 +659,7 @@ export async function runInstallCommand(
       const nameWidth = Math.max(...selected.map((s) => s.name.length), 12);
       for (const item of selected) {
         const badges = item.plugins.map((pl) => badge(pl, "magenta"));
+        if (isPrivateInstall) badges.unshift(badge("private", "yellow"));
         console.log(
           formatSkillRow({
             name: item.name,
@@ -520,12 +700,18 @@ export async function runInstallCommand(
       selected = selected.filter((item) => chosenSet.has(item.name));
     }
 
+    let gitIgnoreNote: { repoRoot: string; pattern: string } | null = null;
+    if (isPrivateInstall && selected.length > 0) {
+      await fs.mkdir(destBaseDir, { recursive: true });
+      gitIgnoreNote = await ensurePrivateLibraryIgnored(destBaseDir);
+    }
+
     const installed: string[] = [];
     const skipped: string[] = [];
 
     for (const item of selected) {
       const skillName = item.name;
-      const destDir = resolveSafeChildPath(librarySkillsDir, skillName);
+      const destDir = resolveSafeChildPath(destBaseDir, skillName);
 
       let exists = false;
       try {
@@ -544,16 +730,21 @@ export async function runInstallCommand(
       installed.push(skillName);
     }
 
-    const headSha = await getGitHeadSha(repoRootForGit);
+    const headSha = npmPkgSpec ? undefined : await getGitHeadSha(repoRootForGit);
     const nowIso = new Date().toISOString();
 
     if (installed.length > 0 || (groupName && selected.length > 0)) {
       const index = await loadLibraryIndex(config.libraryPath);
-      const recordedSource = isLocal ? path.resolve(source) : source;
+      const recordedSource = npmPkgSpec
+        ? `npm:${npmPkgSpec}`
+        : isLocal
+          ? path.resolve(source)
+          : source;
       for (const skillName of installed) {
         index.skills[skillName] = {
           ...(index.skills[skillName] ?? {}),
           source: recordedSource,
+          ...(isPrivateInstall ? { private: true } : {}),
           ...(headSha ? { commit: headSha } : {}),
           updatedAt: nowIso,
         };
@@ -570,11 +761,24 @@ export async function runInstallCommand(
     }
 
     if (installed.length > 0) {
-      console.log(
-        pc.green(
-          `Installed ${installed.length} skill(s) into library: ${installed.join(", ")}`,
-        ),
-      );
+      if (isPrivateInstall) {
+        console.log(
+          `${badge("private", "yellow")} ${pc.green(`Installed ${installed.length} private skill(s) into ${destBaseDir}: ${installed.join(", ")}`)}`,
+        );
+        if (gitIgnoreNote) {
+          console.log(
+            pc.dim(
+              `  Ensured "${gitIgnoreNote.pattern}" is ignored in ${path.join(gitIgnoreNote.repoRoot, ".gitignore")}.`,
+            ),
+          );
+        }
+      } else {
+        console.log(
+          pc.green(
+            `Installed ${installed.length} skill(s) into library: ${installed.join(", ")}`,
+          ),
+        );
+      }
     }
     if (groupName && selected.length > 0) {
       console.log(
@@ -661,6 +865,8 @@ async function diffSkillDirs(
 export interface UpdateCommandOptions {
   dryRun?: boolean;
   json?: boolean;
+  token?: string;
+  npmInstallerRunner?: NpmInstallerRunner;
 }
 
 export async function runUpdateCommand(
@@ -668,6 +874,7 @@ export async function runUpdateCommand(
   options: UpdateCommandOptions = {},
 ): Promise<void> {
   const dryRun = Boolean(options.dryRun);
+  const effectiveToken = options.token ?? process.env.SKILLCTL_INSTALL_TOKEN;
   const config = await loadConfig();
   const index = await loadLibraryIndex(config.libraryPath);
 
@@ -718,6 +925,7 @@ export async function runUpdateCommand(
   }
 
   const librarySkillsDir = getLibrarySkillsDir(config.libraryPath);
+  const privateLibraryDir = getPrivateLibraryPath(config);
   const updated: string[] = [];
   const unchanged: string[] = [];
   const details: Array<{
@@ -737,6 +945,7 @@ export async function runUpdateCommand(
     let searchRoot = path.resolve(source);
     let repoRootForGit = searchRoot;
     let tempDir: string | null = null;
+    let npmPkgSpec: string | null = null;
     try {
       let isLocal = false;
       try {
@@ -747,33 +956,70 @@ export async function runUpdateCommand(
       }
 
       if (!isLocal) {
-        const parsed = parseGitSource(source);
-        if (!parsed) {
-          if (!options.json) {
-            console.error(pc.red(`Invalid source "${source}", skipping.`));
+        npmPkgSpec = parseNpmInstallSource(source);
+        if (npmPkgSpec) {
+          const anyPrivate = wanted.some((n) => index.skills[n]?.private);
+          if (anyPrivate && !effectiveToken) {
+            if (!options.json) {
+              console.log(
+                `${badge("private", "yellow")} ${pc.dim(`Skipping ${npmPkgSpec} (${wanted.join(", ")}) — pass --token=... or SKILLCTL_INSTALL_TOKEN=... to update.`)}`,
+              );
+            }
+            continue;
           }
-          continue;
+          tempDir = await fs.mkdtemp(
+            path.join(os.tmpdir(), "skillctl-npm-update-"),
+          );
+          const workDir = path.join(tempDir, "workspace");
+          await fs.mkdir(workDir, { recursive: true });
+          if (!options.json) {
+            console.log(pc.dim(`Checking npm installer ${npmPkgSpec}...`));
+          }
+          const runner =
+            options.npmInstallerRunner ?? defaultRunNpmSkillInstaller;
+          await runner({
+            pkgSpec: npmPkgSpec,
+            token: effectiveToken,
+            sandboxRoot: tempDir,
+            workDir,
+          });
+          repoRootForGit = tempDir;
+          searchRoot = tempDir;
+        } else {
+          const parsed = parseGitSource(source);
+          if (!parsed) {
+            if (!options.json) {
+              console.error(pc.red(`Invalid source "${source}", skipping.`));
+            }
+            continue;
+          }
+          tempDir = await fs.mkdtemp(
+            path.join(os.tmpdir(), "skillctl-update-"),
+          );
+          if (!options.json) {
+            console.log(pc.dim(`Checking ${parsed.repoUrl}...`));
+          }
+          const cloneArgs = ["clone", "--depth", "1"];
+          if (parsed.branch) {
+            cloneArgs.push("--branch", parsed.branch);
+          }
+          cloneArgs.push("--", parsed.repoUrl, tempDir);
+          await execFileAsync("git", cloneArgs);
+          repoRootForGit = tempDir;
+          searchRoot = parsed.subpath
+            ? path.resolve(tempDir, parsed.subpath)
+            : tempDir;
         }
-        tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "skillctl-update-"));
-        if (!options.json) {
-          console.log(pc.dim(`Checking ${parsed.repoUrl}...`));
-        }
-        const cloneArgs = ["clone", "--depth", "1"];
-        if (parsed.branch) {
-          cloneArgs.push("--branch", parsed.branch);
-        }
-        cloneArgs.push("--", parsed.repoUrl, tempDir);
-        await execFileAsync("git", cloneArgs);
-        repoRootForGit = tempDir;
-        searchRoot = parsed.subpath
-          ? path.resolve(tempDir, parsed.subpath)
-          : tempDir;
       }
 
-      const upstreamSha = await getGitHeadSha(repoRootForGit);
-      const skillDirs = await findSkillDirsRecursive(searchRoot, {
-        includeDeprecated: true,
-      });
+      const upstreamSha = npmPkgSpec
+        ? undefined
+        : await getGitHeadSha(repoRootForGit);
+      const skillDirs = npmPkgSpec
+        ? await findInstalledSkillsInSandbox(searchRoot)
+        : await findSkillDirsRecursive(searchRoot, {
+            includeDeprecated: true,
+          });
       const wantedSet = new Set(wanted);
 
       for (const dir of skillDirs) {
@@ -781,7 +1027,9 @@ export async function runUpdateCommand(
         const name = info.frontmatterName || info.name;
         if (!wantedSet.has(name) || !isSafeSkillSegment(name)) continue;
 
-        const destDir = resolveSafeChildPath(librarySkillsDir, name);
+        const isPrivate = Boolean(index.skills[name]?.private);
+        const destBase = isPrivate ? privateLibraryDir : librarySkillsDir;
+        const destDir = resolveSafeChildPath(destBase, name);
         let localHash: string | null = null;
         try {
           await fs.access(destDir);
@@ -821,6 +1069,10 @@ export async function runUpdateCommand(
           : { added: ["SKILL.md"], modified: [], removed: [] };
 
         if (!dryRun) {
+          if (isPrivate) {
+            await fs.mkdir(privateLibraryDir, { recursive: true });
+            await ensurePrivateLibraryIgnored(privateLibraryDir);
+          }
           await copySkillDir(dir, destDir);
           index.skills[name] = {
             ...(index.skills[name] ?? {}),

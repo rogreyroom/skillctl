@@ -238,6 +238,14 @@ export async function runInfoCommand(skillName: string): Promise<void> {
 
   const rows: Array<[string, string]> = [
     ["Path", pc.dim(skill.skillMdPath)],
+    ...(skill.isPrivate
+      ? [
+          [
+            "Visibility",
+            `${badge("private", "yellow")} ${pc.dim("(local-only, never copied to repos)")}`,
+          ] as [string, string],
+        ]
+      : []),
     [
       "Description",
       skill.description
@@ -452,10 +460,18 @@ export async function runLibraryExportPluginCommand(
   const config = await loadConfig();
   const libraryDir = config.libraryPath;
   const index = await loadLibraryIndex(libraryDir);
-  const skills = await listLibrarySkills(libraryDir);
+  const allSkills = await listLibrarySkills(libraryDir);
+  const skills = allSkills.filter((s) => !s.isPrivate);
+  const skippedPrivateCount = allSkills.length - skills.length;
 
   if (skills.length === 0) {
-    console.error(pc.red(`No skills found in library at ${libraryDir}.`));
+    console.error(
+      pc.red(
+        skippedPrivateCount > 0
+          ? `No public skills found in ${libraryDir} (${skippedPrivateCount} private skill(s) are always excluded from plugin exports).`
+          : `No skills found in library at ${libraryDir}.`,
+      ),
+    );
     process.exitCode = 1;
     return;
   }

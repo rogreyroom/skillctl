@@ -68,7 +68,11 @@
             },
             "source": {
               "type": "string",
-              "description": "Recorded upstream source (e.g. GitHub repo or subfolder URL) used by `skillctl update`."
+              "description": "Recorded upstream source (e.g. GitHub repo, subfolder URL, or npm:<pkg>) used by `skillctl update`."
+            },
+            "private": {
+              "type": "boolean",
+              "description": "Marks a licensed/private skill stored in private-skills/ (git-ignored, never copied into repos or exported to plugins)."
             },
             "commit": {
               "type": "string",

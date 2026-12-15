@@ -19,6 +19,7 @@ const TOP_LEVEL_COMMANDS = [
   "global",
   "raycast",
   "install",
+  "private",
   "library",
   "update",
   "migrate",
@@ -80,7 +81,8 @@ _skillctl() {
     'group:Manage @group skill bundles in index.yaml'
     'global:Manage global skills'
     'raycast:Manage Raycast bridge (~/.config/raycast/skills)'
-    'install:Install skill(s) from GitHub or local folder'
+    'install:Install skill(s) from GitHub, npm installer, or local folder'
+    'private:Manage private/licensed skills in private-skills/'
     'library:Manage git-backed library (sync, export-plugin)'
     'update:Update installed skill(s) from upstream source'
     'migrate:Import existing skills from agent folders'

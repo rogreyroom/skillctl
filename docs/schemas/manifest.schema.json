@@ -29,6 +29,14 @@
             "hash": {
               "type": "string",
               "description": "SHA-256 content hash recorded for copied skills to detect drift via `skillctl doctor` or `skillctl diff`."
+            },
+            "private": {
+              "type": "boolean",
+              "description": "Marks an optional reference-only private skill in .skillctl.json. Never copies files; auto-links for teammates who installed it locally with their own token."
+            },
+            "source": {
+              "type": "string",
+              "description": "Optional public installer/source hint (without tokens) shown to teammates who do not have a private skill installed yet."
             }
           }
         }

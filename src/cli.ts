@@ -60,6 +60,10 @@ program
   .description("Add one or more library skills to the current project")
   .option("--copy", "Copy skill files instead of symlinking")
   .option("--link", "Symlink skill from library")
+  .option(
+    "--private-ref",
+    "Record an optional reference-only private skill in .skillctl.json (no files/tokens committed; auto-links for teammates with their own token)",
+  )
   .option("-f, --force", "Add even if the skill is already active globally")
   .option("--dir <path>", "Target project directory")
   .action(lazy(() => import("./commands/project.js").then((m) => m.runProjectAddCommand)));
@@ -128,6 +132,7 @@ program
   .alias("ls")
   .description("List library skills or only skills active in the current project (-p)")
   .option("-p, --project", "Show only skills active in the current project (plus unmanaged & global)")
+  .option("--private", "Show only private skills")
   .option("--dir <path>", "Target project directory")
   .option("--json", "Output machine-readable JSON")
   .action(lazy(() => import("./commands/project.js").then((m) => m.runListCommand)));
@@ -204,7 +209,7 @@ raycastCmd
 
 program
   .command("install <source>")
-  .description("Import skill(s) from GitHub (owner/repo, tree URL, git URL) or local folder into library")
+  .description("Import skill(s) from GitHub (owner/repo, tree URL, git URL), npm installer (@scope/pkg or npm:<pkg>), or local folder")
   .option("--overwrite", "Overwrite existing skills with the same name")
   .option("--select", "Interactively pick which skills to install from a multi-skill repo")
   .option("--all", "Install all discovered skills without interactive selection")
@@ -214,6 +219,8 @@ program
   .option("--plugin <name>", "Install only skills belonging to a named plugin in marketplace.json / plugin.json")
   .option("--group <name>", "Automatically add installed skills to a @group bundle in index.yaml")
   .option("--include-deprecated", "Include skills inside deprecated/, in-progress/, or template/ folders")
+  .option("--private", "Install into git-ignored private-skills/ (never copied to repos or exported)")
+  .option("--token <token>", "Access token passed to npm CLI installers (never stored; implies --private; or set SKILLCTL_INSTALL_TOKEN)")
   .option(
     "-s, --skill <name>",
     "Install only specific skill name(s) (repeatable or comma-separated)",
@@ -227,6 +234,27 @@ program
     [] as string[],
   )
   .action(lazy(() => import("./commands/install.js").then((m) => m.runInstallCommand)));
+
+const privateCmd = program
+  .command("private")
+  .description("Manage private/licensed skills stored in git-ignored private-skills/");
+
+privateCmd
+  .command("list")
+  .alias("ls")
+  .description("List all private skills")
+  .option("--json", "Output machine-readable JSON")
+  .action(lazy(() => import("./commands/private.js").then((m) => m.runPrivateListCommand)));
+
+privateCmd
+  .command("add [skills...]")
+  .description("Move existing library skill(s) into git-ignored private-skills/")
+  .action(lazy(() => import("./commands/private.js").then((m) => m.runPrivateAddCommand)));
+
+privateCmd
+  .command("rm [skills...]")
+  .description("Move private skill(s) back to your regular library")
+  .action(lazy(() => import("./commands/private.js").then((m) => m.runPrivateRmCommand)));
 
 const libraryCmd = program
   .command("library")
@@ -253,6 +281,7 @@ program
   .command("update [skills...]")
   .description("Re-pull installed skill(s) from their recorded upstream source in index.yaml")
   .option("--dry-run", "Preview upstream changes without overwriting local library files")
+  .option("--token <token>", "Access token for updating private npm CLI installer sources (or set SKILLCTL_INSTALL_TOKEN)")
   .option("--json", "Output machine-readable JSON summary")
   .action(lazy(() => import("./commands/install.js").then((m) => m.runUpdateCommand)));
 

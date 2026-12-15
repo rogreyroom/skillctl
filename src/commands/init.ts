@@ -369,6 +369,23 @@ export async function runInitCommand(options: InitOptions): Promise<void> {
     }
   }
 
+  // Safety guardrail: private skills can never be copied into a shared git repo
+  const privateSkillSet = new Set(
+    librarySkills.filter((s) => s.isPrivate).map((s) => s.name),
+  );
+  const forcedLocalPrivate: string[] = [];
+  for (const [skillName, mode] of skillModes) {
+    if (mode === "copy" && privateSkillSet.has(skillName)) {
+      skillModes.set(skillName, "link");
+      forcedLocalPrivate.push(skillName);
+    }
+  }
+  if (forcedLocalPrivate.length > 0) {
+    p.log.warn(
+      `Private skill(s) kept personal & symlink-only (never copied to git): ${forcedLocalPrivate.join(", ")}`,
+    );
+  }
+
   const hasPersonal = [...skillModes.values()].includes("link");
   let gitIgnore: GitIgnoreTarget = "exclude";
   if (hasPersonal) {

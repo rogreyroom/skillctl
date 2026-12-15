@@ -3,8 +3,10 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import YAML from "yaml";
 import {
+  getDefaultPrivateLibraryPath,
   getLibraryIndexPath,
   getLibrarySkillsDir,
+  getPrivateLibraryPath,
   getProjectAgentsSkillsDir,
   getProjectClaudeSkillsDir,
   getProjectCursorSkillsDir,
@@ -12,6 +14,7 @@ import {
   resolveSafeChildPath,
 } from "./paths.js";
 import type {
+  AppConfig,
   LibraryIndex,
   SkillInfo,
   SkillValidationIssue,
@@ -472,32 +475,92 @@ export async function inspectSkillDir(
   };
 }
 
+export async function resolveSkillSourceDir(
+  config: Pick<AppConfig, "libraryPath" | "privateLibraryPath">,
+  skillName: string,
+): Promise<{ dir: string; isPrivate: boolean } | null> {
+  if (!isSafeSkillSegment(skillName)) return null;
+  const privateDir = resolveSafeChildPath(
+    getPrivateLibraryPath(config),
+    skillName,
+  );
+  try {
+    const stat = await fs.stat(privateDir);
+    if (stat.isDirectory()) {
+      return { dir: privateDir, isPrivate: true };
+    }
+  } catch {
+    // not in private library
+  }
+
+  const publicDir = resolveSafeChildPath(
+    getLibrarySkillsDir(config.libraryPath),
+    skillName,
+  );
+  try {
+    const stat = await fs.stat(publicDir);
+    if (stat.isDirectory()) {
+      return { dir: publicDir, isPrivate: false };
+    }
+  } catch {
+    // not in public library
+  }
+
+  return null;
+}
+
 export async function listLibrarySkills(
   libraryPath: string,
+  privateLibraryPath?: string,
 ): Promise<SkillInfo[]> {
   const skillsDir = getLibrarySkillsDir(libraryPath);
-  let entries;
-  try {
-    entries = await fs.readdir(skillsDir, { withFileTypes: true });
-  } catch {
-    return [];
-  }
+  const privateDir = privateLibraryPath
+    ? path.resolve(privateLibraryPath)
+    : getDefaultPrivateLibraryPath(libraryPath);
 
-  const results: SkillInfo[] = [];
-  for (const entry of entries) {
-    if (entry.name.startsWith(".")) continue;
-    if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
-    const fullPath = path.join(skillsDir, entry.name);
+  const byName = new Map<string, SkillInfo>();
+
+  const scanRoot = async (root: string, isPrivate: boolean): Promise<void> => {
+    let entries;
     try {
-      const stat = await fs.stat(fullPath);
-      if (!stat.isDirectory()) continue;
+      entries = await fs.readdir(root, { withFileTypes: true });
     } catch {
-      continue;
+      return;
     }
-    results.push(await inspectSkillDir(fullPath));
+
+    for (const entry of entries) {
+      if (entry.name.startsWith(".")) continue;
+      if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
+      const fullPath = path.join(root, entry.name);
+      try {
+        const stat = await fs.stat(fullPath);
+        if (!stat.isDirectory()) continue;
+      } catch {
+        continue;
+      }
+      const info = await inspectSkillDir(fullPath);
+      if (isPrivate) {
+        info.isPrivate = true;
+      }
+      // Private directory takes precedence if a skill exists in both
+      if (isPrivate || !byName.has(info.name)) {
+        byName.set(info.name, info);
+      }
+    }
+  };
+
+  await scanRoot(skillsDir, false);
+  await scanRoot(privateDir, true);
+
+  // Also honor `private: true` metadata from index.yaml
+  const index = await loadLibraryIndex(libraryPath);
+  for (const [name, info] of byName) {
+    if (index.skills[name]?.private) {
+      info.isPrivate = true;
+    }
   }
 
-  return results.sort((a, b) => a.name.localeCompare(b.name));
+  return [...byName.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
 export async function computeDirHash(dirPath: string): Promise<string> {
@@ -538,10 +601,17 @@ export interface UnmanagedProjectSkill {
 export async function discoverProjectUnmanagedSkills(
   projectDir: string,
   libraryPath: string,
+  privateLibraryPath?: string,
 ): Promise<UnmanagedProjectSkill[]> {
-  const librarySkills = await listLibrarySkills(libraryPath);
+  const librarySkills = await listLibrarySkills(
+    libraryPath,
+    privateLibraryPath,
+  );
   const libraryNames = new Set(librarySkills.map((s) => s.name));
   const librarySkillsDir = path.resolve(getLibrarySkillsDir(libraryPath));
+  const privateDir = path.resolve(
+    privateLibraryPath ?? getDefaultPrivateLibraryPath(libraryPath),
+  );
 
   const scanDirs = [
     getProjectAgentsSkillsDir(projectDir),
@@ -568,7 +638,10 @@ export async function discoverProjectUnmanagedSkills(
         if (lstat.isSymbolicLink()) {
           const rawTarget = await fs.readlink(fullPath);
           const resolved = path.resolve(path.dirname(fullPath), rawTarget);
-          if (resolved.startsWith(librarySkillsDir + path.sep)) {
+          if (
+            resolved.startsWith(librarySkillsDir + path.sep) ||
+            resolved.startsWith(privateDir + path.sep)
+          ) {
             continue;
           }
         }

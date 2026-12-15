@@ -45,9 +45,12 @@ skillctl promote [skill]
 skillctl doctor --json
 skillctl doctor --fix
 
-# Import skills from GitHub (preview with --list, filter with --plugin/--skill/--exclude, bundle with --group)
+# Import skills from GitHub or tokenized npm installers (auto-marked PRIVATE in git-ignored private-skills/)
 skillctl install owner/repo --list
 skillctl install owner/repo --plugin <name> --group <name>
+skillctl install @aiforui/install@latest --token=<YOUR_TOKEN>
+skillctl add <private-skill> --private-ref   # reference-only in .skillctl.json for licensed teammates
+skillctl private list
 skillctl update --dry-run
 
 # Export your dotfiles library as a Claude Code / Cursor plugin marketplace

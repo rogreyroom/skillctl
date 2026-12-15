@@ -16,16 +16,21 @@ import {
 } from "./library.js";
 import {
   copySkillDir,
+  ensurePrivateLibraryIgnored,
+  isPrivateLibraryGitIgnored,
   pathExists,
   removeProjectSkillFiles,
   syncProject,
 } from "./linker.js";
 import {
+  getConfigPath,
   getGlobalAgentsSkillsDir,
   getGlobalAntigravitySkillsDir,
   getGlobalClaudeSkillsDir,
   getGlobalCursorSkillsDir,
+  getLibraryIndexPath,
   getLibrarySkillsDir,
+  getPrivateLibraryPath,
   getProjectAgentsSkillsDir,
   getProjectClaudeSkillsDir,
   getProjectLocalManifestPath,
@@ -84,8 +89,60 @@ export async function runDoctor(
   const index = await loadLibraryIndex(config.libraryPath);
 
   // 1. Validate library skills (SKILL.md format, kebab-case, Raycast compatibility)
-  const librarySkills = await listLibrarySkills(config.libraryPath);
+  const librarySkills = await listLibrarySkills(
+    config.libraryPath,
+    getPrivateLibraryPath(config),
+  );
   const availableNames = new Set(librarySkills.map((s) => s.name));
+  const privateNames = new Set(
+    librarySkills.filter((s) => s.isPrivate).map((s) => s.name),
+  );
+
+  // Check private-skills directory gitignore protection when inside a git repo
+  const privateLibraryDir = getPrivateLibraryPath(config);
+  if (await pathExists(privateLibraryDir)) {
+    const ignoreStatus = await isPrivateLibraryGitIgnored(privateLibraryDir);
+    if (ignoreStatus.insideGitRepo && !ignoreStatus.ignored) {
+      issues.push({
+        severity: "error",
+        scope: "library",
+        code: "private-library-not-ignored",
+        message: `Private skills directory (${privateLibraryDir}) is inside git repo ${ignoreStatus.repoRoot} without "${ignoreStatus.pattern}" in .gitignore.`,
+        fixable: true,
+        fix: async () => {
+          await ensurePrivateLibraryIgnored(privateLibraryDir);
+        },
+      });
+    }
+  }
+
+  // Check for accidental --token= secret leaks in config/index/manifests
+  const tokenCheckFiles = [
+    getLibraryIndexPath(config.libraryPath),
+    getConfigPath(),
+    ...(projectDir
+      ? [
+          getProjectManifestPath(projectDir),
+          getProjectLocalManifestPath(projectDir),
+        ]
+      : []),
+  ];
+  for (const file of tokenCheckFiles) {
+    try {
+      const content = await fs.readFile(file, "utf8");
+      if (/--token(?:=|\s+)\S+/i.test(content)) {
+        issues.push({
+          severity: "error",
+          scope: "library",
+          code: "token-leak-detected",
+          message: `Possible --token secret detected in ${file}. Remove any token from config/manifest files immediately.`,
+          fixable: false,
+        });
+      }
+    } catch {
+      // file does not exist
+    }
+  }
 
   for (const skill of librarySkills) {
     for (const valIssue of skill.issues) {
@@ -247,15 +304,34 @@ export async function runDoctor(
           });
           continue;
         }
-        // Missing in library
-        if (!availableNames.has(skillName)) {
+        const isPrivateSkill = Boolean(
+          privateNames.has(skillName) ||
+            entry.private ||
+            index.skills[skillName]?.private,
+        );
+
+        // Guardrail: private skills must never be copied into a repo or .skillctl.json with mode "copy"
+        if (isPrivateSkill && entry.mode === "copy") {
           issues.push({
             severity: "error",
             scope: "project",
-            code: "missing-library-skill",
-            message: `Project skill "${skillName}" is not in library (${librarySkillsDir}).`,
+            code: "private-skill-in-repo",
+            message: `Private skill "${skillName}" is configured with mode "copy" in project manifest — private skills must only use symlink mode (--link or --private-ref).`,
             fixable: false,
           });
+        }
+
+        // Missing in library (skip optional private refs for teammates without a token/license)
+        if (!availableNames.has(skillName)) {
+          if (!isPrivateSkill) {
+            issues.push({
+              severity: "error",
+              scope: "project",
+              code: "missing-library-skill",
+              message: `Project skill "${skillName}" is not in library (${librarySkillsDir}).`,
+              fixable: false,
+            });
+          }
           continue;
         }
 
@@ -293,6 +369,10 @@ export async function runDoctor(
           skillName,
         );
         if (!(await pathExists(installedPath))) {
+          // Optional private ref in .skillctl.json for a teammate without that skill is valid
+          if (isPrivateSkill && !availableNames.has(skillName)) {
+            continue;
+          }
           issues.push({
             severity: "warn",
             scope: "project",
@@ -304,6 +384,24 @@ export async function runDoctor(
             },
           });
           continue;
+        }
+
+        // Guardrail: private skill must not be a committed real directory copy inside project
+        if (isPrivateSkill) {
+          try {
+            const st = await fs.lstat(installedPath);
+            if (!st.isSymbolicLink()) {
+              issues.push({
+                severity: "error",
+                scope: "project",
+                code: "private-skill-in-repo",
+                message: `Private skill "${skillName}" exists as a real copied directory in ${installedPath} (risk of leaking to git). Replace with a symlink.`,
+                fixable: false,
+              });
+            }
+          } catch {
+            // ignore
+          }
         }
 
         // Drift detection for copied skills

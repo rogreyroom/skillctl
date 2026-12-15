@@ -10,6 +10,7 @@ import {
   RECOMMENDED_MAX_GLOBAL_SKILLS,
 } from "../library.js";
 import { resolveGitInfo } from "../linker.js";
+import { getPrivateLibraryPath } from "../paths.js";
 import { badge, renderCard } from "../ui.js";
 
 export async function runStatusCommand(options: {
@@ -18,12 +19,18 @@ export async function runStatusCommand(options: {
 }): Promise<void> {
   const projectDir = path.resolve(options.dir ?? process.cwd());
   const config = await loadConfig();
+  const privateLibraryPath = getPrivateLibraryPath(config);
   const index = await loadLibraryIndex(config.libraryPath);
-  const librarySkills = await listLibrarySkills(config.libraryPath);
+  const librarySkills = await listLibrarySkills(
+    config.libraryPath,
+    privateLibraryPath,
+  );
+  const privateCount = librarySkills.filter((s) => s.isPrivate).length;
   const existing = await loadMergedProjectManifest(projectDir);
   const unmanaged = await discoverProjectUnmanagedSkills(
     projectDir,
     config.libraryPath,
+    privateLibraryPath,
   );
   const gitInfo = await resolveGitInfo(projectDir);
 
@@ -43,7 +50,9 @@ export async function runStatusCommand(options: {
   if (options.json) {
     const payload = {
       libraryPath: config.libraryPath,
+      privateLibraryPath,
       libraryCount: librarySkills.length,
+      privateCount,
       targets: {
         agents: true,
         claude: config.agents.claude,
@@ -97,11 +106,19 @@ export async function runStatusCommand(options: {
       ? `${globalBudgetHeavy ? pc.yellow(`~${globalPromptTokens} desc tokens`) : pc.green(`~${globalPromptTokens} desc tokens`)} ${pc.dim(`(${index.global.length} always-on)`)}`
       : pc.dim("~0 tokens");
 
+  const libraryCounts =
+    privateCount > 0
+      ? `${librarySkills.length} skills · ${privateCount} private`
+      : `${librarySkills.length} skills`;
+
   const rows: Array<[string, string]> = [
     [
       "Library",
-      `${pc.cyan(config.libraryPath)} ${pc.dim(`(${librarySkills.length} skills)`)}`,
+      `${pc.cyan(config.libraryPath)} ${pc.dim(`(${libraryCounts})`)}`,
     ],
+    ...(privateCount > 0
+      ? [["Private", `${pc.yellow(privateLibraryPath)} ${pc.dim("(git-ignored)")}`] as [string, string]]
+      : []),
     ["Targets", enabledTargets.join(pc.dim(", "))],
     [
       "Global",

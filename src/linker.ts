@@ -6,12 +6,18 @@ import {
   saveProjectManifest,
 } from "./config.js";
 import { discoverPackageSkills } from "./detect.js";
-import { computeDirHash } from "./library.js";
+import {
+  computeDirHash,
+  loadLibraryIndex,
+  resolveSkillSourceDir,
+} from "./library.js";
 import {
   getGlobalAgentsSkillsDir,
   getGlobalAntigravitySkillsDir,
   getGlobalClaudeSkillsDir,
+  getHomeDir,
   getLibrarySkillsDir,
+  getPrivateLibraryPath,
   getProjectAgentsSkillsDir,
   getProjectClaudeSkillsDir,
   getProjectLocalManifestPath,
@@ -28,6 +34,8 @@ import type {
 
 const GIT_EXCLUDE_START = "# >>> skillctl managed >>>";
 const GIT_EXCLUDE_END = "# <<< skillctl managed <<<";
+const PRIVATE_IGNORE_START = "# >>> skillctl private >>>";
+const PRIVATE_IGNORE_END = "# <<< skillctl private <<<";
 
 export async function pathExists(p: string): Promise<boolean> {
   try {
@@ -129,20 +137,27 @@ export interface SyncProjectOptions {
   fromPackages?: boolean;
 }
 
+export interface MissingPrivateSkill {
+  name: string;
+  source?: string;
+}
+
 export interface SyncResult {
   linked: string[];
   copied: string[];
   fromPackages?: string[];
   removed: string[];
   missing: string[];
+  missingPrivate?: MissingPrivateSkill[];
   skippedGlobal?: string[];
 }
 
 async function cleanupStaleLibraryLinks(
   targetDir: string,
-  librarySkillsDir: string,
+  libraryRoots: string | string[],
   keepNames: Set<string>,
 ): Promise<string[]> {
+  const roots = Array.isArray(libraryRoots) ? libraryRoots : [libraryRoots];
   const removed: string[] = [];
   let entries;
   try {
@@ -154,9 +169,12 @@ async function cleanupStaleLibraryLinks(
   for (const entry of entries) {
     if (keepNames.has(entry.name)) continue;
     const fullPath = path.join(targetDir, entry.name);
-    if (await isSymlinkToLibrary(fullPath, librarySkillsDir)) {
-      await fs.unlink(fullPath);
-      removed.push(entry.name);
+    for (const root of roots) {
+      if (await isSymlinkToLibrary(fullPath, root)) {
+        await fs.unlink(fullPath);
+        removed.push(entry.name);
+        break;
+      }
     }
   }
   return removed;
@@ -167,6 +185,7 @@ export async function syncGlobal(
   index: LibraryIndex,
 ): Promise<SyncResult> {
   const librarySkillsDir = getLibrarySkillsDir(config.libraryPath);
+  const privateLibraryDir = getPrivateLibraryPath(config);
   const targets = [getGlobalAgentsSkillsDir()];
   if (config.agents.claude) {
     targets.push(getGlobalClaudeSkillsDir());
@@ -185,13 +204,13 @@ export async function syncGlobal(
 
     for (const skillName of desired) {
       if (!isSafeSkillSegment(skillName)) continue;
-      const sourceDir = resolveSafeChildPath(librarySkillsDir, skillName);
-      if (!(await pathExists(sourceDir))) {
+      const resolved = await resolveSkillSourceDir(config, skillName);
+      if (!resolved) {
         missing.add(skillName);
         continue;
       }
       await ensureSymlink(
-        sourceDir,
+        resolved.dir,
         resolveSafeChildPath(targetDir, skillName),
       );
       linked.add(skillName);
@@ -199,7 +218,7 @@ export async function syncGlobal(
 
     const stale = await cleanupStaleLibraryLinks(
       targetDir,
-      librarySkillsDir,
+      [librarySkillsDir, privateLibraryDir],
       desired,
     );
     for (const s of stale) removed.add(s);
@@ -280,6 +299,8 @@ async function writeManagedIgnoreFile(
   filePath: string,
   patterns: string[],
   createIfEmpty = false,
+  startMarker = GIT_EXCLUDE_START,
+  endMarker = GIT_EXCLUDE_END,
 ): Promise<boolean> {
   let existing = "";
   let fileExisted = false;
@@ -297,13 +318,13 @@ async function writeManagedIgnoreFile(
 
   await fs.mkdir(path.dirname(filePath), { recursive: true });
 
-  const startIdx = existing.indexOf(GIT_EXCLUDE_START);
-  const endIdx = existing.indexOf(GIT_EXCLUDE_END);
+  const startIdx = existing.indexOf(startMarker);
+  const endIdx = existing.indexOf(endMarker);
   let base = existing;
   if (startIdx !== -1 && endIdx !== -1 && endIdx > startIdx) {
     const before = existing.slice(0, startIdx).trimEnd();
     const after = existing
-      .slice(endIdx + GIT_EXCLUDE_END.length)
+      .slice(endIdx + endMarker.length)
       .replace(/^\r?\n/, "");
     base = [before, after].filter(Boolean).join("\n");
   } else {
@@ -312,11 +333,7 @@ async function writeManagedIgnoreFile(
 
   let nextContent = base;
   if (uniquePatterns.length > 0) {
-    const block = [
-      GIT_EXCLUDE_START,
-      ...uniquePatterns,
-      GIT_EXCLUDE_END,
-    ].join("\n");
+    const block = [startMarker, ...uniquePatterns, endMarker].join("\n");
     nextContent = base ? `${base}\n\n${block}\n` : `${block}\n`;
   } else if (nextContent && !nextContent.endsWith("\n")) {
     nextContent += "\n";
@@ -324,6 +341,103 @@ async function writeManagedIgnoreFile(
 
   await fs.writeFile(filePath, nextContent, "utf8");
   return true;
+}
+
+/**
+ * Walk upward from `dirPath` to find an enclosing git repository root (if any),
+ * stopping at the home directory boundary so we never accidentally touch parent repos.
+ */
+export async function findEnclosingGitRepo(
+  dirPath: string,
+): Promise<{ repoRoot: string; relPath: string } | null> {
+  const resolvedTarget = path.resolve(dirPath);
+  const homeRoot = path.resolve(getHomeDir());
+  let current = path.dirname(resolvedTarget);
+
+  while (true) {
+    const info = await resolveGitInfo(current);
+    if (info) {
+      const rel = path
+        .relative(current, resolvedTarget)
+        .split(path.sep)
+        .join("/");
+      if (rel && !rel.startsWith("..")) {
+        return { repoRoot: current, relPath: rel };
+      }
+      return null;
+    }
+    if (current === homeRoot) break;
+    const parent = path.dirname(current);
+    if (parent === current) break;
+    current = parent;
+  }
+  return null;
+}
+
+/**
+ * If `privateLibraryPath` sits inside a git repo (e.g. ~/dotfiles/private-skills),
+ * ensure its directory is ignored in that repo's .gitignore so private/paid skills
+ * are never committed or pushed by accident.
+ */
+export async function ensurePrivateLibraryIgnored(
+  privateLibraryPath: string,
+): Promise<{ repoRoot: string; pattern: string } | null> {
+  const enclosing = await findEnclosingGitRepo(privateLibraryPath);
+  if (!enclosing) return null;
+  const pattern = `${enclosing.relPath.replace(/\/+$/, "")}/`;
+  const gitignorePath = path.join(enclosing.repoRoot, ".gitignore");
+  await writeManagedIgnoreFile(
+    gitignorePath,
+    [pattern],
+    true,
+    PRIVATE_IGNORE_START,
+    PRIVATE_IGNORE_END,
+  );
+  return { repoRoot: enclosing.repoRoot, pattern };
+}
+
+export async function isPrivateLibraryGitIgnored(
+  privateLibraryPath: string,
+): Promise<{
+  insideGitRepo: boolean;
+  repoRoot?: string;
+  pattern?: string;
+  ignored: boolean;
+}> {
+  const enclosing = await findEnclosingGitRepo(privateLibraryPath);
+  if (!enclosing) {
+    return { insideGitRepo: false, ignored: true };
+  }
+  const relClean = enclosing.relPath.replace(/\/+$/, "");
+  const pattern = `${relClean}/`;
+  const gitignorePath = path.join(enclosing.repoRoot, ".gitignore");
+  try {
+    const content = await fs.readFile(gitignorePath, "utf8");
+    const lines = content
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => l && !l.startsWith("#"));
+    const ignored = lines.some(
+      (l) =>
+        l === pattern ||
+        l === relClean ||
+        l === `/${pattern}` ||
+        l === `/${relClean}`,
+    );
+    return {
+      insideGitRepo: true,
+      repoRoot: enclosing.repoRoot,
+      pattern,
+      ignored,
+    };
+  } catch {
+    return {
+      insideGitRepo: true,
+      repoRoot: enclosing.repoRoot,
+      pattern,
+      ignored: false,
+    };
+  }
 }
 
 export async function syncGitExclude(
@@ -362,6 +476,8 @@ export async function syncProject(
   }
 
   const librarySkillsDir = getLibrarySkillsDir(config.libraryPath);
+  const privateLibraryDir = getPrivateLibraryPath(config);
+  const libraryIndex = await loadLibraryIndex(config.libraryPath);
   const nodeModulesDir = path.join(projectDir, "node_modules");
   const useClaude = manifest.claude ?? config.agents.claude;
 
@@ -386,6 +502,7 @@ export async function syncProject(
   const fromPackages = new Set<string>();
   const removed = new Set<string>();
   const missing = new Set<string>();
+  const missingPrivateMap = new Map<string, MissingPrivateSkill>();
   const skillIgnorePatterns: string[] = [];
   const localOnlyExcludePatterns: string[] = [];
   let sharedDirty = false;
@@ -405,15 +522,34 @@ export async function syncProject(
           `Refusing to sync unsafe skill name "${skillName}" from project manifest.`,
         );
       }
-      const sourceDir = resolveSafeChildPath(librarySkillsDir, skillName);
-      if (!(await pathExists(sourceDir))) {
-        missing.add(skillName);
+      const resolved = await resolveSkillSourceDir(config, skillName);
+      const isPrivateSkill = Boolean(
+        resolved?.isPrivate ||
+          entry.private ||
+          libraryIndex.skills[skillName]?.private,
+      );
+
+      if (!resolved) {
+        if (isPrivateSkill) {
+          missingPrivateMap.set(skillName, {
+            name: skillName,
+            source: entry.source ?? libraryIndex.skills[skillName]?.source,
+          });
+        } else {
+          missing.add(skillName);
+        }
         continue;
+      }
+
+      if (isPrivateSkill && entry.mode === "copy") {
+        throw new Error(
+          `Refusing to copy private skill "${skillName}" into project repository. Private skills can only use symlink mode (--link or --private-ref).`,
+        );
       }
 
       const destPath = resolveSafeChildPath(target.dir, skillName);
       if (entry.mode === "copy") {
-        const hash = await copySkillDir(sourceDir, destPath);
+        const hash = await copySkillDir(resolved.dir, destPath);
         if (entry.hash !== hash) {
           entry.hash = hash;
           if (manifestOverride) {
@@ -428,7 +564,7 @@ export async function syncProject(
         }
         copied.add(skillName);
       } else {
-        await ensureSymlink(sourceDir, destPath);
+        await ensureSymlink(resolved.dir, destPath);
         linked.add(skillName);
         skillIgnorePatterns.push(`${target.relPrefix}/${skillName}`);
       }
@@ -452,7 +588,7 @@ export async function syncProject(
 
     const staleLib = await cleanupStaleLibraryLinks(
       target.dir,
-      librarySkillsDir,
+      [librarySkillsDir, privateLibraryDir],
       desired,
     );
     for (const s of staleLib) removed.add(s);
@@ -496,6 +632,10 @@ export async function syncProject(
     await saveProjectLocalManifest(projectDir, loaded.local);
   }
 
+  const missingPrivate = [...missingPrivateMap.values()].sort((a, b) =>
+    a.name.localeCompare(b.name),
+  );
+
   return {
     linked: [...linked].sort(),
     copied: [...copied].sort(),
@@ -504,6 +644,7 @@ export async function syncProject(
       : {}),
     removed: [...removed].sort(),
     missing: [...missing].sort(),
+    ...(missingPrivate.length > 0 ? { missingPrivate } : {}),
   };
 }
 
@@ -528,6 +669,7 @@ export async function syncRaycast(
   index: LibraryIndex,
 ): Promise<SyncResult> {
   const librarySkillsDir = getLibrarySkillsDir(config.libraryPath);
+  const privateLibraryDir = getPrivateLibraryPath(config);
   const raycastDir = getRaycastSkillsDir();
   await ensureRealDirectory(raycastDir);
 
@@ -560,13 +702,13 @@ export async function syncRaycast(
 
   for (const skillName of desired) {
     if (!isSafeSkillSegment(skillName)) continue;
-    const sourceDir = resolveSafeChildPath(librarySkillsDir, skillName);
-    if (!(await pathExists(sourceDir))) {
+    const resolved = await resolveSkillSourceDir(config, skillName);
+    if (!resolved) {
       missing.push(skillName);
       continue;
     }
     await ensureSymlink(
-      sourceDir,
+      resolved.dir,
       resolveSafeChildPath(raycastDir, skillName),
     );
     linked.push(skillName);
@@ -574,7 +716,7 @@ export async function syncRaycast(
 
   const removed = await cleanupStaleLibraryLinks(
     raycastDir,
-    librarySkillsDir,
+    [librarySkillsDir, privateLibraryDir],
     desired,
   );
 

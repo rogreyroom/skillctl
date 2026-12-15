@@ -23,6 +23,7 @@ import {
   syncProject,
 } from "../linker.js";
 import {
+  getPrivateLibraryPath,
   getProjectAgentsSkillsDir,
   getProjectLocalManifestPath,
   getProjectManifestPath,
@@ -38,6 +39,7 @@ import {
 export interface AddOptions {
   copy?: boolean;
   link?: boolean;
+  privateRef?: boolean;
   force?: boolean;
   dir?: string;
 }
@@ -133,8 +135,33 @@ export async function runProjectAddCommand(
       ? "link"
       : undefined;
 
+  const skillByName = new Map(librarySkills.map((s) => [s.name, s]));
+  const blockedPrivateCopy: string[] = [];
+
   for (const name of targets) {
+    const isPrivateSkill = Boolean(
+      skillByName.get(name)?.isPrivate || index.skills[name]?.private,
+    );
     const mode = explicitMode ?? index.skills[name]?.defaultMode ?? "link";
+
+    if (options.privateRef) {
+      sharedManifest.skills[name] = {
+        mode: "link",
+        private: true,
+        ...(index.skills[name]?.source
+          ? { source: index.skills[name].source }
+          : {}),
+      };
+      delete localManifest.skills[name];
+      touchedShared = true;
+      continue;
+    }
+
+    if (isPrivateSkill && mode === "copy") {
+      blockedPrivateCopy.push(name);
+      continue;
+    }
+
     if (mode === "copy") {
       sharedManifest.skills[name] = { mode: "copy" };
       delete localManifest.skills[name];
@@ -144,6 +171,21 @@ export async function runProjectAddCommand(
       delete sharedManifest.skills[name];
       touchedLocal = true;
     }
+  }
+
+  if (blockedPrivateCopy.length > 0) {
+    console.error(
+      pc.red(
+        `Refusing to --copy private skill(s) into repository: ${blockedPrivateCopy.join(", ")}.`,
+      ),
+    );
+    console.error(
+      pc.dim(
+        "  Use personal symlink mode (`skillctl add <skill>`), or `--private-ref` to add a reference-only entry in .skillctl.json for teammates with their own token.",
+      ),
+    );
+    process.exitCode = 1;
+    if (!touchedShared && !touchedLocal) return;
   }
 
   if (touchedShared) {
@@ -158,11 +200,14 @@ export async function runProjectAddCommand(
   await trackProject(config, projectDir);
   const result = await syncProject(projectDir, config);
 
-  console.log(
-    pc.green(
-      `Added ${targets.join(", ")} (${result.linked.length} personal/linked, ${result.copied.length} repo/copied).`,
-    ),
-  );
+  const addedNames = targets.filter((n) => !blockedPrivateCopy.includes(n));
+  if (addedNames.length > 0) {
+    console.log(
+      pc.green(
+        `Added ${addedNames.join(", ")} (${result.linked.length} personal/linked, ${result.copied.length} repo/copied).`,
+      ),
+    );
+  }
 }
 
 export async function runProjectRmCommand(
@@ -330,24 +375,44 @@ export async function runProjectSyncCommand(options: {
       pc.yellow(`Missing in library: ${result.missing.join(", ")}`),
     );
   }
+  if (result.missingPrivate && result.missingPrivate.length > 0) {
+    for (const priv of result.missingPrivate) {
+      const cleanSrc = priv.source?.replace(/^npm:/, "");
+      const hint = cleanSrc
+        ? ` (install with your own token: skillctl install ${cleanSrc} --token=<YOUR_TOKEN>)`
+        : " (requires local install in private-skills/)";
+      console.log(
+        `${badge("private", "yellow")} ${pc.dim(`Skipped optional private skill "${priv.name}"${hint}`)}`,
+      );
+    }
+  }
 }
 
 export async function runListCommand(options: {
   dir?: string;
   project?: boolean;
+  private?: boolean;
   json?: boolean;
 }): Promise<void> {
   const projectDir = path.resolve(options.dir ?? process.cwd());
   const config = await loadConfig();
+  const privateLibraryPath = getPrivateLibraryPath(config);
   const index = await loadLibraryIndex(config.libraryPath);
-  const librarySkills = await listLibrarySkills(config.libraryPath);
+  const allLibrarySkills = await listLibrarySkills(
+    config.libraryPath,
+    privateLibraryPath,
+  );
+  const librarySkills = options.private
+    ? allLibrarySkills.filter((s) => s.isPrivate)
+    : allLibrarySkills;
   const existing = await loadMergedProjectManifest(projectDir);
   const unmanaged = await discoverProjectUnmanagedSkills(
     projectDir,
     config.libraryPath,
+    privateLibraryPath,
   );
 
-  const libraryByName = new Map(librarySkills.map((s) => [s.name, s]));
+  const libraryByName = new Map(allLibrarySkills.map((s) => [s.name, s]));
   const globalSet = new Set(index.global);
   const sharedSkills = existing.shared?.skills ?? {};
   const localSkills = existing.local?.skills ?? {};
@@ -357,15 +422,33 @@ export async function runListCommand(options: {
     const projectSkillNames = [
       ...new Set([...Object.keys(sharedSkills), ...Object.keys(localSkills)]),
     ].sort();
-    const names = options.project
+    let names = options.project
       ? [...new Set([...projectSkillNames, ...index.global])].sort()
       : librarySkills.map((s) => s.name);
+
+    if (options.private) {
+      names = names.filter(
+        (name) =>
+          Boolean(
+            libraryByName.get(name)?.isPrivate ||
+              sharedSkills[name]?.private ||
+              localSkills[name]?.private ||
+              index.skills[name]?.private,
+          ),
+      );
+    }
 
     const skills = names.map((name) => {
       const meta = libraryByName.get(name);
       return {
         name,
         description: meta?.description ?? null,
+        private: Boolean(
+          meta?.isPrivate ||
+            sharedSkills[name]?.private ||
+            localSkills[name]?.private ||
+            index.skills[name]?.private,
+        ),
         global: globalSet.has(name),
         repo: sharedSkills[name]?.mode ?? null,
         local: localSkills[name]?.mode ?? null,
@@ -378,6 +461,7 @@ export async function runListCommand(options: {
       JSON.stringify(
         {
           libraryPath: config.libraryPath,
+          privateLibraryPath,
           projectDir,
           skills,
           unmanaged: unmanaged.map((u) => ({
@@ -396,7 +480,17 @@ export async function runListCommand(options: {
   if (options.project) {
     const projectSkillNames = [
       ...new Set([...Object.keys(sharedSkills), ...Object.keys(localSkills)]),
-    ].sort();
+    ]
+      .sort()
+      .filter(
+        (name) =>
+          !options.private ||
+          Boolean(
+            libraryByName.get(name)?.isPrivate ||
+              sharedSkills[name]?.private ||
+              localSkills[name]?.private,
+          ),
+      );
 
     console.log(
       sectionHeader(
@@ -419,9 +513,24 @@ export async function runListCommand(options: {
       console.log(pc.dim("  (no project-specific skills)"));
     } else {
       for (const name of projectSkillNames) {
+        const meta = libraryByName.get(name);
+        const isPrivate = Boolean(
+          meta?.isPrivate ||
+            sharedSkills[name]?.private ||
+            localSkills[name]?.private ||
+            index.skills[name]?.private,
+        );
         const badges: string[] = [];
+        if (isPrivate) badges.push(badge("private", "yellow"));
         if (sharedSkills[name]) {
-          badges.push(badge(`repo:${sharedSkills[name].mode}`, "green"));
+          badges.push(
+            badge(
+              sharedSkills[name].private
+                ? "repo:private-ref"
+                : `repo:${sharedSkills[name].mode}`,
+              "green",
+            ),
+          );
         }
         if (localSkills[name]) {
           badges.push(badge(`local:${localSkills[name].mode}`, "blue"));
@@ -430,12 +539,16 @@ export async function runListCommand(options: {
           path.join(getProjectAgentsSkillsDir(projectDir), name),
         );
         if (!installed) {
-          badges.push(badge("missing on disk", "red"));
+          badges.push(
+            badge(
+              isPrivate && !meta ? "not installed locally" : "missing on disk",
+              isPrivate && !meta ? "dim" : "red",
+            ),
+          );
         }
-        const meta = libraryByName.get(name);
-        if (!meta) {
+        if (!meta && !isPrivate) {
           badges.push(badge("missing in library", "red"));
-        } else if (meta.issues.length > 0) {
+        } else if (meta && meta.issues.length > 0) {
           badges.push(badge(`${meta.issues.length} issue(s)`, "red"));
         }
 
@@ -467,11 +580,13 @@ export async function runListCommand(options: {
       );
       for (const name of index.global) {
         const meta = libraryByName.get(name);
+        const badges = [badge("global", "cyan")];
+        if (meta?.isPrivate) badges.unshift(badge("private", "yellow"));
         console.log(
           formatSkillRow({
             name,
             nameWidth,
-            badges: [badge("global", "cyan")],
+            badges,
             description: meta?.description,
           }),
         );
@@ -483,8 +598,10 @@ export async function runListCommand(options: {
 
   console.log(
     sectionHeader(
-      `Skill Library (${librarySkills.length})`,
-      config.libraryPath,
+      options.private
+        ? `Private Skills (${librarySkills.length})`
+        : `Skill Library (${librarySkills.length})`,
+      options.private ? privateLibraryPath : config.libraryPath,
     ),
   );
   const nameWidth = Math.min(
@@ -497,13 +614,27 @@ export async function runListCommand(options: {
   );
 
   if (librarySkills.length === 0) {
-    console.log(pc.dim("  (no skills in library)"));
+    console.log(
+      pc.dim(
+        options.private
+          ? "  (no private skills installed)"
+          : "  (no skills in library)",
+      ),
+    );
   } else {
     for (const skill of librarySkills) {
       const badges: string[] = [];
+      if (skill.isPrivate) badges.push(badge("private", "yellow"));
       if (globalSet.has(skill.name)) badges.push(badge("global", "cyan"));
       if (sharedSkills[skill.name]) {
-        badges.push(badge(`repo:${sharedSkills[skill.name].mode}`, "green"));
+        badges.push(
+          badge(
+            sharedSkills[skill.name].private
+              ? "repo:private-ref"
+              : `repo:${sharedSkills[skill.name].mode}`,
+            "green",
+          ),
+        );
       }
       if (localSkills[skill.name]) {
         badges.push(badge(`local:${localSkills[skill.name].mode}`, "blue"));

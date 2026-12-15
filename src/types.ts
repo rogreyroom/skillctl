@@ -3,6 +3,7 @@ export type GitIgnoreTarget = "exclude" | "gitignore" | "none";
 
 export interface AppConfig {
   libraryPath: string;
+  privateLibraryPath?: string;
   agents: {
     claude: boolean;
     antigravity: boolean;
@@ -24,6 +25,7 @@ export interface SkillIndexEntry {
   defaultMode?: InstallMode;
   description?: string;
   source?: string;
+  private?: boolean;
   commit?: string;
   updatedAt?: string;
 }
@@ -37,6 +39,8 @@ export interface LibraryIndex {
 export interface ProjectSkillEntry {
   mode: InstallMode;
   hash?: string;
+  private?: boolean;
+  source?: string;
 }
 
 export interface ProjectManifest {
@@ -65,6 +69,7 @@ export interface SkillInfo {
   name: string;
   dirPath: string;
   skillMdPath: string;
+  isPrivate?: boolean;
   frontmatterName?: string;
   description?: string;
   license?: string;

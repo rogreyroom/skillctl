@@ -7,6 +7,7 @@ import { runDoctorCommand } from "../src/commands/doctor.js";
 import { runGroupAddCommand, runGroupRmCommand } from "../src/commands/group.js";
 import {
   parseGitSource,
+  parseNpmInstallSource,
   runInstallCommand,
   runUpdateCommand,
 } from "../src/commands/install.js";
@@ -17,7 +18,12 @@ import {
   runSearchCommand,
 } from "../src/commands/library.js";
 import {
+  runPrivateAddCommand,
+  runPrivateRmCommand,
+} from "../src/commands/private.js";
+import {
   runListCommand,
+  runProjectAddCommand,
   runProjectSyncCommand,
 } from "../src/commands/project.js";
 import { runStatusCommand } from "../src/commands/status.js";
@@ -1342,5 +1348,154 @@ describe("skillctl core", () => {
     expect(marketplace.plugins[1].skills).toEqual(["./skills/nuxt-ui"]);
     expect(plugin.name).toBe("my-team-skills");
     expect(plugin.skills).toBe("./skills");
+  });
+
+  it("installs tokenized npm skills into git-ignored private-skills/, blocks repo copies, and supports teammate --private-ref", async () => {
+    expect(parseNpmInstallSource("@aiforui/install@latest")).toBe("@aiforui/install@latest");
+    expect(parseNpmInstallSource("@aiforui/install")).toBe("@aiforui/install");
+    expect(parseNpmInstallSource("npm:@aiforui/install@0.1.8")).toBe("@aiforui/install@0.1.8");
+    expect(parseNpmInstallSource("anthropics/skills")).toBeNull();
+    expect(parseNpmInstallSource("git@github.com:rogreyroom/skillctl.git")).toBeNull();
+
+    // Initialize dotfiles parent as a git repo so we verify automatic .gitignore protection
+    const dotfilesRoot = path.dirname(libraryPath);
+    await fs.mkdir(path.join(dotfilesRoot, ".git"), { recursive: true });
+
+    const config = createDefaultConfig();
+    config.libraryPath = libraryPath;
+    await saveConfig(config);
+
+    // Mock npm CLI installer dropping a skill into sandbox ~/.agents/skills + duplicate symlink in ~/.claude/skills
+    const receivedTokens: Array<string | undefined> = [];
+    await runInstallCommand("@aiforui/install@latest", {
+      token: "super-secret-token-123",
+      npmInstallerRunner: async ({ token, sandboxRoot }) => {
+        receivedTokens.push(token);
+        const skillDir = path.join(sandboxRoot, ".agents", "skills", "aiforui-motion");
+        await fs.mkdir(skillDir, { recursive: true });
+        await fs.writeFile(
+          path.join(skillDir, "SKILL.md"),
+          "---\nname: aiforui-motion\ndescription: Paid UI motion skill\n---\n# Paid content\n",
+          "utf8",
+        );
+        const claudeDir = path.join(sandboxRoot, ".claude", "skills");
+        await fs.mkdir(claudeDir, { recursive: true });
+        await fs.symlink(skillDir, path.join(claudeDir, "aiforui-motion"), "dir");
+      },
+    });
+
+    expect(receivedTokens).toEqual(["super-secret-token-123"]);
+
+    // 1. Installed into dotfiles/private-skills/ (NOT dotfiles/agent-skills/skills/)
+    const privateSkillPath = path.join(dotfilesRoot, "private-skills", "aiforui-motion", "SKILL.md");
+    expect(await fs.readFile(privateSkillPath, "utf8")).toContain("# Paid content");
+    await expect(
+      fs.access(path.join(getLibrarySkillsDir(libraryPath), "aiforui-motion")),
+    ).rejects.toThrow();
+
+    // 2. dotfiles/.gitignore automatically ignores private-skills/
+    const dotfilesGitignore = await fs.readFile(path.join(dotfilesRoot, ".gitignore"), "utf8");
+    expect(dotfilesGitignore).toContain("private-skills/");
+
+    // 3. Token NEVER leaked into index.yaml
+    const rawIndex = await fs.readFile(path.join(libraryPath, "index.yaml"), "utf8");
+    expect(rawIndex).not.toContain("super-secret-token-123");
+    const index = await loadLibraryIndex(libraryPath);
+    expect(index.skills["aiforui-motion"]?.private).toBe(true);
+    expect(index.skills["aiforui-motion"]?.source).toBe("npm:@aiforui/install@latest");
+
+    // 4. `skillctl list --private --json` marks private: true
+    const listChunks: string[] = [];
+    const listSpy = vi.spyOn(console, "log").mockImplementation((...args: unknown[]) => {
+      listChunks.push(args.map(String).join(" "));
+    });
+    try {
+      await runListCommand({ dir: projectDir, private: true, json: true });
+    } finally {
+      listSpy.mockRestore();
+    }
+    const listed = JSON.parse(listChunks.join("\n"));
+    expect(listed.skills).toHaveLength(1);
+    expect(listed.skills[0].name).toBe("aiforui-motion");
+    expect(listed.skills[0].private).toBe(true);
+
+    // 5. `skillctl add --copy` refuses to copy private skill into repo
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await runProjectAddCommand(["aiforui-motion"], { copy: true, dir: projectDir });
+    } finally {
+      errSpy.mockRestore();
+      process.exitCode = 0;
+    }
+    expect(await loadProjectManifest(projectDir)).toBeNull();
+
+    // 6. `skillctl add --private-ref` writes reference-only entry to .skillctl.json & auto-links locally
+    await runProjectAddCommand(["aiforui-motion"], { privateRef: true, dir: projectDir });
+    const sharedManifest = await loadProjectManifest(projectDir);
+    expect(sharedManifest?.skills["aiforui-motion"]).toEqual({
+      mode: "link",
+      private: true,
+      source: "npm:@aiforui/install@latest",
+    });
+    const linkedStat = await fs.lstat(
+      path.join(getProjectAgentsSkillsDir(projectDir), "aiforui-motion"),
+    );
+    expect(linkedStat.isSymbolicLink()).toBe(true);
+
+    // 7. Teammate WITHOUT private skill locally gets clean skip (missingPrivate, no error)
+    const teammateHome = await fs.mkdtemp(path.join(os.tmpdir(), "skillctl-teammate-"));
+    const teammateLib = path.join(teammateHome, "dotfiles", "agent-skills");
+    await ensureLibraryScaffold(teammateLib);
+    const teammateConfig = createDefaultConfig();
+    teammateConfig.libraryPath = teammateLib;
+    const teammateProject = path.join(teammateHome, "team-project");
+    await fs.mkdir(path.join(teammateProject, ".git"), { recursive: true });
+    await saveProjectManifest(teammateProject, sharedManifest!);
+    try {
+      const syncRes = await syncProject(teammateProject, teammateConfig);
+      expect(syncRes.missing).toEqual([]);
+      expect(syncRes.missingPrivate).toEqual([
+        { name: "aiforui-motion", source: "npm:@aiforui/install@latest" },
+      ]);
+      // Doctor must NOT treat teammate's unowned optional private ref as an error
+      const teammateIssues = await runDoctor(teammateConfig, teammateProject);
+      expect(teammateIssues).toEqual([]);
+    } finally {
+      await fs.rm(teammateHome, { recursive: true, force: true });
+    }
+
+    // 8. `export-plugin` excludes private skills
+    await writeSkill(libraryPath, "public-skill", "public-skill", "Public skill");
+    await runLibraryExportPluginCommand({ name: "export-check", owner: "Tester" });
+    const exportedMkt = JSON.parse(
+      await fs.readFile(path.join(libraryPath, ".claude-plugin", "marketplace.json"), "utf8"),
+    );
+    expect(exportedMkt.plugins[0].skills).toEqual(["./skills/public-skill"]);
+
+    // 9. Doctor catches missing dotfiles .gitignore entry for private-skills/ and auto-fixes it
+    await fs.unlink(path.join(dotfilesRoot, ".gitignore"));
+    const issuesBeforeFix = await runDoctor(config, projectDir);
+    const ignoreIssue = issuesBeforeFix.find((i) => i.code === "private-library-not-ignored");
+    expect(ignoreIssue).toBeDefined();
+    expect(ignoreIssue?.fixable).toBe(true);
+    await ignoreIssue!.fix!();
+    const fixedGitignore = await fs.readFile(path.join(dotfilesRoot, ".gitignore"), "utf8");
+    expect(fixedGitignore).toContain("private-skills/");
+
+    // 10. `skillctl private add/rm` moves skills cleanly between public and private libraries
+    await runPrivateAddCommand(["public-skill"]);
+    expect(
+      await fs.readFile(
+        path.join(dotfilesRoot, "private-skills", "public-skill", "SKILL.md"),
+        "utf8",
+      ),
+    ).toContain("public-skill");
+    await runPrivateRmCommand(["public-skill"]);
+    expect(
+      await fs.readFile(
+        path.join(getLibrarySkillsDir(libraryPath), "public-skill", "SKILL.md"),
+        "utf8",
+      ),
+    ).toContain("public-skill");
   });
 });
