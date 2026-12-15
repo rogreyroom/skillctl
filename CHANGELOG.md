@@ -5,6 +5,16 @@ All notable changes to `skillctl` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.1] - 2026-12-15
+
+### Added
+- **Terminal escape sanitization** — strips untrusted ANSI/OSC/CSI escape sequences and control characters from `SKILL.md` names, descriptions, sources, and doctor diagnostics before terminal output.
+- **Leading HTML comment & BOM tolerance** — `SKILL.md` frontmatter parsing now skips leading UTF-8 BOM, blank lines, and `<!-- ... -->` comments linearly with zero regex backtracking.
+
+### Changed
+- **Faster CLI startup** — lazy-loaded all command modules in `src/cli.ts` so `--version`, `--help`, `status`, `upgrade`, and shell completion skip loading `@clack/prompts` and unused commands (~18–21% faster startup).
+- **Dependency upgrades** — upgraded `commander` to v15, `@clack/prompts` to v1.9, `typescript` to v7, `vitest` to v5, and GitHub Actions workflows to v6/v7.
+
 ## [0.6.0] - 2026-12-11
 
 ### Added
