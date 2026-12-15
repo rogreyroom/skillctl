@@ -12,6 +12,7 @@ import {
 } from "../src/commands/install.js";
 import {
   runInfoCommand,
+  runLibraryExportPluginCommand,
   runNewSkillCommand,
   runSearchCommand,
 } from "../src/commands/library.js";
@@ -1297,5 +1298,49 @@ describe("skillctl core", () => {
     const noopRes = await captureUpdateJson({ json: true });
     expect(noopRes.updated).toEqual([]);
     expect(noopRes.unchanged).toEqual(["alpha-skill"]);
+  });
+
+  it("exports library and @groups as Claude marketplace.json and Cursor plugin.json", async () => {
+    await writeSkill(libraryPath, "vitest", "vitest", "Unit tests");
+    await writeSkill(libraryPath, "nuxt-ui", "nuxt-ui", "Nuxt UI components");
+    const config = createDefaultConfig();
+    config.libraryPath = libraryPath;
+    await saveConfig(config);
+    await saveLibraryIndex(libraryPath, {
+      global: [],
+      groups: { frontend: ["nuxt-ui"] },
+      skills: {},
+    });
+
+    await runLibraryExportPluginCommand({
+      name: "my-team-skills",
+      owner: "Robert",
+      version: "1.2.0",
+    });
+
+    const marketplace = JSON.parse(
+      await fs.readFile(
+        path.join(libraryPath, ".claude-plugin", "marketplace.json"),
+        "utf8",
+      ),
+    );
+    const plugin = JSON.parse(
+      await fs.readFile(path.join(libraryPath, "plugin.json"), "utf8"),
+    );
+
+    expect(marketplace.name).toBe("my-team-skills");
+    expect(marketplace.owner.name).toBe("Robert");
+    expect(marketplace.metadata.version).toBe("1.2.0");
+    expect(marketplace.plugins.map((p: { name: string }) => p.name)).toEqual([
+      "my-team-skills",
+      "frontend",
+    ]);
+    expect(marketplace.plugins[0].skills).toEqual([
+      "./skills/nuxt-ui",
+      "./skills/vitest",
+    ]);
+    expect(marketplace.plugins[1].skills).toEqual(["./skills/nuxt-ui"]);
+    expect(plugin.name).toBe("my-team-skills");
+    expect(plugin.skills).toBe("./skills");
   });
 });

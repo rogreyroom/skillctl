@@ -45,9 +45,13 @@ skillctl promote [skill]
 skillctl doctor --json
 skillctl doctor --fix
 
-# Import skills from GitHub (repo or subfolder tree URL) and update later
-skillctl install owner/repo --skill <name>
-skillctl update
+# Import skills from GitHub (preview with --list, filter with --plugin/--skill/--exclude, bundle with --group)
+skillctl install owner/repo --list
+skillctl install owner/repo --plugin <name> --group <name>
+skillctl update --dry-run
+
+# Export your dotfiles library as a Claude Code / Cursor plugin marketplace
+skillctl library export-plugin
 
 # Expose current project skills to Raycast (macOS)
 skillctl raycast use

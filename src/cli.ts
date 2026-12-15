@@ -238,6 +238,17 @@ libraryCmd
   .option("--push", "Also push local library commits to origin")
   .action(lazy(() => import("./commands/library.js").then((m) => m.runLibrarySyncCommand)));
 
+libraryCmd
+  .command("export-plugin")
+  .description("Generate .claude-plugin/marketplace.json and plugin.json from your library and @groups")
+  .option("--name <name>", "Plugin / marketplace name (defaults to library folder name)")
+  .option("--owner <name>", "Author / owner name (defaults to git user.name)")
+  .option("--description <text>", "Plugin description")
+  .option("--version <version>", "Plugin version (default: 1.0.0)")
+  .option("--dry-run", "Preview generated manifests without writing files")
+  .option("--json", "Output generated manifests as JSON")
+  .action(lazy(() => import("./commands/library.js").then((m) => m.runLibraryExportPluginCommand)));
+
 program
   .command("update [skills...]")
   .description("Re-pull installed skill(s) from their recorded upstream source in index.yaml")

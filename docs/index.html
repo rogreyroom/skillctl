@@ -1226,11 +1226,11 @@
       ["skillctl search <query>", "Search library skills by keyword, description, @group, or match rules."],
       ["skillctl info <skill>", "Inspect full metadata, upstream source, match rules, and tracked project usage."],
       ["skillctl group list|add|rm", "Create and manage @group bundles in index.yaml."],
-      ["skillctl library sync [--push]", "Pull (and optionally push) your git-backed library repo and re-sync global & Raycast skills."],
+      ["skillctl library sync|export-plugin", "Pull/push your git-backed library repo or export .claude-plugin/marketplace.json & plugin.json from your @groups."],
       ["skillctl global list|add|rm|sync", "Manage global skills in ~/.agents/skills (+ ~/.gemini/config/skills & ~/.claude/skills if enabled)."],
       ["skillctl raycast use|clear|add|rm|status", "Switch active project or pin skills in ~/.config/raycast/skills (macOS)."],
-      ["skillctl install / update / migrate", "Import from GitHub (owner/repo or subfolder tree URL) with --select/--skill, re-pull upstream updates, or migrate legacy folders."],
-      ["skillctl doctor [--fix] [--json]", "Check and auto-fix broken symlinks, duplicates, legacy ~/.cursor copies, invalid SKILL.md, and copy drift."],
+      ["skillctl install / update / migrate", "Import from GitHub or plugin repos (--list, --plugin, --group, --skill, --exclude, --select), preview upstream diffs with update --dry-run, or migrate legacy folders."],
+      ["skillctl doctor [--fix] [--json]", "Validate agentskills.io spec rules, check global context budget, and auto-fix broken symlinks, duplicates, legacy ~/.cursor copies, and copy drift."],
       ["skillctl upgrade [--check] [--manager]", "Check for and install the latest version of skillctl itself from npm (auto-detects npm, pnpm, or bun)."],
       ["skillctl completion <zsh|bash|fish>", "Print dynamic shell autocompletion script for subcommands, live skills, and @groups."]
     ];

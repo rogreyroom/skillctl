@@ -167,10 +167,11 @@ Run `skillctl --help` or `skillctl <command> --help` for all flags.
 | `skillctl info <skill>` | Show metadata, rules, upstream source, and tracked project usage for a skill |
 | `skillctl group list\|add\|rm` | Create and manage `@group` bundles in `index.yaml` |
 | `skillctl library sync [--push]` | Pull (and optionally push) your git-backed library repo and re-sync global & Raycast links |
+| `skillctl library export-plugin` | Export `.claude-plugin/marketplace.json` & `plugin.json` from your library and `@groups` |
 | `skillctl global list\|add\|rm\|sync` | Manage global skills in `~/.agents/skills` (plus `~/.claude/skills` and `~/.gemini/config/skills` if enabled) |
 | `skillctl raycast use\|clear\|add\|rm\|status` | Switch active project or pin skills in `~/.config/raycast/skills` (macOS) |
-| `skillctl install <source>` | Import skill(s) from GitHub (`owner/repo`, subfolder tree URL, git URL) or local folder (`--select`, `--skill <name>`) |
-| `skillctl update [skills...]` | Re-pull installed skill(s) from their recorded upstream source in `index.yaml` |
+| `skillctl install <source>` | Import skill(s) from GitHub (`owner/repo`, tree URL, git URL) or local folder (`--list`, `--plugin`, `--group`, `--skill`, `--exclude`, `--select`, `--all`) |
+| `skillctl update [skills...]` | Re-pull installed skill(s) from upstream with file-level diff & commit tracking (`--dry-run`, `--json`) |
 | `skillctl migrate` | Import existing skills from `~/.agents/skills`, `~/.claude/skills`, `~/.cursor/skills`, `~/.codegpt/skills` |
 | `skillctl doctor [--fix] [--json]` | Check/repair broken symlinks, duplicates, legacy `~/.cursor/skills` copies, invalid `SKILL.md`, and copy drift |
 | `skillctl upgrade [--check] [--manager npm\|pnpm\|bun]` | Check for and install the latest version of `skillctl` itself from npm |

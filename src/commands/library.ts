@@ -428,3 +428,153 @@ export async function runLibrarySyncCommand(options: {
     `${icons.ok} ${pc.green(`Library synced (${globalRes.linked.length} global skill(s) linked, ${globalRes.removed.length} removed).`)}`,
   );
 }
+
+export interface ExportPluginOptions {
+  name?: string;
+  owner?: string;
+  description?: string;
+  version?: string;
+  dryRun?: boolean;
+  json?: boolean;
+}
+
+function toKebabFallback(raw: string): string {
+  const cleaned = raw
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return cleaned || "agent-skills";
+}
+
+export async function runLibraryExportPluginCommand(
+  options: ExportPluginOptions = {},
+): Promise<void> {
+  const config = await loadConfig();
+  const libraryDir = config.libraryPath;
+  const index = await loadLibraryIndex(libraryDir);
+  const skills = await listLibrarySkills(libraryDir);
+
+  if (skills.length === 0) {
+    console.error(pc.red(`No skills found in library at ${libraryDir}.`));
+    process.exitCode = 1;
+    return;
+  }
+
+  const pluginName = options.name
+    ? toKebabFallback(options.name)
+    : toKebabFallback(path.basename(libraryDir));
+
+  let ownerName = options.owner?.trim();
+  if (!ownerName) {
+    try {
+      const { stdout } = await execFileAsync("git", ["config", "user.name"], {
+        cwd: libraryDir,
+      });
+      ownerName = stdout.trim();
+    } catch {
+      // ignore
+    }
+  }
+  if (!ownerName) {
+    ownerName = process.env.USER || process.env.USERNAME || "maintainer";
+  }
+
+  const version = options.version?.trim() || "1.0.0";
+  const description =
+    options.description?.trim() ||
+    `AI agent skills library (${skills.length} skills) managed by skillctl.`;
+
+  const availableNames = new Set(skills.map((s) => s.name));
+  const allSkillPaths = skills.map((s) => `./skills/${s.name}`).sort();
+
+  const marketplacePlugins: Array<{
+    name: string;
+    description: string;
+    source: string;
+    strict: boolean;
+    skills: string[];
+  }> = [
+    {
+      name: pluginName,
+      description,
+      source: "./",
+      strict: false,
+      skills: allSkillPaths,
+    },
+  ];
+
+  for (const [groupName, members] of Object.entries(index.groups ?? {}).sort(
+    ([a], [b]) => a.localeCompare(b),
+  )) {
+    const validMembers = members.filter((m) => availableNames.has(m)).sort();
+    if (validMembers.length === 0) continue;
+    if (groupName === pluginName) continue;
+    marketplacePlugins.push({
+      name: groupName,
+      description: `Skill bundle @${groupName} (${validMembers.length} skills)`,
+      source: "./",
+      strict: false,
+      skills: validMembers.map((m) => `./skills/${m}`),
+    });
+  }
+
+  const marketplaceJson = {
+    name: pluginName,
+    owner: { name: ownerName },
+    metadata: { description, version },
+    plugins: marketplacePlugins,
+  };
+
+  const pluginJson = {
+    $schema: "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+    name: pluginName,
+    version,
+    description,
+    author: { name: ownerName },
+    skills: "./skills",
+  };
+
+  const marketplacePath = path.join(
+    libraryDir,
+    ".claude-plugin",
+    "marketplace.json",
+  );
+  const pluginPath = path.join(libraryDir, "plugin.json");
+
+  if (!options.dryRun) {
+    await fs.mkdir(path.dirname(marketplacePath), { recursive: true });
+    await fs.writeFile(
+      marketplacePath,
+      JSON.stringify(marketplaceJson, null, 2) + "\n",
+      "utf8",
+    );
+    await fs.writeFile(
+      pluginPath,
+      JSON.stringify(pluginJson, null, 2) + "\n",
+      "utf8",
+    );
+  }
+
+  if (options.json) {
+    console.log(
+      JSON.stringify(
+        {
+          dryRun: Boolean(options.dryRun),
+          files: [marketplacePath, pluginPath],
+          marketplace: marketplaceJson,
+          plugin: pluginJson,
+        },
+        null,
+        2,
+      ),
+    );
+    return;
+  }
+
+  const verb = options.dryRun ? "Would write" : "Exported";
+  console.log(
+    `${icons.ok} ${pc.green(`${verb} Claude & Cursor plugin manifests (${marketplacePlugins.length} plugin collection(s), ${skills.length} skill(s)):`)}`,
+  );
+  console.log(`  ${pc.dim("•")} ${marketplacePath}`);
+  console.log(`  ${pc.dim("•")} ${pluginPath}`);
+}
