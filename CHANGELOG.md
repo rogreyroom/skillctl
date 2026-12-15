@@ -5,6 +5,14 @@ All notable changes to `skillctl` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.0] - 2026-12-15
+
+### Added
+- **Multi-skill & plugin-aware `skillctl install`** — added `--list` / `--dry-run` (with `--json`), `--plugin <name>` (reads `.claude-plugin/marketplace.json` and `plugin.json`), `--group <name>` (auto-registers `@<name>` in `index.yaml`), `--exclude <pattern>` globs, `--all`, `--include-deprecated`, deeper traversal (`maxDepth: 5`), automatic skipping of `deprecated/`, `in-progress/`, and `template/` directories, large-repo TTY selection prompts, and upstream commit SHA tracking.
+- **Safer `skillctl update`** — added `--dry-run` and `--json`, content-hash change detection (skips unchanged skills), file-level diff summaries (`+added`, `~modified`, `-removed`), and short commit SHA transitions.
+- **`agentskills.io` strict spec validation & context budget telemetry** — strict YAML parsing with duplicate-key detection (`uniqueKeys: true`), `name` (<=64 chars) and `description` (<=1024 chars) limits, optional spec metadata (`license`, `compatibility`, `allowed-tools`, `metadata`), bundled `scripts/` / `references/` detection in `skillctl info`, global description token budget in `skillctl status`, and `global-context-budget` warnings in `skillctl doctor`.
+- **`skillctl library export-plugin`** — exports your dotfiles library and `@groups` as `.claude-plugin/marketplace.json` and `plugin.json` for Claude Code and Cursor plugin consumption.
+
 ## [0.6.1] - 2026-12-15
 
 ### Added
