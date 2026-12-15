@@ -366,6 +366,16 @@ async function defaultRunNpmSkillInstaller(params: {
       path.join(os.tmpdir(), "skillctl-npm-cache"),
   };
 
+  // Pre-seed standard agent directories inside the isolated HOME sandbox so
+  // third-party installers that probe for installed agents (e.g. ~/.claude, ~/.agents)
+  // detect a target cleanly without touching the user's real home directory.
+  await fs.mkdir(path.join(params.sandboxRoot, ".agents", "skills"), {
+    recursive: true,
+  });
+  await fs.mkdir(path.join(params.sandboxRoot, ".claude", "skills"), {
+    recursive: true,
+  });
+
   await new Promise<void>((resolve, reject) => {
     const child = spawn("npx", args, {
       cwd: params.workDir,
