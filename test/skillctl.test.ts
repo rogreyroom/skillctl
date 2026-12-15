@@ -1161,4 +1161,76 @@ describe("skillctl core", () => {
     const issues = await runDoctor(config, projectDir);
     expect(issues.some((i) => i.code === "global-context-budget")).toBe(true);
   });
+
+  it("supports install --list, --plugin, --exclude, --group, deep nesting, and skipping deprecated/template folders", async () => {
+    const config = createDefaultConfig();
+    config.libraryPath = libraryPath;
+    await saveConfig(config);
+
+    // Build a realistic multi-plugin repo mirroring anthropics/skills + mattpocock/skills
+    const repo = path.join(tmpHome, "marketplace-repo");
+    const makeSkill = async (relDir: string, name: string, desc: string) => {
+      const full = path.join(repo, relDir);
+      await fs.mkdir(full, { recursive: true });
+      await fs.writeFile(
+        path.join(full, "SKILL.md"),
+        `---\nname: ${name}\ndescription: ${desc}\n---\n# ${name}\n`,
+        "utf8",
+      );
+    };
+
+    await makeSkill("skills/engineering/deep/my-deep-skill", "my-deep-skill", "Nested at depth 4");
+    await makeSkill("skills/pdf", "pdf", "PDF tools");
+    await makeSkill("skills/xlsx", "xlsx", "Excel tools");
+    await makeSkill("skills/principle-one", "principle-one", "First principle");
+    await makeSkill("skills/deprecated/old-skill", "old-skill", "Deprecated");
+    await makeSkill("template/starter-skill", "starter-skill", "Template");
+
+    await fs.mkdir(path.join(repo, ".claude-plugin"), { recursive: true });
+    await fs.writeFile(
+      path.join(repo, ".claude-plugin", "marketplace.json"),
+      JSON.stringify({
+        name: "demo-marketplace",
+        plugins: [
+          {
+            name: "document-skills",
+            description: "Docs suite",
+            skills: ["./skills/pdf", "./skills/xlsx"],
+          },
+        ],
+      }),
+      "utf8",
+    );
+
+    // 1. --list --json previews discovered skills (skipping deprecated/template) without modifying library
+    const chunks: string[] = [];
+    const spy = vi.spyOn(console, "log").mockImplementation((...args: unknown[]) => {
+      chunks.push(args.map(String).join(" "));
+    });
+    try {
+      await runInstallCommand(repo, { list: true, json: true });
+    } finally {
+      spy.mockRestore();
+    }
+    const preview = JSON.parse(chunks.join("\n"));
+    const previewNames = preview.skills.map((s: { name: string }) => s.name);
+    expect(previewNames).toContain("my-deep-skill");
+    expect(previewNames).toContain("pdf");
+    expect(previewNames).not.toContain("old-skill");
+    expect(previewNames).not.toContain("starter-skill");
+    expect(preview.plugins[0].name).toBe("document-skills");
+
+    // 2. --plugin + --group installs only plugin skills and registers @docs group
+    await runInstallCommand(repo, { plugin: "document-skills", group: "docs" });
+    const installedAfterPlugin = (await listLibrarySkills(libraryPath)).map((s) => s.name);
+    expect(installedAfterPlugin).toEqual(["pdf", "xlsx"]);
+    const indexAfterPlugin = await loadLibraryIndex(libraryPath);
+    expect(indexAfterPlugin.groups?.docs).toEqual(["pdf", "xlsx"]);
+    expect(indexAfterPlugin.skills.pdf?.updatedAt).toBeTruthy();
+
+    // 3. --exclude glob skips matching skills
+    await runInstallCommand(repo, { exclude: ["principle-*", "pdf", "xlsx"], all: true });
+    const installedAfterExclude = (await listLibrarySkills(libraryPath)).map((s) => s.name);
+    expect(installedAfterExclude).toEqual(["my-deep-skill", "pdf", "xlsx"]);
+  });
 });

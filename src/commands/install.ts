@@ -7,8 +7,10 @@ import * as p from "@clack/prompts";
 import pc from "picocolors";
 import { loadConfig } from "../config.js";
 import {
+  computeDirHash,
   ensureLibraryScaffold,
   inspectSkillDir,
+  isValidSkillName,
   loadLibraryIndex,
   saveLibraryIndex,
 } from "../library.js";
@@ -21,14 +23,50 @@ import {
   resolveSafeChildPath,
 } from "../paths.js";
 import { copySkillDir } from "../linker.js";
-import { sanitizeTerminalText } from "../ui.js";
+import { badge, formatSkillRow, sanitizeTerminalText, sectionHeader } from "../ui.js";
 
 const execFileAsync = promisify(execFile);
 
-async function findSkillDirsRecursive(
+const DEFAULT_SKIP_DIRS = new Set([
+  "deprecated",
+  "in-progress",
+  "template",
+  "templates",
+  "node_modules",
+]);
+
+const LARGE_REPO_PROMPT_THRESHOLD = 5;
+
+export function matchesGlobPattern(value: string, pattern: string): boolean {
+  const escaped = pattern.replace(/[.+^${}()|[\]\\]/g, "\\$&");
+  const regexStr = "^" + escaped.replace(/\*/g, ".*").replace(/\?/g, ".") + "$";
+  return new RegExp(regexStr, "i").test(value);
+}
+
+export interface RepoPluginInfo {
+  name: string;
+  description?: string;
+  skillDirs: string[];
+}
+
+async function getGitHeadSha(dir: string): Promise<string | undefined> {
+  try {
+    const { stdout } = await execFileAsync("git", ["rev-parse", "HEAD"], {
+      cwd: dir,
+    });
+    const sha = stdout.trim();
+    return /^[0-9a-f]{7,40}$/i.test(sha) ? sha : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export async function findSkillDirsRecursive(
   rootDir: string,
-  maxDepth = 3,
+  opts: { maxDepth?: number; includeDeprecated?: boolean } = {},
 ): Promise<string[]> {
+  const maxDepth = opts.maxDepth ?? 5;
+  const includeDeprecated = opts.includeDeprecated ?? false;
   const found: string[] = [];
 
   async function walk(dir: string, depth: number): Promise<void> {
@@ -49,7 +87,10 @@ async function findSkillDirsRecursive(
     }
 
     for (const entry of entries) {
-      if (entry.name.startsWith(".") || entry.name === "node_modules") continue;
+      if (entry.name.startsWith(".")) continue;
+      if (!includeDeprecated && DEFAULT_SKIP_DIRS.has(entry.name.toLowerCase())) {
+        continue;
+      }
       if (entry.isDirectory()) {
         await walk(path.join(dir, entry.name), depth + 1);
       }
@@ -57,7 +98,123 @@ async function findSkillDirsRecursive(
   }
 
   await walk(rootDir, 0);
-  return found;
+  return found.sort();
+}
+
+export async function discoverRepoPlugins(
+  rootDir: string,
+  includeDeprecated = false,
+): Promise<RepoPluginInfo[]> {
+  const resolvedRoot = path.resolve(rootDir);
+  const plugins: RepoPluginInfo[] = [];
+
+  // 1. .claude-plugin/marketplace.json (Anthropic, Emil Kowalski, Matt Pocock, etc.)
+  const marketplacePath = path.join(
+    resolvedRoot,
+    ".claude-plugin",
+    "marketplace.json",
+  );
+  try {
+    const raw = await fs.readFile(marketplacePath, "utf8");
+    const parsed = JSON.parse(raw) as {
+      plugins?: Array<{
+        name?: unknown;
+        description?: unknown;
+        source?: unknown;
+        skills?: unknown;
+      }>;
+    };
+    if (Array.isArray(parsed.plugins)) {
+      for (const entry of parsed.plugins) {
+        if (typeof entry.name !== "string" || !entry.name.trim()) continue;
+        const pluginName = entry.name.trim();
+        const desc =
+          typeof entry.description === "string"
+            ? entry.description.trim()
+            : undefined;
+        let skillDirs: string[] = [];
+
+        if (Array.isArray(entry.skills) && entry.skills.length > 0) {
+          for (const rel of entry.skills) {
+            if (typeof rel !== "string") continue;
+            const candidate = path.resolve(resolvedRoot, rel);
+            if (
+              candidate !== resolvedRoot &&
+              !candidate.startsWith(resolvedRoot + path.sep)
+            ) {
+              continue;
+            }
+            try {
+              await fs.access(path.join(candidate, "SKILL.md"));
+              skillDirs.push(candidate);
+            } catch {
+              // skip missing listed paths
+            }
+          }
+        } else {
+          const srcBase =
+            typeof entry.source === "string"
+              ? path.resolve(resolvedRoot, entry.source)
+              : resolvedRoot;
+          if (
+            srcBase === resolvedRoot ||
+            srcBase.startsWith(resolvedRoot + path.sep)
+          ) {
+            skillDirs = await findSkillDirsRecursive(srcBase, {
+              includeDeprecated,
+            });
+          }
+        }
+
+        if (skillDirs.length > 0) {
+          plugins.push({
+            name: pluginName,
+            description: desc,
+            skillDirs: [...new Set(skillDirs)].sort(),
+          });
+        }
+      }
+    }
+  } catch {
+    // No marketplace.json or invalid JSON
+  }
+
+  // 2. plugin.json / .cursor-plugin/plugin.json (Cursor plugins, single-plugin repos)
+  if (plugins.length === 0) {
+    for (const rel of [
+      "plugin.json",
+      path.join(".cursor-plugin", "plugin.json"),
+      path.join(".claude-plugin", "plugin.json"),
+    ]) {
+      try {
+        const raw = await fs.readFile(path.join(resolvedRoot, rel), "utf8");
+        const parsed = JSON.parse(raw) as {
+          name?: unknown;
+          description?: unknown;
+        };
+        if (typeof parsed.name === "string" && parsed.name.trim()) {
+          const skillDirs = await findSkillDirsRecursive(resolvedRoot, {
+            includeDeprecated,
+          });
+          if (skillDirs.length > 0) {
+            plugins.push({
+              name: parsed.name.trim(),
+              description:
+                typeof parsed.description === "string"
+                  ? parsed.description.trim()
+                  : undefined,
+              skillDirs,
+            });
+          }
+          break;
+        }
+      } catch {
+        // try next
+      }
+    }
+  }
+
+  return plugins;
 }
 
 export interface ParsedGitSource {
@@ -98,17 +255,40 @@ export interface InstallOptions {
   overwrite?: boolean;
   select?: boolean;
   skill?: string[];
+  exclude?: string[];
+  plugin?: string;
+  group?: string;
+  list?: boolean;
+  dryRun?: boolean;
+  all?: boolean;
+  includeDeprecated?: boolean;
+  json?: boolean;
 }
 
 export async function runInstallCommand(
   source: string,
   options: InstallOptions,
 ): Promise<void> {
+  const isPreviewOnly = Boolean(options.list || options.dryRun);
+  const groupName = options.group?.replace(/^@/, "").trim();
+  if (groupName && !isValidSkillName(groupName)) {
+    console.error(
+      pc.red(
+        `Invalid group name "${groupName}". Use kebab-case (e.g. emil, pstack, document-skills).`,
+      ),
+    );
+    process.exitCode = 1;
+    return;
+  }
+
   const config = await loadConfig();
-  await ensureLibraryScaffold(config.libraryPath);
+  if (!isPreviewOnly) {
+    await ensureLibraryScaffold(config.libraryPath);
+  }
   const librarySkillsDir = getLibrarySkillsDir(config.libraryPath);
 
   let searchRoot = path.resolve(source);
+  let repoRootForGit = searchRoot;
   let tempDir: string | null = null;
 
   try {
@@ -132,13 +312,16 @@ export async function runInstallCommand(
         return;
       }
       tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "skillctl-install-"));
-      console.log(pc.dim(`Cloning ${parsed.repoUrl}...`));
+      if (!options.json) {
+        console.log(pc.dim(`Cloning ${parsed.repoUrl}...`));
+      }
       const cloneArgs = ["clone", "--depth", "1"];
       if (parsed.branch) {
         cloneArgs.push("--branch", parsed.branch);
       }
       cloneArgs.push("--", parsed.repoUrl, tempDir);
       await execFileAsync("git", cloneArgs);
+      repoRootForGit = tempDir;
       searchRoot = parsed.subpath
         ? path.resolve(tempDir, parsed.subpath)
         : tempDir;
@@ -152,14 +335,56 @@ export async function runInstallCommand(
       }
     }
 
-    const skillDirs = await findSkillDirsRecursive(searchRoot);
+    const plugins = await discoverRepoPlugins(
+      searchRoot,
+      Boolean(options.includeDeprecated),
+    );
+    const pluginBySkillDir = new Map<string, string[]>();
+    for (const pl of plugins) {
+      for (const d of pl.skillDirs) {
+        const list = pluginBySkillDir.get(d) ?? [];
+        list.push(pl.name);
+        pluginBySkillDir.set(d, list);
+      }
+    }
+
+    let skillDirs: string[];
+    if (options.plugin) {
+      const wantedPlugin = plugins.find(
+        (pl) => pl.name.toLowerCase() === options.plugin!.trim().toLowerCase(),
+      );
+      if (!wantedPlugin) {
+        const available = plugins.map((pl) => pl.name).join(", ");
+        console.error(
+          pc.red(
+            available
+              ? `Plugin "${options.plugin}" not found. Available plugin(s): ${available}`
+              : `No plugin manifest (.claude-plugin/marketplace.json or plugin.json) found in ${source}.`,
+          ),
+        );
+        process.exitCode = 1;
+        return;
+      }
+      skillDirs = wantedPlugin.skillDirs;
+    } else {
+      skillDirs = await findSkillDirsRecursive(searchRoot, {
+        includeDeprecated: Boolean(options.includeDeprecated),
+      });
+    }
+
     if (skillDirs.length === 0) {
       console.error(pc.red(`No SKILL.md folders found in ${source}.`));
       process.exitCode = 1;
       return;
     }
 
-    const inspected: Array<{ dir: string; name: string; description?: string }> = [];
+    const inspected: Array<{
+      dir: string;
+      name: string;
+      description?: string;
+      estimatedTokens?: number;
+      plugins: string[];
+    }> = [];
     for (const dir of skillDirs) {
       const info = await inspectSkillDir(dir);
       const skillName = info.frontmatterName || info.name;
@@ -169,7 +394,13 @@ export async function runInstallCommand(
         );
         continue;
       }
-      inspected.push({ dir, name: skillName, description: info.description });
+      inspected.push({
+        dir,
+        name: skillName,
+        description: info.description,
+        estimatedTokens: info.estimatedTokens,
+        plugins: pluginBySkillDir.get(dir) ?? [],
+      });
     }
 
     let selected = inspected;
@@ -182,20 +413,100 @@ export async function runInstallCommand(
           .map((s) => s.trim())
           .filter(Boolean),
       );
-      selected = inspected.filter((item) => wanted.has(item.name));
+      selected = selected.filter((item) => wanted.has(item.name));
       const foundNames = new Set(selected.map((s) => s.name));
       const notFound = [...wanted].filter((n) => !foundNames.has(n));
-      if (notFound.length > 0) {
+      if (notFound.length > 0 && !options.json) {
         console.log(
           pc.yellow(
             `Requested skill(s) not found in source: ${notFound.join(", ")}`,
           ),
         );
       }
-    } else if (options.select && inspected.length > 1) {
+    }
+
+    // Filter by --exclude pattern(s)
+    if (options.exclude && options.exclude.length > 0) {
+      const patterns = options.exclude
+        .flatMap((s) => s.split(","))
+        .map((s) => s.trim())
+        .filter(Boolean);
+      if (patterns.length > 0) {
+        selected = selected.filter(
+          (item) => !patterns.some((pat) => matchesGlobPattern(item.name, pat)),
+        );
+      }
+    }
+
+    // Preview mode (--list / --dry-run)
+    if (isPreviewOnly) {
+      if (options.json) {
+        console.log(
+          JSON.stringify(
+            {
+              source,
+              plugins: plugins.map((pl) => ({
+                name: pl.name,
+                description: pl.description ?? null,
+                count: pl.skillDirs.length,
+              })),
+              skills: selected.map((s) => ({
+                name: s.name,
+                description: s.description ?? null,
+                estimatedTokens: s.estimatedTokens ?? 0,
+                plugins: s.plugins,
+              })),
+            },
+            null,
+            2,
+          ),
+        );
+        return;
+      }
+
+      console.log(
+        sectionHeader(
+          `Available skills (${selected.length})`,
+          sanitizeTerminalText(source),
+        ),
+      );
+      if (plugins.length > 0 && !options.plugin) {
+        console.log(
+          pc.dim(
+            `  Plugins: ${plugins.map((pl) => `${pl.name} (${pl.skillDirs.length})`).join(", ")} — filter with --plugin <name>`,
+          ),
+        );
+      }
+      const nameWidth = Math.max(...selected.map((s) => s.name.length), 12);
+      for (const item of selected) {
+        const badges = item.plugins.map((pl) => badge(pl, "magenta"));
+        console.log(
+          formatSkillRow({
+            name: item.name,
+            nameWidth,
+            badges,
+            description: item.description,
+          }),
+        );
+      }
+      console.log("");
+      return;
+    }
+
+    // Interactive picker when --select is passed, OR safety prompt for large repos in TTY
+    const shouldPromptSelect =
+      selected.length > 1 &&
+      (options.select ||
+        (!options.all &&
+          !options.skill?.length &&
+          !options.plugin &&
+          selected.length > LARGE_REPO_PROMPT_THRESHOLD &&
+          Boolean(process.stdout.isTTY && process.stdin.isTTY)));
+
+    if (shouldPromptSelect) {
       const chosen = await p.multiselect({
-        message: `Select skills to install from ${source}:`,
-        options: inspected.map((item) => ({
+        message: `Found ${selected.length} skills in ${sanitizeTerminalText(source)} — select skills to install (or re-run with --all):`,
+        options: selected.map((item) => ({
           value: item.name,
           label: sanitizeTerminalText(item.name),
           hint: item.description ? sanitizeTerminalText(item.description) : undefined,
@@ -206,7 +517,7 @@ export async function runInstallCommand(
         return;
       }
       const chosenSet = new Set(chosen as string[]);
-      selected = inspected.filter((item) => chosenSet.has(item.name));
+      selected = selected.filter((item) => chosenSet.has(item.name));
     }
 
     const installed: string[] = [];
@@ -233,19 +544,42 @@ export async function runInstallCommand(
       installed.push(skillName);
     }
 
-    if (installed.length > 0) {
+    const headSha = await getGitHeadSha(repoRootForGit);
+    const nowIso = new Date().toISOString();
+
+    if (installed.length > 0 || (groupName && selected.length > 0)) {
       const index = await loadLibraryIndex(config.libraryPath);
       const recordedSource = isLocal ? path.resolve(source) : source;
       for (const skillName of installed) {
         index.skills[skillName] = {
           ...(index.skills[skillName] ?? {}),
           source: recordedSource,
+          ...(headSha ? { commit: headSha } : {}),
+          updatedAt: nowIso,
+        };
+      }
+      if (groupName) {
+        const groupMembers = selected.map((s) => s.name);
+        const existingGroup = index.groups?.[groupName] ?? [];
+        index.groups = {
+          ...(index.groups ?? {}),
+          [groupName]: [...new Set([...existingGroup, ...groupMembers])].sort(),
         };
       }
       await saveLibraryIndex(config.libraryPath, index);
+    }
+
+    if (installed.length > 0) {
       console.log(
         pc.green(
           `Installed ${installed.length} skill(s) into library: ${installed.join(", ")}`,
+        ),
+      );
+    }
+    if (groupName && selected.length > 0) {
+      console.log(
+        pc.cyan(
+          `Registered ${selected.length} skill(s) under group @${groupName} in index.yaml.`,
         ),
       );
     }

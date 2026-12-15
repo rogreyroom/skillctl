@@ -207,9 +207,22 @@ program
   .description("Import skill(s) from GitHub (owner/repo, tree URL, git URL) or local folder into library")
   .option("--overwrite", "Overwrite existing skills with the same name")
   .option("--select", "Interactively pick which skills to install from a multi-skill repo")
+  .option("--all", "Install all discovered skills without interactive selection")
+  .option("--list", "Preview available skills and plugins in source without installing")
+  .option("--dry-run", "Alias for --list (preview without modifying library)")
+  .option("--json", "Output machine-readable JSON (with --list)")
+  .option("--plugin <name>", "Install only skills belonging to a named plugin in marketplace.json / plugin.json")
+  .option("--group <name>", "Automatically add installed skills to a @group bundle in index.yaml")
+  .option("--include-deprecated", "Include skills inside deprecated/, in-progress/, or template/ folders")
   .option(
     "-s, --skill <name>",
     "Install only specific skill name(s) (repeatable or comma-separated)",
+    (val: string, prev: string[]) => [...prev, val],
+    [] as string[],
+  )
+  .option(
+    "-e, --exclude <pattern>",
+    "Exclude skill name(s) or globs (repeatable or comma-separated, e.g. 'principle-*')",
     (val: string, prev: string[]) => [...prev, val],
     [] as string[],
   )
