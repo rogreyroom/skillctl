@@ -175,17 +175,86 @@ export async function saveLibraryIndex(
   );
 }
 
+function skipLeadingPreamble(content: string): {
+  offset: number;
+  error?: string;
+} {
+  let i = content.startsWith("\uFEFF") ? 1 : 0;
+  const len = content.length;
+
+  while (i < len) {
+    // Skip whitespace and blank lines
+    while (
+      i < len &&
+      (content[i] === " " ||
+        content[i] === "\t" ||
+        content[i] === "\r" ||
+        content[i] === "\n")
+    ) {
+      i++;
+    }
+    // Skip leading HTML comments (e.g. <!-- generated -->) before ---
+    if (content.startsWith("<!--", i)) {
+      const end = content.indexOf("-->", i + 4);
+      if (end === -1) {
+        return { offset: i, error: "Unclosed HTML comment before YAML frontmatter" };
+      }
+      i = end + 3;
+      continue;
+    }
+    break;
+  }
+
+  return { offset: i };
+}
+
 export function parseSkillFrontmatter(content: string): {
   name?: string;
   description?: string;
   error?: string;
 } {
-  const match = content.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/);
-  if (!match) {
+  const preamble = skipLeadingPreamble(content);
+  if (preamble.error) {
+    return { error: preamble.error };
+  }
+
+  const start = preamble.offset;
+  if (!content.startsWith("---", start)) {
     return { error: "Missing YAML frontmatter delimited by ---" };
   }
+
+  let bodyStart = start + 3;
+  if (content[bodyStart] === "\r" && content[bodyStart + 1] === "\n") {
+    bodyStart += 2;
+  } else if (content[bodyStart] === "\n") {
+    bodyStart += 1;
+  } else {
+    return { error: "Missing YAML frontmatter delimited by ---" };
+  }
+
+  // Linear scan for closing `---` on its own line (no quadratic regex backtracking)
+  let cursor = bodyStart;
+  let closingStart = -1;
+  while (cursor <= content.length) {
+    const lineEnd = content.indexOf("\n", cursor);
+    const rawLine =
+      lineEnd === -1 ? content.slice(cursor) : content.slice(cursor, lineEnd);
+    const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
+    if (line === "---") {
+      closingStart = cursor;
+      break;
+    }
+    if (lineEnd === -1) break;
+    cursor = lineEnd + 1;
+  }
+
+  if (closingStart === -1) {
+    return { error: "Missing YAML frontmatter delimited by ---" };
+  }
+
+  const yamlBlock = content.slice(bodyStart, closingStart);
   try {
-    const data = YAML.parse(match[1]) as Record<string, unknown> | null;
+    const data = YAML.parse(yamlBlock) as Record<string, unknown> | null;
     if (!data || typeof data !== "object") {
       return { error: "Frontmatter must be a YAML mapping" };
     }

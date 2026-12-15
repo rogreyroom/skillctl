@@ -7,7 +7,13 @@ import {
   loadLibraryIndex,
   saveLibraryIndex,
 } from "../library.js";
-import { badge, icons, padEndVisible, sectionHeader } from "../ui.js";
+import {
+  badge,
+  icons,
+  padEndVisible,
+  sanitizeTerminalText,
+  sectionHeader,
+} from "../ui.js";
 
 export async function runGroupListCommand(): Promise<void> {
   const config = await loadConfig();
@@ -69,7 +75,7 @@ export async function runGroupAddCommand(
       options: candidates.map((s) => ({
         value: s.name,
         label: s.name,
-        hint: s.description,
+        hint: s.description ? sanitizeTerminalText(s.description) : undefined,
       })),
     });
     if (p.isCancel(chosen)) {

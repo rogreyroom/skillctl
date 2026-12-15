@@ -25,6 +25,7 @@ import {
   getProjectLocalManifestPath,
   getProjectManifestPath,
 } from "../paths.js";
+import { sanitizeTerminalText } from "../ui.js";
 import type {
   GitIgnoreTarget,
   InstallMode,
@@ -266,11 +267,12 @@ export async function runInitCommand(options: InitOptions): Promise<void> {
       if (reasons) hintParts.push(`matched: ${reasons.join(", ")}`);
       if (importedModes.has(skill.name)) hintParts.push("imported");
       if (skill.description) {
-        hintParts.push(
-          skill.description.length > 60
-            ? skill.description.slice(0, 57) + "..."
-            : skill.description,
-        );
+        const cleanDesc = sanitizeTerminalText(skill.description);
+        if (cleanDesc) {
+          hintParts.push(
+            cleanDesc.length > 60 ? cleanDesc.slice(0, 57) + "..." : cleanDesc,
+          );
+        }
       }
       return {
         value: skill.name,

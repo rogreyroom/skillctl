@@ -2,9 +2,23 @@ import pc from "picocolors";
 
 // eslint-disable-next-line no-control-regex
 const ANSI_RE = /\x1b\[[0-9;]*m/g;
+// eslint-disable-next-line no-control-regex
+const TERMINAL_ESCAPE_RE =
+  /\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[PX^_][^\x1b]*\x1b\\|\x1b\[[0-?]*[ -/]*[@-~]|\x1b[@-Z\\-_]|[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/g;
 
 export function stripAnsi(str: string): string {
   return str.replace(ANSI_RE, "");
+}
+
+/**
+ * Remove ANSI/OSC/CSI terminal escape sequences and control characters from
+ * untrusted strings (e.g. remote SKILL.md descriptions or names) before display.
+ */
+export function sanitizeTerminalText(str: string): string {
+  return str
+    .replace(TERMINAL_ESCAPE_RE, "")
+    .replace(/[\r\n\t]+/g, " ")
+    .trim();
 }
 
 export function visibleLength(str: string): number {
@@ -130,15 +144,19 @@ export function formatSkillRow(opts: {
   description?: string;
 }): string {
   const termWidth = getTerminalWidth();
-  const paddedName = padEndVisible(pc.bold(opts.name), opts.nameWidth);
+  const safeName = sanitizeTerminalText(opts.name);
+  const paddedName = padEndVisible(pc.bold(safeName), opts.nameWidth);
   const badgeStr =
     opts.badges && opts.badges.length > 0 ? ` ${opts.badges.join(" ")}` : "";
   const prefix = `  ${icons.bullet} ${paddedName}${badgeStr}`;
 
   if (!opts.description) return prefix;
 
+  const safeDesc = sanitizeTerminalText(opts.description);
+  if (!safeDesc) return prefix;
+
   const remaining = termWidth - visibleLength(prefix) - 3;
   if (remaining < 16) return prefix;
 
-  return `${prefix}  ${pc.dim(truncate(opts.description, remaining))}`;
+  return `${prefix}  ${pc.dim(truncate(safeDesc, remaining))}`;
 }

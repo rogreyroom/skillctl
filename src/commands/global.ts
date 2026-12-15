@@ -24,7 +24,7 @@ import {
   getProjectLocalManifestPath,
   getProjectManifestPath,
 } from "../paths.js";
-import { badge, icons, sectionHeader } from "../ui.js";
+import { badge, icons, sanitizeTerminalText, sectionHeader } from "../ui.js";
 
 export async function runGlobalListCommand(): Promise<void> {
   const config = await loadConfig();
@@ -72,7 +72,7 @@ export async function runGlobalAddCommand(
       options: candidates.map((s) => ({
         value: s.name,
         label: s.name,
-        hint: s.description,
+        hint: s.description ? sanitizeTerminalText(s.description) : undefined,
       })),
     });
     if (p.isCancel(chosen)) {

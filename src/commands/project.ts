@@ -28,7 +28,12 @@ import {
   getProjectManifestPath,
 } from "../paths.js";
 import type { InstallMode, ProjectManifest } from "../types.js";
-import { badge, formatSkillRow, sectionHeader } from "../ui.js";
+import {
+  badge,
+  formatSkillRow,
+  sanitizeTerminalText,
+  sectionHeader,
+} from "../ui.js";
 
 export interface AddOptions {
   copy?: boolean;
@@ -65,7 +70,7 @@ export async function runProjectAddCommand(
       options: candidates.map((s) => ({
         value: s.name,
         label: s.name,
-        hint: s.description,
+        hint: s.description ? sanitizeTerminalText(s.description) : undefined,
       })),
     });
     if (p.isCancel(chosen)) {

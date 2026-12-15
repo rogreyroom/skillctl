@@ -22,6 +22,7 @@ import {
   formatSkillRow,
   icons,
   renderCard,
+  sanitizeTerminalText,
   sectionHeader,
 } from "../ui.js";
 
@@ -237,7 +238,12 @@ export async function runInfoCommand(skillName: string): Promise<void> {
 
   const rows: Array<[string, string]> = [
     ["Path", pc.dim(skill.skillMdPath)],
-    ["Description", skill.description ?? pc.yellow("(missing)")],
+    [
+      "Description",
+      skill.description
+        ? sanitizeTerminalText(skill.description)
+        : pc.yellow("(missing)"),
+    ],
     ["Global", isGlobal ? badge("global", "cyan") : pc.dim("no")],
   ];
   if (isRaycastPinned) {
@@ -247,7 +253,7 @@ export async function runInfoCommand(skillName: string): Promise<void> {
     rows.push(["Groups", groups.map((g) => badge(g, "magenta")).join(" ")]);
   }
   if (entry?.source) {
-    rows.push(["Source", pc.dim(entry.source)]);
+    rows.push(["Source", pc.dim(sanitizeTerminalText(entry.source))]);
   }
   if (entry?.match) {
     const parts: string[] = [];
@@ -299,7 +305,7 @@ export async function runEditCommand(skillName?: string): Promise<void> {
       options: skills.map((s) => ({
         value: s.name,
         label: s.name,
-        hint: s.description,
+        hint: s.description ? sanitizeTerminalText(s.description) : undefined,
       })),
     });
     if (p.isCancel(chosen)) {
@@ -338,7 +344,7 @@ export async function runEditCommand(skillName?: string): Promise<void> {
       `${icons.warn} ${pc.yellow(`Validation issues in ${updated.name}/SKILL.md:`)}`,
     );
     for (const issue of updated.issues) {
-      console.log(`  ${icons.err} ${pc.red(issue.message)}`);
+      console.log(`  ${icons.err} ${pc.red(sanitizeTerminalText(issue.message))}`);
     }
     process.exitCode = 1;
   }

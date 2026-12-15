@@ -2,7 +2,7 @@ import path from "node:path";
 import pc from "picocolors";
 import { loadConfig } from "../config.js";
 import { runDoctor } from "../doctor.js";
-import { badge, icons, sectionHeader } from "../ui.js";
+import { badge, icons, sanitizeTerminalText, sectionHeader } from "../ui.js";
 
 export async function runDoctorCommand(options: {
   fix?: boolean;
@@ -76,16 +76,18 @@ export async function runDoctorCommand(options: {
 
     const scopeTag = pc.dim(`[${issue.scope}]`);
 
+    const safeMessage = sanitizeTerminalText(issue.message);
+
     if (options.fix && issue.fixable && issue.fix) {
       await issue.fix();
       fixedCount++;
       console.log(
-        `  ${badge("FIXED", "green")} ${scopeTag} ${issue.message}`,
+        `  ${badge("FIXED", "green")} ${scopeTag} ${safeMessage}`,
       );
     } else {
       const icon = issue.severity === "error" ? icons.err : icons.warn;
       const hint = issue.fixable ? pc.dim(" (fixable with --fix)") : "";
-      console.log(`  ${icon} ${scopeTag} ${issue.message}${hint}`);
+      console.log(`  ${icon} ${scopeTag} ${safeMessage}${hint}`);
     }
   }
 

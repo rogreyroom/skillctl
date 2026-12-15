@@ -21,6 +21,7 @@ import {
   resolveSafeChildPath,
 } from "../paths.js";
 import { copySkillDir } from "../linker.js";
+import { sanitizeTerminalText } from "../ui.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -196,8 +197,8 @@ export async function runInstallCommand(
         message: `Select skills to install from ${source}:`,
         options: inspected.map((item) => ({
           value: item.name,
-          label: item.name,
-          hint: item.description,
+          label: sanitizeTerminalText(item.name),
+          hint: item.description ? sanitizeTerminalText(item.description) : undefined,
         })),
       });
       if (p.isCancel(chosen)) {

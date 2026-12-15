@@ -1,54 +1,17 @@
 #!/usr/bin/env node
 import { Command } from "commander";
 import pc from "picocolors";
-import {
-  runCompletionCommand,
-  runInternalCompleteCommand,
-} from "./commands/completion.js";
-import { runDoctorCommand } from "./commands/doctor.js";
-import {
-  runGlobalAddCommand,
-  runGlobalListCommand,
-  runGlobalRmCommand,
-  runGlobalSyncCommand,
-} from "./commands/global.js";
-import {
-  runGroupAddCommand,
-  runGroupListCommand,
-  runGroupRmCommand,
-} from "./commands/group.js";
-import { runInitCommand } from "./commands/init.js";
-import {
-  runInstallCommand,
-  runMigrateCommand,
-  runUpdateCommand,
-} from "./commands/install.js";
-import {
-  runEditCommand,
-  runInfoCommand,
-  runLibrarySyncCommand,
-  runNewSkillCommand,
-  runSearchCommand,
-} from "./commands/library.js";
-import {
-  runListCommand,
-  runProjectAddCommand,
-  runProjectRmCommand,
-  runProjectSyncCommand,
-} from "./commands/project.js";
-import {
-  runRaycastAddCommand,
-  runRaycastClearCommand,
-  runRaycastRmCommand,
-  runRaycastStatusCommand,
-  runRaycastUseCommand,
-} from "./commands/raycast.js";
-import { runSetupCommand } from "./commands/setup.js";
-import { runStatusCommand } from "./commands/status.js";
-import { runDiffCommand, runPromoteCommand } from "./commands/sync-loop.js";
-import { runUpgradeCommand } from "./commands/upgrade.js";
 import { startUpdateCheck } from "./update-check.js";
 import { PKG_VERSION } from "./version.js";
+
+function lazy<TArgs extends unknown[]>(
+  load: () => Promise<(...args: TArgs) => Promise<void> | void>,
+): (...args: TArgs) => Promise<void> {
+  return async (...args: TArgs) => {
+    const fn = await load();
+    await fn(...args);
+  };
+}
 
 const program = new Command();
 
@@ -72,14 +35,14 @@ program
   .option("--antigravity", "Enable Antigravity global skills (~/.gemini/config/skills)")
   .option("--no-antigravity", "Disable Antigravity global sync")
   .option("-y, --yes", "Run non-interactively with defaults")
-  .action(runSetupCommand);
+  .action(lazy(() => import("./commands/setup.js").then((m) => m.runSetupCommand)));
 
 program
   .command("status")
   .description("Show library path, enabled targets, global/project counts, and Raycast state")
   .option("--dir <path>", "Target project directory")
   .option("--json", "Output machine-readable JSON")
-  .action(runStatusCommand);
+  .action(lazy(() => import("./commands/status.js").then((m) => m.runStatusCommand)));
 
 program
   .command("init")
@@ -90,7 +53,7 @@ program
   .option("--no-claude", "Do not sync into .claude/skills/")
   .option("-y, --yes", "Accept detected matches non-interactively")
   .option("--dir <path>", "Target project directory")
-  .action(runInitCommand);
+  .action(lazy(() => import("./commands/init.js").then((m) => m.runInitCommand)));
 
 program
   .command("add [skills...]")
@@ -99,13 +62,13 @@ program
   .option("--link", "Symlink skill from library")
   .option("-f, --force", "Add even if the skill is already active globally")
   .option("--dir <path>", "Target project directory")
-  .action(runProjectAddCommand);
+  .action(lazy(() => import("./commands/project.js").then((m) => m.runProjectAddCommand)));
 
 program
   .command("rm [skills...]")
   .description("Remove one or more skills from the current project")
   .option("--dir <path>", "Target project directory")
-  .action(runProjectRmCommand);
+  .action(lazy(() => import("./commands/project.js").then((m) => m.runProjectRmCommand)));
 
 program
   .command("sync")
@@ -114,7 +77,7 @@ program
   .option("--from-packages", "Also link skills bundled inside installed node_modules packages")
   .option("--gitignore", "Write managed ignore block to .gitignore instead of .git/info/exclude")
   .option("--dir <path>", "Target project directory")
-  .action(runProjectSyncCommand);
+  .action(lazy(() => import("./commands/project.js").then((m) => m.runProjectSyncCommand)));
 
 program
   .command("new <name>")
@@ -123,22 +86,22 @@ program
   .option("--deps <list>", "Comma-separated dependency match rules (e.g. nuxt,vitest)")
   .option("--files <list>", "Comma-separated file match rules (e.g. nuxt.config.*)")
   .option("-g, --global", "Also enable the new skill globally")
-  .action(runNewSkillCommand);
+  .action(lazy(() => import("./commands/library.js").then((m) => m.runNewSkillCommand)));
 
 program
   .command("edit [skill]")
   .description("Open a skill's SKILL.md in $EDITOR and validate frontmatter on save")
-  .action(runEditCommand);
+  .action(lazy(() => import("./commands/library.js").then((m) => m.runEditCommand)));
 
 program
   .command("search <query>")
   .description("Search library skills by name, description, group, or match rules")
-  .action(runSearchCommand);
+  .action(lazy(() => import("./commands/library.js").then((m) => m.runSearchCommand)));
 
 program
   .command("info <skill>")
   .description("Show details, rules, and tracked project usage for a skill")
-  .action(runInfoCommand);
+  .action(lazy(() => import("./commands/library.js").then((m) => m.runInfoCommand)));
 
 const groupCmd = program
   .command("group")
@@ -148,17 +111,17 @@ groupCmd
   .command("list")
   .alias("ls")
   .description("List all skill groups")
-  .action(runGroupListCommand);
+  .action(lazy(() => import("./commands/group.js").then((m) => m.runGroupListCommand)));
 
 groupCmd
   .command("add <group> [skills...]")
   .description("Create or add skills to a @group bundle")
-  .action(runGroupAddCommand);
+  .action(lazy(() => import("./commands/group.js").then((m) => m.runGroupAddCommand)));
 
 groupCmd
   .command("rm <group> [skills...]")
   .description("Remove skills from a group (or delete the group if no skills given)")
-  .action(runGroupRmCommand);
+  .action(lazy(() => import("./commands/group.js").then((m) => m.runGroupRmCommand)));
 
 program
   .command("list")
@@ -167,19 +130,19 @@ program
   .option("-p, --project", "Show only skills active in the current project (plus unmanaged & global)")
   .option("--dir <path>", "Target project directory")
   .option("--json", "Output machine-readable JSON")
-  .action(runListCommand);
+  .action(lazy(() => import("./commands/project.js").then((m) => m.runListCommand)));
 
 program
   .command("diff [skill]")
   .description("Compare copied (--copy) project skill(s) against your central library")
   .option("--dir <path>", "Target project directory")
-  .action(runDiffCommand);
+  .action(lazy(() => import("./commands/sync-loop.js").then((m) => m.runDiffCommand)));
 
 program
   .command("promote [skill]")
   .description("Push improvements from copied (--copy) project skill(s) back up to your library")
   .option("--dir <path>", "Target project directory")
-  .action(runPromoteCommand);
+  .action(lazy(() => import("./commands/sync-loop.js").then((m) => m.runPromoteCommand)));
 
 const globalCmd = program
   .command("global")
@@ -189,7 +152,7 @@ globalCmd
   .command("list")
   .alias("ls")
   .description("List active global skills")
-  .action(runGlobalListCommand);
+  .action(lazy(() => import("./commands/global.js").then((m) => m.runGlobalListCommand)));
 
 globalCmd
   .command("add [skills...]")
@@ -198,17 +161,17 @@ globalCmd
     "--clean-project-duplicates",
     "Automatically remove duplicate entries from tracked projects",
   )
-  .action(runGlobalAddCommand);
+  .action(lazy(() => import("./commands/global.js").then((m) => m.runGlobalAddCommand)));
 
 globalCmd
   .command("rm [skills...]")
   .description("Remove skill(s) from global skills")
-  .action(runGlobalRmCommand);
+  .action(lazy(() => import("./commands/global.js").then((m) => m.runGlobalRmCommand)));
 
 globalCmd
   .command("sync")
   .description("Sync global skill symlinks from library index.yaml")
-  .action(runGlobalSyncCommand);
+  .action(lazy(() => import("./commands/global.js").then((m) => m.runGlobalSyncCommand)));
 
 const raycastCmd = program
   .command("raycast")
@@ -217,27 +180,27 @@ const raycastCmd = program
 raycastCmd
   .command("use [projectPath]")
   .description("Expose a project's skills to Raycast (defaults to current directory)")
-  .action(runRaycastUseCommand);
+  .action(lazy(() => import("./commands/raycast.js").then((m) => m.runRaycastUseCommand)));
 
 raycastCmd
   .command("clear")
   .description("Clear the active Raycast project (keeps pinned skills)")
-  .action(runRaycastClearCommand);
+  .action(lazy(() => import("./commands/raycast.js").then((m) => m.runRaycastClearCommand)));
 
 raycastCmd
   .command("add <skills...>")
   .description("Pin library skill(s) to Raycast without making them global for other tools")
-  .action(runRaycastAddCommand);
+  .action(lazy(() => import("./commands/raycast.js").then((m) => m.runRaycastAddCommand)));
 
 raycastCmd
   .command("rm <skills...>")
   .description("Unpin skill(s) from Raycast")
-  .action(runRaycastRmCommand);
+  .action(lazy(() => import("./commands/raycast.js").then((m) => m.runRaycastRmCommand)));
 
 raycastCmd
   .command("status")
   .description("Show active Raycast project and pinned skills")
-  .action(runRaycastStatusCommand);
+  .action(lazy(() => import("./commands/raycast.js").then((m) => m.runRaycastStatusCommand)));
 
 program
   .command("install <source>")
@@ -250,7 +213,7 @@ program
     (val: string, prev: string[]) => [...prev, val],
     [] as string[],
   )
-  .action(runInstallCommand);
+  .action(lazy(() => import("./commands/install.js").then((m) => m.runInstallCommand)));
 
 const libraryCmd = program
   .command("library")
@@ -260,18 +223,18 @@ libraryCmd
   .command("sync")
   .description("Pull latest library commits (git pull --rebase) and re-sync global & Raycast skills")
   .option("--push", "Also push local library commits to origin")
-  .action(runLibrarySyncCommand);
+  .action(lazy(() => import("./commands/library.js").then((m) => m.runLibrarySyncCommand)));
 
 program
   .command("update [skills...]")
   .description("Re-pull installed skill(s) from their recorded upstream source in index.yaml")
-  .action(runUpdateCommand);
+  .action(lazy(() => import("./commands/install.js").then((m) => m.runUpdateCommand)));
 
 program
   .command("migrate")
   .description("Import existing skills from ~/.agents, ~/.claude, ~/.cursor, and ~/.codegpt into library")
   .option("--overwrite", "Overwrite existing skills with the same name")
-  .action(runMigrateCommand);
+  .action(lazy(() => import("./commands/install.js").then((m) => m.runMigrateCommand)));
 
 program
   .command("doctor")
@@ -279,7 +242,7 @@ program
   .option("--fix", "Automatically repair fixable issues")
   .option("--dir <path>", "Target project directory")
   .option("--json", "Output machine-readable JSON (useful for CI)")
-  .action(runDoctorCommand);
+  .action(lazy(() => import("./commands/doctor.js").then((m) => m.runDoctorCommand)));
 
 program
   .command("upgrade")
@@ -288,16 +251,16 @@ program
   .option("--force", "Reinstall @latest even if already on the latest version")
   .option("--manager <npm|pnpm|bun>", "Override auto-detected global package manager")
   .option("--json", "Output machine-readable JSON (implies --check)")
-  .action(runUpgradeCommand);
+  .action(lazy(() => import("./commands/upgrade.js").then((m) => m.runUpgradeCommand)));
 
 program
   .command("completion <shell>")
   .description("Print shell autocompletion script (zsh, bash, or fish)")
-  .action(runCompletionCommand);
+  .action(lazy(() => import("./commands/completion.js").then((m) => m.runCompletionCommand)));
 
 program
   .command("__complete <kind>", { hidden: true })
-  .action(runInternalCompleteCommand);
+  .action(lazy(() => import("./commands/completion.js").then((m) => m.runInternalCompleteCommand)));
 
 program.addHelpText(
   "after",
