@@ -25,18 +25,24 @@ Works across **VS Code (Copilot)**, **Cursor**, **Raycast**, **Antigravity**, **
 
 ```mermaid
 flowchart LR
-  LIB["~/dotfiles/agent-skills<br/>(skills/ + index.yaml)"]
+  LIB["~/dotfiles/agent-skills<br/>(public skills/ + index.yaml)"]
+  PRIV["~/dotfiles/private-skills<br/>(git-ignored paid / private skills)"]
+
   LIB -- "global symlinks" --> G1["~/.agents/skills<br/>(VS Code, Cursor, Codex, Raycast)"]
   LIB -- "optional global" --> G2["~/.gemini/config/skills<br/>(Antigravity)"]
-  LIB -- "optional global" --> G3["~/.claude/skills<br/>(Claude Code)"]
+  LIB -- "optional global" --> G3["~/.claude/skills<br/>+ extraTargets (Windsurf, OpenCode, Gemini CLI)"]
   LIB -- "raycast use / add" --> RC["~/.config/raycast/skills<br/>(Raycast-only bridge)"]
-  LIB -- "link (.skillctl.local.json)<br/>git-excluded" --> P1["project/.agents/skills/<br/>(personal skills)"]
-  LIB -- "copy (.skillctl.json)<br/>committed to git" --> P2["project/.agents/skills/<br/>(shared team skills)"]
+  LIB -- "link (.skillctl.local.json)<br/>git-excluded" --> P1["project/.agents/skills/<br/>(personal symlinks)"]
+  LIB -- "copy (.skillctl.json)<br/>committed to git" --> P2["project/.agents/skills/<br/>(shared team copies)"]
+
+  PRIV -- "symlink only (global / raycast)" --> G1
+  PRIV -- "link or --private-ref<br/>(never copied to git)" --> P1
 ```
 
 ## Features
 
 - **Central skill library** (`~/dotfiles/agent-skills` by default, configurable via `skillctl setup`) with project-matching rules kept in `index.yaml` so `SKILL.md` stays untouched and Raycast-compatible.
+- **Private / licensed skills (`~/dotfiles/private-skills`)** — install paid or tokenized npm skill packs (`skillctl install @scope/pkg@latest --token=...`) into an isolated, auto-git-ignored sibling folder. Tokens are never stored, private skills can never be `--copy`ed into repos or exported to plugins, and teammates with their own license can opt in via `--private-ref`.
 - **Smart project & monorepo detection (`skillctl init`)** — scans `package.json`, `composer.json`, `pyproject.toml`, `Cargo.toml`, config files, and monorepo workspaces (`pnpm-workspace.yaml`, `package.json#workspaces`) to suggest matching skills. Project commands also auto-resolve the nearest `.skillctl.json` or `.git` root when invoked from any subdirectory.
 - **Auto-detected agent targets & extensible `extraTargets`** — `skillctl setup` detects installed agents (Claude Code, Antigravity, Windsurf, OpenCode, Gemini CLI) and lets you configure extra global/project target directories (`--extra-global`, `--extra-project`).
 - **Mixed personal & team/repo skills** — split cleanly between `.skillctl.local.json` (personal symlinks, auto-excluded via `.git/info/exclude`) and `.skillctl.json` (shared `copy` mode, committed for teammates & CI with hash-based drift detection).
@@ -186,14 +192,19 @@ Run `skillctl --help` or `skillctl <command> --help` for all flags.
 ## Library Layout & `index.yaml`
 
 ```text
-~/dotfiles/agent-skills/
-├── index.yaml
-└── skills/
-    ├── find-skills/
-    │   └── SKILL.md
-    ├── vitest/
-    │   └── SKILL.md
-    └── nuxt-api-development/
+~/dotfiles/
+├── .gitignore                  # auto-managed: ignores private-skills/
+├── agent-skills/               # public git-tracked library
+│   ├── index.yaml
+│   └── skills/
+│       ├── find-skills/
+│       │   └── SKILL.md
+│       ├── vitest/
+│       │   └── SKILL.md
+│       └── nuxt-api-development/
+│           └── SKILL.md
+└── private-skills/             # git-ignored paid / licensed skills (symlink-only)
+    └── paid-ui-skill/
         └── SKILL.md
 ```
 
