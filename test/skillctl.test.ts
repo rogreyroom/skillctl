@@ -26,6 +26,7 @@ import {
   runListCommand,
   runProjectAddCommand,
   runProjectSyncCommand,
+  runPruneCommand,
 } from "../src/commands/project.js";
 import {
   detectInstalledAgents,
@@ -58,7 +59,7 @@ import {
   detectProjectSkills,
   discoverWorkspaceDirs,
 } from "../src/detect.js";
-import { runDoctor } from "../src/doctor.js";
+import { runDoctor, runDoctorAll } from "../src/doctor.js";
 import {
   findGlobalDuplicates,
   findProjectDuplicates,
@@ -1712,5 +1713,141 @@ describe("skillctl core", () => {
     const statusJson = JSON.parse(statusChunks.join("\n"));
     expect(statusJson.targets.extraGlobal).toEqual([windsurfGlobal]);
     expect(statusJson.targets.extraProject).toEqual([".windsurf/skills"]);
+  });
+
+  it("supports doctor --all, doctor --strict/--ci, prune, and sync --install-missing", async () => {
+    await writeSkill(libraryPath, "shared-a", "shared-a", "Shared skill A");
+
+    const projA = path.join(tmpHome, "projects", "proj-a");
+    const projB = path.join(tmpHome, "projects", "proj-b");
+    const deletedProj = path.join(tmpHome, "projects", "deleted-proj");
+    await fs.mkdir(path.join(projA, ".git"), { recursive: true });
+    await fs.mkdir(path.join(projB, ".git"), { recursive: true });
+
+    const config = createDefaultConfig();
+    config.libraryPath = libraryPath;
+    config.trackedProjects = [projA, projB, deletedProj];
+    config.raycast.activeProject = deletedProj;
+    await saveConfig(config);
+
+    // projA has a copied skill that drifts from library
+    await saveProjectManifest(projA, {
+      skills: { "shared-a": { mode: "copy" } },
+      claude: false,
+    });
+    await syncProject(projA, config);
+    await fs.writeFile(
+      path.join(getProjectAgentsSkillsDir(projA), "shared-a", "SKILL.md"),
+      "---\nname: shared-a\ndescription: Locally modified copy\n---\n# Drift\n",
+      "utf8",
+    );
+
+    // projB has a manifest entry missing on disk
+    await saveProjectLocalManifest(projB, {
+      skills: { "shared-a": { mode: "link" } },
+      claude: false,
+      gitExclude: true,
+    });
+
+    // 1. runDoctorAll audits every tracked project + flags stale-tracked-project
+    const allIssues = await runDoctorAll(config);
+    expect(
+      allIssues.some(
+        (i) => i.code === "copied-skill-drift" && i.projectDir === projA,
+      ),
+    ).toBe(true);
+    expect(
+      allIssues.some(
+        (i) => i.code === "missing-installed-skill" && i.projectDir === projB,
+      ),
+    ).toBe(true);
+    expect(
+      allIssues.some(
+        (i) => i.code === "stale-tracked-project" && i.projectDir === deletedProj,
+      ),
+    ).toBe(true);
+
+    // 2. doctor --strict fails (exitCode=1) on warnings like copied-skill-drift, non-strict passes
+    const logs: string[] = [];
+    const logSpy = vi.spyOn(console, "log").mockImplementation((...args: unknown[]) => {
+      logs.push(args.map(String).join(" "));
+    });
+    try {
+      process.exitCode = 0;
+      await runDoctorCommand({ dir: projA, json: true });
+      expect(process.exitCode).toBe(0);
+      const nonStrictJson = JSON.parse(logs.join("\n"));
+      expect(nonStrictJson.passed).toBe(true);
+      expect(nonStrictJson.warnCount).toBe(1);
+
+      logs.length = 0;
+      process.exitCode = 0;
+      await runDoctorCommand({ dir: projA, strict: true, json: true });
+      expect(process.exitCode).toBe(1);
+      const strictJson = JSON.parse(logs.join("\n"));
+      expect(strictJson.passed).toBe(false);
+      expect(strictJson.strict).toBe(true);
+    } finally {
+      logSpy.mockRestore();
+      process.exitCode = 0;
+    }
+
+    // 3. prune removes deletedProj from trackedProjects and clears stale raycast.activeProject
+    const pruneLogs: string[] = [];
+    const pruneSpy = vi.spyOn(console, "log").mockImplementation((...args: unknown[]) => {
+      pruneLogs.push(args.map(String).join(" "));
+    });
+    try {
+      await runPruneCommand({ dryRun: true, json: true });
+      const dryResult = JSON.parse(pruneLogs.join("\n"));
+      expect(dryResult.removedProjects).toEqual([deletedProj]);
+      expect(dryResult.clearedRaycastActive).toBe(deletedProj);
+      // Config not modified on dry-run
+      expect((await loadConfig()).trackedProjects).toContain(deletedProj);
+
+      pruneLogs.length = 0;
+      await runPruneCommand({ json: true });
+      const applied = JSON.parse(pruneLogs.join("\n"));
+      expect(applied.removedProjects).toEqual([deletedProj]);
+      const prunedConfig = await loadConfig();
+      expect(prunedConfig.trackedProjects).toEqual([projA, projB].sort());
+      expect(prunedConfig.raycast.activeProject).toBeUndefined();
+    } finally {
+      pruneSpy.mockRestore();
+    }
+
+    // 4. sync --install-missing auto-installs missing public skill from recorded source (skips private ref)
+    const upstreamRepo = path.join(tmpHome, "upstream-public-skills");
+    const upstreamSkill = path.join(upstreamRepo, "skills", "auto-fetched");
+    await fs.mkdir(upstreamSkill, { recursive: true });
+    await fs.writeFile(
+      path.join(upstreamSkill, "SKILL.md"),
+      "---\nname: auto-fetched\ndescription: Auto-installed on sync\n---\n# Auto\n",
+      "utf8",
+    );
+
+    const freshProj = path.join(tmpHome, "projects", "fresh-proj");
+    await fs.mkdir(path.join(freshProj, ".git"), { recursive: true });
+    await saveProjectManifest(freshProj, {
+      skills: {
+        "auto-fetched": { mode: "link", source: upstreamRepo },
+        "paid-only": { mode: "link", private: true, source: "npm:@paid/install@latest" },
+      },
+      claude: false,
+    });
+
+    await runProjectSyncCommand({ dir: freshProj, installMissing: true });
+    expect(
+      await fs.readFile(
+        path.join(getLibrarySkillsDir(libraryPath), "auto-fetched", "SKILL.md"),
+        "utf8",
+      ),
+    ).toContain("# Auto");
+    expect(
+      (await fs.lstat(path.join(getProjectAgentsSkillsDir(freshProj), "auto-fetched"))).isSymbolicLink(),
+    ).toBe(true);
+    await expect(
+      fs.lstat(path.join(getProjectAgentsSkillsDir(freshProj), "paid-only")),
+    ).rejects.toThrow();
   });
 });

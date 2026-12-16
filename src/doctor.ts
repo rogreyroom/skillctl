@@ -4,6 +4,7 @@ import {
   loadMergedProjectManifest,
   normalizeProjectTargetPath,
   removeManifestIfEmpty,
+  saveConfig,
   saveProjectLocalManifest,
   saveProjectManifest,
 } from "./config.js";
@@ -43,12 +44,14 @@ import {
   isSafeSkillSegment,
   resolveSafeChildPath,
 } from "./paths.js";
-import type { AppConfig, DoctorIssue } from "./types.js";
+import type { AppConfig, DoctorIssue, LibraryIndex } from "./types.js";
 
 async function checkBrokenSymlinks(
   dirPath: string,
   scope: DoctorIssue["scope"],
   issues: DoctorIssue[],
+  projectDir?: string,
+  labelPrefix = "",
 ): Promise<void> {
   let entries;
   try {
@@ -74,7 +77,8 @@ async function checkBrokenSymlinks(
         severity: "error",
         scope,
         code: "broken-symlink",
-        message: `Broken symlink: ${fullPath}`,
+        message: `${labelPrefix}Broken symlink: ${fullPath}`,
+        ...(projectDir ? { projectDir } : {}),
         fixable: true,
         fix: async () => {
           await fs.unlink(fullPath);
@@ -84,9 +88,277 @@ async function checkBrokenSymlinks(
   }
 }
 
-export async function runDoctor(
-  config: AppConfig,
+async function checkTokenLeaks(
+  files: string[],
+  scope: DoctorIssue["scope"],
+  issues: DoctorIssue[],
   projectDir?: string,
+  labelPrefix = "",
+): Promise<void> {
+  for (const file of files) {
+    try {
+      const content = await fs.readFile(file, "utf8");
+      if (/--token(?:=|\s+)\S+/i.test(content)) {
+        issues.push({
+          severity: "error",
+          scope,
+          code: "token-leak-detected",
+          message: `${labelPrefix}Possible --token secret detected in ${file}. Remove any token from config/manifest files immediately.`,
+          ...(projectDir ? { projectDir } : {}),
+          fixable: false,
+        });
+      }
+    } catch {
+      // file does not exist
+    }
+  }
+}
+
+async function checkProjectDoctorIssues(
+  config: AppConfig,
+  index: LibraryIndex,
+  projectDir: string,
+  librarySkillsDir: string,
+  availableNames: Set<string>,
+  privateNames: Set<string>,
+  globalSet: Set<string>,
+  issues: DoctorIssue[],
+  includeProjectLabel: boolean,
+): Promise<void> {
+  const prefix = includeProjectLabel ? `[${path.basename(projectDir)}] ` : "";
+
+  await checkTokenLeaks(
+    [
+      getProjectManifestPath(projectDir),
+      getProjectLocalManifestPath(projectDir),
+    ],
+    "project",
+    issues,
+    projectDir,
+    prefix,
+  );
+
+  await checkBrokenSymlinks(
+    getProjectAgentsSkillsDir(projectDir),
+    "project",
+    issues,
+    projectDir,
+    prefix,
+  );
+  await checkBrokenSymlinks(
+    getProjectClaudeSkillsDir(projectDir),
+    "project",
+    issues,
+    projectDir,
+    prefix,
+  );
+  for (const extraRel of config.extraTargets?.project ?? []) {
+    const normalizedRel = normalizeProjectTargetPath(extraRel);
+    if (!normalizedRel) continue;
+    const resolvedExtra = path.resolve(projectDir, normalizedRel);
+    if (resolvedExtra.startsWith(path.resolve(projectDir) + path.sep)) {
+      await checkBrokenSymlinks(
+        resolvedExtra,
+        "project",
+        issues,
+        projectDir,
+        prefix,
+      );
+    }
+  }
+
+  const { merged: manifest } = await loadMergedProjectManifest(projectDir);
+  if (!manifest) return;
+
+  const useClaude = manifest.claude ?? config.agents.claude;
+
+  for (const [skillName, entry] of Object.entries(manifest.skills)) {
+    if (!isSafeSkillSegment(skillName)) {
+      issues.push({
+        severity: "error",
+        scope: "project",
+        code: "unsafe-skill-name",
+        message: `${prefix}Project manifest contains unsafe skill name "${skillName}".`,
+        projectDir,
+        fixable: false,
+      });
+      continue;
+    }
+    const isPrivateSkill = Boolean(
+      privateNames.has(skillName) ||
+        entry.private ||
+        index.skills[skillName]?.private,
+    );
+
+    // Guardrail: private skills must never be copied into a repo or .skillctl.json with mode "copy"
+    if (isPrivateSkill && entry.mode === "copy") {
+      issues.push({
+        severity: "error",
+        scope: "project",
+        code: "private-skill-in-repo",
+        message: `${prefix}Private skill "${skillName}" is configured with mode "copy" in project manifest — private skills must only use symlink mode (--link or --private-ref).`,
+        projectDir,
+        fixable: false,
+      });
+    }
+
+    // Missing in library (skip optional private refs for teammates without a token/license)
+    if (!availableNames.has(skillName)) {
+      if (!isPrivateSkill) {
+        issues.push({
+          severity: "error",
+          scope: "project",
+          code: "missing-library-skill",
+          message: `${prefix}Project skill "${skillName}" is not in library (${librarySkillsDir}).`,
+          projectDir,
+          fixable: false,
+        });
+      }
+      continue;
+    }
+
+    // Duplicate with global
+    if (globalSet.has(skillName)) {
+      issues.push({
+        severity: "warn",
+        scope: "project",
+        code: "project-global-duplicate",
+        message: `${prefix}"${skillName}" is enabled both globally and in this project.`,
+        projectDir,
+        fixable: true,
+        fix: async () => {
+          const latest = await loadMergedProjectManifest(projectDir);
+          if (latest.shared?.skills[skillName]) {
+            delete latest.shared.skills[skillName];
+            await saveProjectManifest(projectDir, latest.shared);
+            await removeManifestIfEmpty(getProjectManifestPath(projectDir));
+          }
+          if (latest.local?.skills[skillName]) {
+            delete latest.local.skills[skillName];
+            await saveProjectLocalManifest(projectDir, latest.local);
+            await removeManifestIfEmpty(
+              getProjectLocalManifestPath(projectDir),
+            );
+          }
+          await removeProjectSkillFiles(
+            projectDir,
+            skillName,
+            useClaude,
+            config.extraTargets?.project,
+          );
+          await syncProject(projectDir, config);
+        },
+      });
+    }
+
+    // Missing link/copy on disk
+    const installedPath = resolveSafeChildPath(
+      getProjectAgentsSkillsDir(projectDir),
+      skillName,
+    );
+    if (!(await pathExists(installedPath))) {
+      // Optional private ref in .skillctl.json for a teammate without that skill is valid
+      if (isPrivateSkill && !availableNames.has(skillName)) {
+        continue;
+      }
+      issues.push({
+        severity: "warn",
+        scope: "project",
+        code: "missing-installed-skill",
+        message: `${prefix}Project skill "${skillName}" is configured in project manifest but missing from .agents/skills/.`,
+        projectDir,
+        fixable: true,
+        fix: async () => {
+          await syncProject(projectDir, config);
+        },
+      });
+      continue;
+    }
+
+    // Guardrail: private skill must not be a committed real directory copy inside project
+    if (isPrivateSkill) {
+      try {
+        const st = await fs.lstat(installedPath);
+        if (!st.isSymbolicLink()) {
+          issues.push({
+            severity: "error",
+            scope: "project",
+            code: "private-skill-in-repo",
+            message: `${prefix}Private skill "${skillName}" exists as a real copied directory in ${installedPath} (risk of leaking to git). Replace with a symlink.`,
+            projectDir,
+            fixable: false,
+          });
+        }
+      } catch {
+        // ignore
+      }
+    }
+
+    // Drift detection for copied skills
+    if (entry.mode === "copy") {
+      const librarySkillDir = path.join(librarySkillsDir, skillName);
+      try {
+        const libHash = await computeDirHash(librarySkillDir);
+        const localHash = await computeDirHash(installedPath);
+        if (libHash !== localHash) {
+          issues.push({
+            severity: "warn",
+            scope: "project",
+            code: "copied-skill-drift",
+            message: `${prefix}Copied skill "${skillName}" differs from the library version (local: ${localHash}, library: ${libHash}).`,
+            projectDir,
+            fixable: true,
+            fix: async () => {
+              const newHash = await copySkillDir(
+                librarySkillDir,
+                installedPath,
+              );
+              if (useClaude) {
+                await copySkillDir(
+                  librarySkillDir,
+                  path.join(
+                    getProjectClaudeSkillsDir(projectDir),
+                    skillName,
+                  ),
+                );
+              }
+              for (const extraRel of config.extraTargets?.project ?? []) {
+                const normalizedRel = normalizeProjectTargetPath(extraRel);
+                if (!normalizedRel) continue;
+                const resolvedExtra = path.resolve(projectDir, normalizedRel);
+                if (
+                  resolvedExtra.startsWith(path.resolve(projectDir) + path.sep)
+                ) {
+                  await copySkillDir(
+                    librarySkillDir,
+                    resolveSafeChildPath(resolvedExtra, skillName),
+                  );
+                }
+              }
+              const latest = await loadMergedProjectManifest(projectDir);
+              if (latest.shared?.skills[skillName]) {
+                latest.shared.skills[skillName].hash = newHash;
+                await saveProjectManifest(projectDir, latest.shared);
+              }
+              if (latest.local?.skills[skillName]) {
+                latest.local.skills[skillName].hash = newHash;
+                await saveProjectLocalManifest(projectDir, latest.local);
+              }
+            },
+          });
+        }
+      } catch {
+        // ignore hash errors on unreadable dir
+      }
+    }
+  }
+}
+
+async function runCoreDoctor(
+  config: AppConfig,
+  projectDirs: string[],
+  includeProjectLabel: boolean,
+  checkTrackedExistence: boolean,
 ): Promise<DoctorIssue[]> {
   const issues: DoctorIssue[] = [];
   const librarySkillsDir = getLibrarySkillsDir(config.libraryPath);
@@ -134,8 +406,10 @@ export async function runDoctor(
             await fs.rm(pubDupPath, { recursive: true, force: true });
             await syncGlobal(config, index);
             await syncRaycast(config, index);
-            if (projectDir) {
-              await syncProject(projectDir, config);
+            for (const dir of projectDirs) {
+              if (await pathExists(dir)) {
+                await syncProject(dir, config);
+              }
             }
           },
         });
@@ -143,33 +417,12 @@ export async function runDoctor(
     }
   }
 
-  // Check for accidental --token= secret leaks in config/index/manifests
-  const tokenCheckFiles = [
-    getLibraryIndexPath(config.libraryPath),
-    getConfigPath(),
-    ...(projectDir
-      ? [
-          getProjectManifestPath(projectDir),
-          getProjectLocalManifestPath(projectDir),
-        ]
-      : []),
-  ];
-  for (const file of tokenCheckFiles) {
-    try {
-      const content = await fs.readFile(file, "utf8");
-      if (/--token(?:=|\s+)\S+/i.test(content)) {
-        issues.push({
-          severity: "error",
-          scope: "library",
-          code: "token-leak-detected",
-          message: `Possible --token secret detected in ${file}. Remove any token from config/manifest files immediately.`,
-          fixable: false,
-        });
-      }
-    } catch {
-      // file does not exist
-    }
-  }
+  // Check for accidental --token= secret leaks in global config & index
+  await checkTokenLeaks(
+    [getLibraryIndexPath(config.libraryPath), getConfigPath()],
+    "library",
+    issues,
+  );
 
   for (const skill of librarySkills) {
     for (const valIssue of skill.issues) {
@@ -308,204 +561,61 @@ export async function runDoctor(
     // Raycast dir may not exist yet
   }
 
-  // 5. Current project checks (if in a project with .skillctl.json or .agents/skills)
-  if (projectDir) {
-    await checkBrokenSymlinks(
-      getProjectAgentsSkillsDir(projectDir),
-      "project",
-      issues,
-    );
-    await checkBrokenSymlinks(
-      getProjectClaudeSkillsDir(projectDir),
-      "project",
-      issues,
-    );
-    for (const extraRel of config.extraTargets?.project ?? []) {
-      const normalizedRel = normalizeProjectTargetPath(extraRel);
-      if (!normalizedRel) continue;
-      const resolvedExtra = path.resolve(projectDir, normalizedRel);
-      if (resolvedExtra.startsWith(path.resolve(projectDir) + path.sep)) {
-        await checkBrokenSymlinks(resolvedExtra, "project", issues);
-      }
+  // 5. Project checks
+  for (const dir of projectDirs) {
+    if (checkTrackedExistence && !(await pathExists(dir))) {
+      issues.push({
+        severity: "warn",
+        scope: "project",
+        code: "stale-tracked-project",
+        message: `Tracked project directory no longer exists: ${dir}`,
+        projectDir: dir,
+        fixable: true,
+        fix: async () => {
+          config.trackedProjects = config.trackedProjects.filter(
+            (p) => path.resolve(p) !== path.resolve(dir),
+          );
+          if (
+            config.raycast.activeProject &&
+            path.resolve(config.raycast.activeProject) === path.resolve(dir)
+          ) {
+            delete config.raycast.activeProject;
+            await syncRaycast(config, index);
+          }
+          await saveConfig(config);
+        },
+      });
+      continue;
     }
 
-    const { merged: manifest } = await loadMergedProjectManifest(projectDir);
-    if (manifest) {
-      const useClaude = manifest.claude ?? config.agents.claude;
-
-      for (const [skillName, entry] of Object.entries(manifest.skills)) {
-        if (!isSafeSkillSegment(skillName)) {
-          issues.push({
-            severity: "error",
-            scope: "project",
-            code: "unsafe-skill-name",
-            message: `Project manifest contains unsafe skill name "${skillName}".`,
-            fixable: false,
-          });
-          continue;
-        }
-        const isPrivateSkill = Boolean(
-          privateNames.has(skillName) ||
-            entry.private ||
-            index.skills[skillName]?.private,
-        );
-
-        // Guardrail: private skills must never be copied into a repo or .skillctl.json with mode "copy"
-        if (isPrivateSkill && entry.mode === "copy") {
-          issues.push({
-            severity: "error",
-            scope: "project",
-            code: "private-skill-in-repo",
-            message: `Private skill "${skillName}" is configured with mode "copy" in project manifest — private skills must only use symlink mode (--link or --private-ref).`,
-            fixable: false,
-          });
-        }
-
-        // Missing in library (skip optional private refs for teammates without a token/license)
-        if (!availableNames.has(skillName)) {
-          if (!isPrivateSkill) {
-            issues.push({
-              severity: "error",
-              scope: "project",
-              code: "missing-library-skill",
-              message: `Project skill "${skillName}" is not in library (${librarySkillsDir}).`,
-              fixable: false,
-            });
-          }
-          continue;
-        }
-
-        // Duplicate with global
-        if (globalSet.has(skillName)) {
-          issues.push({
-            severity: "warn",
-            scope: "project",
-            code: "project-global-duplicate",
-            message: `"${skillName}" is enabled both globally and in this project.`,
-            fixable: true,
-            fix: async () => {
-              const latest = await loadMergedProjectManifest(projectDir);
-              if (latest.shared?.skills[skillName]) {
-                delete latest.shared.skills[skillName];
-                await saveProjectManifest(projectDir, latest.shared);
-                await removeManifestIfEmpty(getProjectManifestPath(projectDir));
-              }
-              if (latest.local?.skills[skillName]) {
-                delete latest.local.skills[skillName];
-                await saveProjectLocalManifest(projectDir, latest.local);
-                await removeManifestIfEmpty(
-                  getProjectLocalManifestPath(projectDir),
-                );
-              }
-              await removeProjectSkillFiles(
-                projectDir,
-                skillName,
-                useClaude,
-                config.extraTargets?.project,
-              );
-              await syncProject(projectDir, config);
-            },
-          });
-        }
-
-        // Missing link/copy on disk
-        const installedPath = resolveSafeChildPath(
-          getProjectAgentsSkillsDir(projectDir),
-          skillName,
-        );
-        if (!(await pathExists(installedPath))) {
-          // Optional private ref in .skillctl.json for a teammate without that skill is valid
-          if (isPrivateSkill && !availableNames.has(skillName)) {
-            continue;
-          }
-          issues.push({
-            severity: "warn",
-            scope: "project",
-            code: "missing-installed-skill",
-            message: `Project skill "${skillName}" is configured in project manifest but missing from .agents/skills/.`,
-            fixable: true,
-            fix: async () => {
-              await syncProject(projectDir, config);
-            },
-          });
-          continue;
-        }
-
-        // Guardrail: private skill must not be a committed real directory copy inside project
-        if (isPrivateSkill) {
-          try {
-            const st = await fs.lstat(installedPath);
-            if (!st.isSymbolicLink()) {
-              issues.push({
-                severity: "error",
-                scope: "project",
-                code: "private-skill-in-repo",
-                message: `Private skill "${skillName}" exists as a real copied directory in ${installedPath} (risk of leaking to git). Replace with a symlink.`,
-                fixable: false,
-              });
-            }
-          } catch {
-            // ignore
-          }
-        }
-
-        // Drift detection for copied skills
-        if (entry.mode === "copy") {
-          const librarySkillDir = path.join(librarySkillsDir, skillName);
-          try {
-            const libHash = await computeDirHash(librarySkillDir);
-            const localHash = await computeDirHash(installedPath);
-            if (libHash !== localHash) {
-              issues.push({
-                severity: "warn",
-                scope: "project",
-                code: "copied-skill-drift",
-                message: `Copied skill "${skillName}" differs from the library version (local: ${localHash}, library: ${libHash}).`,
-                fixable: true,
-                fix: async () => {
-                  const newHash = await copySkillDir(
-                    librarySkillDir,
-                    installedPath,
-                  );
-                  if (useClaude) {
-                    await copySkillDir(
-                      librarySkillDir,
-                      path.join(
-                        getProjectClaudeSkillsDir(projectDir),
-                        skillName,
-                      ),
-                    );
-                  }
-                  for (const extraRel of config.extraTargets?.project ?? []) {
-                    const normalizedRel = normalizeProjectTargetPath(extraRel);
-                    if (!normalizedRel) continue;
-                    const resolvedExtra = path.resolve(projectDir, normalizedRel);
-                    if (resolvedExtra.startsWith(path.resolve(projectDir) + path.sep)) {
-                      await copySkillDir(
-                        librarySkillDir,
-                        resolveSafeChildPath(resolvedExtra, skillName),
-                      );
-                    }
-                  }
-                  const latest = await loadMergedProjectManifest(projectDir);
-                  if (latest.shared?.skills[skillName]) {
-                    latest.shared.skills[skillName].hash = newHash;
-                    await saveProjectManifest(projectDir, latest.shared);
-                  }
-                  if (latest.local?.skills[skillName]) {
-                    latest.local.skills[skillName].hash = newHash;
-                    await saveProjectLocalManifest(projectDir, latest.local);
-                  }
-                },
-              });
-            }
-          } catch {
-            // ignore hash errors on unreadable dir
-          }
-        }
-      }
-    }
+    await checkProjectDoctorIssues(
+      config,
+      index,
+      dir,
+      librarySkillsDir,
+      availableNames,
+      privateNames,
+      globalSet,
+      issues,
+      includeProjectLabel,
+    );
   }
 
   return issues;
+}
+
+export async function runDoctor(
+  config: AppConfig,
+  projectDir?: string,
+): Promise<DoctorIssue[]> {
+  return runCoreDoctor(
+    config,
+    projectDir ? [projectDir] : [],
+    false,
+    false,
+  );
+}
+
+export async function runDoctorAll(config: AppConfig): Promise<DoctorIssue[]> {
+  return runCoreDoctor(config, config.trackedProjects, true, true);
 }

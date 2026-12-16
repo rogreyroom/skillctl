@@ -92,9 +92,17 @@ program
   .description("Rebuild project skill symlinks/copies from .skillctl.json, .skillctl.local.json, or node_modules")
   .option("-a, --all", "Sync all tracked projects")
   .option("--from-packages", "Also link skills bundled inside installed node_modules packages")
+  .option("--install-missing", "Auto-install missing public skills that have a recorded source")
   .option("--gitignore", "Write managed ignore block to .gitignore instead of .git/info/exclude")
   .option("--dir <path>", "Target project directory")
   .action(lazy(() => import("./commands/project.js").then((m) => m.runProjectSyncCommand)));
+
+program
+  .command("prune")
+  .description("Remove deleted project directories from trackedProjects and clear stale Raycast active project")
+  .option("--dry-run", "Show what would be pruned without modifying config")
+  .option("--json", "Output machine-readable JSON")
+  .action(lazy(() => import("./commands/project.js").then((m) => m.runPruneCommand)));
 
 program
   .command("new <name>")
@@ -308,6 +316,9 @@ program
   .command("doctor")
   .description("Check for broken symlinks, duplicates, invalid SKILL.md files, and copy drift")
   .option("--fix", "Automatically repair fixable issues")
+  .option("-a, --all", "Audit library, globals, Raycast, and every tracked project")
+  .option("--strict", "Exit with code 1 on warnings as well as errors (drift, missing links, etc.)")
+  .option("--ci", "Alias for --strict (recommended for CI pipelines)")
   .option("--dir <path>", "Target project directory")
   .option("--json", "Output machine-readable JSON (useful for CI)")
   .action(lazy(() => import("./commands/doctor.js").then((m) => m.runDoctorCommand)));

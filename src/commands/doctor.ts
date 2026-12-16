@@ -1,17 +1,23 @@
 import pc from "picocolors";
 import { loadConfig } from "../config.js";
-import { runDoctor } from "../doctor.js";
+import { runDoctor, runDoctorAll } from "../doctor.js";
 import { resolveProjectDir } from "../paths.js";
 import { badge, icons, sanitizeTerminalText, sectionHeader } from "../ui.js";
 
 export async function runDoctorCommand(options: {
   fix?: boolean;
+  all?: boolean;
+  strict?: boolean;
+  ci?: boolean;
   dir?: string;
   json?: boolean;
 }): Promise<void> {
-  const projectDir = await resolveProjectDir(options.dir);
   const config = await loadConfig();
-  const issues = await runDoctor(config, projectDir);
+  const projectDir = options.all ? undefined : await resolveProjectDir(options.dir);
+  const issues = options.all
+    ? await runDoctorAll(config)
+    : await runDoctor(config, projectDir);
+  const isStrict = Boolean(options.strict || options.ci);
 
   if (options.json) {
     let fixedCount = 0;
@@ -28,6 +34,7 @@ export async function runDoctorCommand(options: {
         scope: issue.scope,
         code: issue.code,
         message: issue.message,
+        ...(issue.projectDir ? { projectDir: issue.projectDir } : {}),
         fixable: issue.fixable,
         fixed,
       });
@@ -38,10 +45,16 @@ export async function runDoctorCommand(options: {
     const warnCount = serialized.filter(
       (i) => i.severity === "warn" && !i.fixed,
     ).length;
+    const failed = errorCount > 0 || (isStrict && warnCount > 0);
     console.log(
       JSON.stringify(
         {
           healthy: errorCount === 0 && warnCount === 0,
+          strict: isStrict,
+          passed: !failed,
+          ...(options.all
+            ? { checkedProjects: config.trackedProjects.length }
+            : {}),
           fixedCount,
           errorCount,
           warnCount,
@@ -51,13 +64,16 @@ export async function runDoctorCommand(options: {
         2,
       ),
     );
-    if (errorCount > 0) {
+    if (failed) {
       process.exitCode = 1;
     }
     return;
   }
 
-  console.log(sectionHeader("skillctl doctor", projectDir));
+  const headerSubtitle = options.all
+    ? `all tracked projects (${config.trackedProjects.length})`
+    : projectDir;
+  console.log(sectionHeader("skillctl doctor", headerSubtitle));
 
   if (issues.length === 0) {
     console.log(
@@ -67,15 +83,11 @@ export async function runDoctorCommand(options: {
   }
 
   let fixedCount = 0;
-  let errorCount = 0;
-  let warnCount = 0;
+  let remainingErrors = 0;
+  let remainingWarns = 0;
 
   for (const issue of issues) {
-    if (issue.severity === "error") errorCount++;
-    else warnCount++;
-
     const scopeTag = pc.dim(`[${issue.scope}]`);
-
     const safeMessage = sanitizeTerminalText(issue.message);
 
     if (options.fix && issue.fixable && issue.fix) {
@@ -85,6 +97,8 @@ export async function runDoctorCommand(options: {
         `  ${badge("FIXED", "green")} ${scopeTag} ${safeMessage}`,
       );
     } else {
+      if (issue.severity === "error") remainingErrors++;
+      else remainingWarns++;
       const icon = issue.severity === "error" ? icons.err : icons.warn;
       const hint = issue.fixable ? pc.dim(" (fixable with --fix)") : "";
       console.log(`  ${icon} ${scopeTag} ${safeMessage}${hint}`);
@@ -92,22 +106,28 @@ export async function runDoctorCommand(options: {
   }
 
   console.log("");
+  const failed = remainingErrors > 0 || (isStrict && remainingWarns > 0);
   if (options.fix) {
-    const remaining = issues.length - fixedCount;
+    const remaining = remainingErrors + remainingWarns;
     console.log(
       `  ${icons.ok} ${pc.cyan(`Doctor finished: ${fixedCount} fixed, ${remaining} remaining.`)}\n`,
     );
   } else {
     const summary = [
-      errorCount > 0 ? pc.red(`${errorCount} error(s)`) : pc.dim("0 errors"),
-      warnCount > 0 ? pc.yellow(`${warnCount} warning(s)`) : pc.dim("0 warnings"),
+      remainingErrors > 0
+        ? pc.red(`${remainingErrors} error(s)`)
+        : pc.dim("0 errors"),
+      remainingWarns > 0
+        ? pc.yellow(`${remainingWarns} warning(s)`)
+        : pc.dim("0 warnings"),
     ].join(pc.dim(" · "));
     const fixHint = issues.some((i) => i.fixable)
-      ? `  Run ${pc.cyan("skillctl doctor --fix")} to auto-repair.`
+      ? `  Run ${pc.cyan(options.all ? "skillctl doctor --all --fix" : "skillctl doctor --fix")} to auto-repair.`
       : "";
     console.log(`  ${summary}${fixHint}\n`);
-    if (errorCount > 0) {
-      process.exitCode = 1;
-    }
+  }
+
+  if (failed) {
+    process.exitCode = 1;
   }
 }

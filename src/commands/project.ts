@@ -5,6 +5,7 @@ import {
   loadConfig,
   loadMergedProjectManifest,
   removeManifestIfEmpty,
+  saveConfig,
   saveProjectLocalManifest,
   saveProjectManifest,
   trackProject,
@@ -15,13 +16,16 @@ import {
   expandSkillTargets,
   listLibrarySkills,
   loadLibraryIndex,
+  resolveSkillSourceDir,
 } from "../library.js";
 import {
   pathExists,
   removeProjectSkillFiles,
   resolveGitInfo,
   syncProject,
+  syncRaycast,
 } from "../linker.js";
+import { runInstallCommand } from "./install.js";
 import {
   getPrivateLibraryPath,
   getProjectAgentsSkillsDir,
@@ -164,7 +168,15 @@ export async function runProjectAddCommand(
     }
 
     if (mode === "copy") {
-      sharedManifest.skills[name] = { mode: "copy" };
+      const publicSource =
+        index.skills[name]?.source &&
+        !index.skills[name].source.startsWith("npm:")
+          ? index.skills[name].source
+          : undefined;
+      sharedManifest.skills[name] = {
+        mode: "copy",
+        ...(publicSource ? { source: publicSource } : {}),
+      };
       delete localManifest.skills[name];
       touchedShared = true;
     } else {
@@ -296,11 +308,52 @@ export async function runProjectRmCommand(
   }
 }
 
+async function installMissingProjectSkills(
+  projectDir: string,
+  config: Awaited<ReturnType<typeof loadConfig>>,
+): Promise<string[]> {
+  const { merged } = await loadMergedProjectManifest(projectDir);
+  if (!merged) return [];
+
+  const index = await loadLibraryIndex(config.libraryPath);
+  const bySource = new Map<string, string[]>();
+
+  for (const [skillName, entry] of Object.entries(merged.skills)) {
+    const resolved = await resolveSkillSourceDir(config, skillName);
+    if (resolved) continue;
+
+    const isPrivate = Boolean(
+      entry.private || index.skills[skillName]?.private,
+    );
+    if (isPrivate) continue;
+
+    const source = entry.source ?? index.skills[skillName]?.source;
+    if (!source || source.startsWith("npm:")) continue;
+
+    const list = bySource.get(source) ?? [];
+    list.push(skillName);
+    bySource.set(source, list);
+  }
+
+  const attempted: string[] = [];
+  for (const [source, names] of bySource) {
+    console.log(
+      pc.cyan(
+        `Installing missing skill(s) from ${source}: ${names.join(", ")}...`,
+      ),
+    );
+    await runInstallCommand(source, { skill: names, overwrite: false });
+    attempted.push(...names);
+  }
+  return attempted;
+}
+
 export async function runProjectSyncCommand(options: {
   dir?: string;
   all?: boolean;
   gitignore?: boolean;
   fromPackages?: boolean;
+  installMissing?: boolean;
 }): Promise<void> {
   const config = await loadConfig();
   const syncOpts = {
@@ -321,6 +374,9 @@ export async function runProjectSyncCommand(options: {
       }
       const { merged } = await loadMergedProjectManifest(dir);
       if (!merged && !options.fromPackages) continue;
+      if (options.installMissing) {
+        await installMissingProjectSkills(dir, config);
+      }
       const result = await syncProject(dir, config, undefined, syncOpts);
       syncedCount++;
       const pkgPart = result.fromPackages?.length
@@ -365,6 +421,10 @@ export async function runProjectSyncCommand(options: {
     return;
   }
 
+  if (options.installMissing) {
+    await installMissingProjectSkills(projectDir, config);
+  }
+
   await trackProject(config, projectDir);
   const result = await syncProject(projectDir, config, undefined, syncOpts);
 
@@ -380,6 +440,13 @@ export async function runProjectSyncCommand(options: {
     console.log(
       pc.yellow(`Missing in library: ${result.missing.join(", ")}`),
     );
+    if (!options.installMissing) {
+      console.log(
+        pc.dim(
+          "  Tip: if the manifest records upstream sources, pass `--install-missing` to auto-install public skills.",
+        ),
+      );
+    }
   }
   if (result.missingPrivate && result.missingPrivate.length > 0) {
     for (const priv of result.missingPrivate) {
@@ -391,6 +458,89 @@ export async function runProjectSyncCommand(options: {
         `${badge("private", "yellow")} ${pc.dim(`Skipped optional private skill "${priv.name}"${hint}`)}`,
       );
     }
+  }
+}
+
+export async function runPruneCommand(options: {
+  dryRun?: boolean;
+  json?: boolean;
+} = {}): Promise<void> {
+  const config = await loadConfig();
+  const keptProjects: string[] = [];
+  const removedProjects: string[] = [];
+
+  for (const dir of config.trackedProjects) {
+    if (await pathExists(dir)) {
+      keptProjects.push(dir);
+    } else {
+      removedProjects.push(dir);
+    }
+  }
+
+  let clearedRaycastActive: string | null = null;
+  if (
+    config.raycast.activeProject &&
+    !(await pathExists(config.raycast.activeProject))
+  ) {
+    clearedRaycastActive = config.raycast.activeProject;
+  }
+
+  const changed = removedProjects.length > 0 || clearedRaycastActive !== null;
+
+  if (changed && !options.dryRun) {
+    config.trackedProjects = keptProjects;
+    if (clearedRaycastActive) {
+      delete config.raycast.activeProject;
+    }
+    await saveConfig(config);
+    if (clearedRaycastActive) {
+      const index = await loadLibraryIndex(config.libraryPath);
+      await syncRaycast(config, index);
+    }
+  }
+
+  if (options.json) {
+    console.log(
+      JSON.stringify(
+        {
+          dryRun: Boolean(options.dryRun),
+          removedProjects,
+          keptCount: keptProjects.length,
+          clearedRaycastActive,
+        },
+        null,
+        2,
+      ),
+    );
+    return;
+  }
+
+  if (!changed) {
+    console.log(
+      pc.green(
+        `Nothing to prune (${keptProjects.length} tracked project(s) all exist).`,
+      ),
+    );
+    return;
+  }
+
+  const verb = options.dryRun ? "Would remove" : "Removed";
+  if (removedProjects.length > 0) {
+    console.log(
+      pc.yellow(
+        `${verb} ${removedProjects.length} stale tracked project(s):`,
+      ),
+    );
+    for (const dir of removedProjects) {
+      console.log(`  ${pc.dim("•")} ${dir}`);
+    }
+  }
+  if (clearedRaycastActive) {
+    console.log(
+      pc.yellow(
+        `${options.dryRun ? "Would clear" : "Cleared"} missing Raycast active project: ${clearedRaycastActive}`,
+      ),
+    );
   }
 }
 

@@ -100,6 +100,7 @@ export interface DoctorIssue {
   scope: "library" | "global" | "project" | "raycast";
   code: string;
   message: string;
+  projectDir?: string;
   fixable: boolean;
   fix?: () => Promise<void>;
 }
