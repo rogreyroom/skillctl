@@ -5,6 +5,16 @@ All notable changes to `skillctl` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.0] - 2026-12-16
+
+### Added
+- **Private / licensed skills & tokenized npm CLI installers** — `skillctl install @scope/pkg@latest --token=...` (or `SKILLCTL_INSTALL_TOKEN`) runs npm skill installers inside an isolated sandbox (with pre-seeded `.claude`/`.agents` targets), captures deduplicated skills into git-ignored `~/dotfiles/private-skills/`, automatically adds `private-skills/` to the enclosing dotfiles `.gitignore`, and never stores your token.
+- **Zero-leak guardrails & teammate opt-in (`--private-ref`)** — blocks `--copy` on private skills in `add`, `init`, and `sync`; excludes private skills from `library export-plugin`; supports `skillctl add <skill> --private-ref` in `.skillctl.json` so teammates with their own token auto-link while teammates without one get a clean skip + install hint.
+- **`PRIVATE` badges, `skillctl private`, and `doctor` checks** — shows yellow `PRIVATE` badges in `list`/`list -p`/`info`, adds `skillctl list --private` and `skillctl private list|add|rm`, detects shadowed public copies (`private-shadows-public`), missing `.gitignore` rules (`private-library-not-ignored`), repo copies (`private-skill-in-repo`), and accidental token leaks (`token-leak-detected`).
+
+### Changed
+- **Sanitized docs examples** — replaced personal project/path examples in `docs/index.html` and test fixtures with generic `acme-app` / `~/code/personal/acme-app`.
+
 ## [0.7.0] - 2026-12-15
 
 ### Added
