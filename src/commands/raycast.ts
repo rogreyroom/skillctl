@@ -172,3 +172,96 @@ export async function runRaycastStatusCommand(): Promise<void> {
   console.log(renderCard("Raycast bridge", rows));
   console.log("");
 }
+
+export function generateRaycastHookScript(shell: string): string | null {
+  const normalized = shell.toLowerCase();
+
+  if (normalized === "zsh") {
+    return `# Add to ~/.zshrc:  eval "$(skillctl raycast hook zsh)"
+# Automatically switches Raycast active project when cd-ing into a skillctl project.
+
+autoload -Uz add-zsh-hook
+_SKILLCTL_LAST_RAYCAST_DIR=""
+
+_skillctl_raycast_chpwd() {
+  local dir="$PWD"
+  if [[ "$dir" == "$_SKILLCTL_LAST_RAYCAST_DIR" ]]; then
+    return
+  fi
+  if [[ -f "$dir/.skillctl.json" || -f "$dir/.skillctl.local.json" ]]; then
+    _SKILLCTL_LAST_RAYCAST_DIR="$dir"
+    if command -v skillctl >/dev/null 2>&1; then
+      skillctl raycast use "$dir" >/dev/null 2>&1 &!
+    fi
+  fi
+}
+
+add-zsh-hook chpwd _skillctl_raycast_chpwd
+_skillctl_raycast_chpwd
+`;
+  }
+
+  if (normalized === "bash") {
+    return `# Add to ~/.bashrc:  eval "$(skillctl raycast hook bash)"
+# Automatically switches Raycast active project when cd-ing into a skillctl project.
+
+_SKILLCTL_LAST_RAYCAST_DIR=""
+
+_skillctl_raycast_prompt() {
+  local dir="$PWD"
+  if [[ "$dir" == "$_SKILLCTL_LAST_RAYCAST_DIR" ]]; then
+    return
+  fi
+  if [[ -f "$dir/.skillctl.json" || -f "$dir/.skillctl.local.json" ]]; then
+    _SKILLCTL_LAST_RAYCAST_DIR="$dir"
+    if command -v skillctl >/dev/null 2>&1; then
+      (skillctl raycast use "$dir" >/dev/null 2>&1 &)
+    fi
+  fi
+}
+
+case ";$PROMPT_COMMAND;" in
+  *";_skillctl_raycast_prompt;"*) ;;
+  *) PROMPT_COMMAND="_skillctl_raycast_prompt\${PROMPT_COMMAND:+;\$PROMPT_COMMAND}" ;;
+esac
+`;
+  }
+
+  if (normalized === "fish") {
+    return `# Add to ~/.config/fish/config.fish:  skillctl raycast hook fish | source
+# Automatically switches Raycast active project when cd-ing into a skillctl project.
+
+set -g _SKILLCTL_LAST_RAYCAST_DIR ""
+
+function _skillctl_raycast_on_pwd --on-variable PWD
+  if test "$PWD" = "$_SKILLCTL_LAST_RAYCAST_DIR"
+    return
+  end
+  if test -f "$PWD/.skillctl.json"; or test -f "$PWD/.skillctl.local.json"
+    set -g _SKILLCTL_LAST_RAYCAST_DIR "$PWD"
+    if type -q skillctl
+      skillctl raycast use "$PWD" >/dev/null 2>&1 &
+    end
+  end
+end
+
+_skillctl_raycast_on_pwd
+`;
+  }
+
+  return null;
+}
+
+export async function runRaycastHookCommand(shell: string): Promise<void> {
+  const script = generateRaycastHookScript(shell);
+  if (!script) {
+    console.error(
+      pc.red(
+        `Unsupported shell "${shell}". Supported shells: zsh, bash, fish.`,
+      ),
+    );
+    process.exitCode = 1;
+    return;
+  }
+  process.stdout.write(script);
+}

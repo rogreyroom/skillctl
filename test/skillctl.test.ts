@@ -7,6 +7,14 @@ import { generateCompletionScript } from "../src/commands/completion.js";
 import { runDoctorCommand } from "../src/commands/doctor.js";
 import { runGroupAddCommand, runGroupRmCommand } from "../src/commands/group.js";
 import {
+  HOOK_END,
+  HOOK_START,
+  runHookInstallCommand,
+  runHookStatusCommand,
+  runHookUninstallCommand,
+} from "../src/commands/hook.js";
+import { generateRaycastHookScript } from "../src/commands/raycast.js";
+import {
   parseGitSource,
   parseNpmInstallSource,
   runInstallCommand,
@@ -1849,5 +1857,68 @@ describe("skillctl core", () => {
     await expect(
       fs.lstat(path.join(getProjectAgentsSkillsDir(freshProj), "paid-only")),
     ).rejects.toThrow();
+  });
+
+  it("installs, preserves existing content, checks status, and uninstalls git hooks + generates Raycast shell hooks", async () => {
+    const hooksDir = path.join(projectDir, ".git", "hooks");
+    await fs.mkdir(hooksDir, { recursive: true });
+    // Pre-existing user post-checkout hook (e.g., Husky or custom script)
+    const postCheckoutPath = path.join(hooksDir, "post-checkout");
+    const postMergePath = path.join(hooksDir, "post-merge");
+    await fs.writeFile(
+      postCheckoutPath,
+      "#!/bin/sh\necho 'custom-user-hook'\n",
+      "utf8",
+    );
+
+    await runHookInstallCommand({ dir: projectDir });
+
+    const checkoutContent = await fs.readFile(postCheckoutPath, "utf8");
+    expect(checkoutContent).toContain("echo 'custom-user-hook'");
+    expect(checkoutContent).toContain(HOOK_START);
+    expect(checkoutContent).toContain(HOOK_END);
+    expect(checkoutContent).toContain("skillctl sync");
+
+    const mergeContent = await fs.readFile(postMergePath, "utf8");
+    expect(mergeContent).toContain(HOOK_START);
+    expect(mergeContent).toContain(HOOK_END);
+
+    // Status --json reports both hooks installed
+    const statusLogs: string[] = [];
+    const spy = vi.spyOn(console, "log").mockImplementation((...args: unknown[]) => {
+      statusLogs.push(args.map(String).join(" "));
+    });
+    try {
+      await runHookStatusCommand({ dir: projectDir, json: true });
+    } finally {
+      spy.mockRestore();
+    }
+    const hookStatus = JSON.parse(statusLogs.join("\n"));
+    expect(hookStatus.hooks["post-checkout"]).toBe(true);
+    expect(hookStatus.hooks["post-merge"]).toBe(true);
+
+    // Re-installing is idempotent (only one fenced block)
+    await runHookInstallCommand({ dir: projectDir });
+    const afterReinstall = await fs.readFile(postCheckoutPath, "utf8");
+    expect(afterReinstall.split(HOOK_START)).toHaveLength(2);
+
+    // Uninstalling preserves existing user hook in post-checkout and removes skillctl-only post-merge
+    await runHookUninstallCommand({ dir: projectDir });
+    const afterUninstall = await fs.readFile(postCheckoutPath, "utf8");
+    expect(afterUninstall).toContain("echo 'custom-user-hook'");
+    expect(afterUninstall).not.toContain(HOOK_START);
+    await expect(fs.access(postMergePath)).rejects.toThrow();
+
+    // Raycast chpwd hooks for zsh, bash, fish
+    expect(generateRaycastHookScript("zsh")).toContain("add-zsh-hook chpwd");
+    expect(generateRaycastHookScript("bash")).toContain("PROMPT_COMMAND");
+    expect(generateRaycastHookScript("fish")).toContain("--on-variable PWD");
+    expect(generateRaycastHookScript("unknown")).toBeNull();
+
+    // Completions include new prune & hook commands
+    expect(generateCompletionScript("zsh")).toContain("hook");
+    expect(generateCompletionScript("zsh")).toContain("prune");
+    expect(generateCompletionScript("powershell")).toContain("'hook'");
+    expect(generateCompletionScript("powershell")).toContain("'prune'");
   });
 });

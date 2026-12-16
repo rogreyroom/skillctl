@@ -11,9 +11,9 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 [![Node.js >= 20](https://img.shields.io/badge/node-%3E%3D20-339933.svg)](https://nodejs.org/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-7.x-3178C6.svg)](https://www.typescriptlang.org/)
-[![Platforms](https://img.shields.io/badge/platforms-macOS%20%7C%20Linux%20%7C%20WSL-lightgrey.svg)](#requirements--environments)
+[![Platforms](https://img.shields.io/badge/platforms-macOS%20%7C%20Linux%20%7C%20Windows%20%7C%20WSL-lightgrey.svg)](#requirements--environments)
 
-Works across **VS Code (Copilot)**, **Cursor**, **Raycast**, **Antigravity**, and **T3 Code (Codex + Claude Code)**.
+Works across **VS Code (Copilot)**, **Cursor**, **Raycast**, **Antigravity**, **T3 Code (Codex + Claude Code)**, **Windsurf**, **OpenCode**, and **Gemini CLI**.
 
 [Website & Docs](https://rogreyroom.github.io/skillctl/) · [npm Package](https://www.npmjs.com/package/@rogreyroom/skillctl) · [Changelog](./CHANGELOG.md)
 
@@ -37,8 +37,10 @@ flowchart LR
 ## Features
 
 - **Central skill library** (`~/dotfiles/agent-skills` by default, configurable via `skillctl setup`) with project-matching rules kept in `index.yaml` so `SKILL.md` stays untouched and Raycast-compatible.
-- **Smart project detection (`skillctl init`)** — scans `package.json`, `composer.json`, `pyproject.toml`, `Cargo.toml`, and config files (`nuxt.config.*`, `wrangler.toml`, `.gitlab-ci.yml`, etc.) to suggest matching skills.
+- **Smart project & monorepo detection (`skillctl init`)** — scans `package.json`, `composer.json`, `pyproject.toml`, `Cargo.toml`, config files, and monorepo workspaces (`pnpm-workspace.yaml`, `package.json#workspaces`) to suggest matching skills. Project commands also auto-resolve the nearest `.skillctl.json` or `.git` root when invoked from any subdirectory.
+- **Auto-detected agent targets & extensible `extraTargets`** — `skillctl setup` detects installed agents (Claude Code, Antigravity, Windsurf, OpenCode, Gemini CLI) and lets you configure extra global/project target directories (`--extra-global`, `--extra-project`).
 - **Mixed personal & team/repo skills** — split cleanly between `.skillctl.local.json` (personal symlinks, auto-excluded via `.git/info/exclude`) and `.skillctl.json` (shared `copy` mode, committed for teammates & CI with hash-based drift detection).
+- **Automation hooks** — `skillctl hook install` keeps project skills synced automatically on `git checkout` / `git merge` (preserving existing/Husky hooks), and `skillctl raycast hook <zsh|bash|fish>` switches the active Raycast project automatically on `cd`.
 - **Capture existing project skills** — `skillctl init` detects skills already inside `.agents/skills/`, `.claude/skills/`, or `.cursor/skills/` that aren't in your library yet, lets you save them to your library, and lets you decide whether they stay in the repo, become personal symlinks, or are removed from the project.
 - **Raycast bridge (`~/.config/raycast/skills`)** — expose an active project's skills (`skillctl raycast use`) or pin specific skills (`skillctl raycast add`) to Raycast without polluting `~/.agents/skills` for Cursor, VS Code, or Codex.
 - **Bidirectional duplicate checks** — prevents or warns on overlap between global and project skills in both directions.
@@ -57,11 +59,10 @@ Full support for all agents and commands, including the Raycast bridge (`~/.conf
 ### Linux
 Full support for VS Code, Cursor, Codex, and Claude Code (`~/.agents/skills`, `~/.claude/skills`, `.agents/skills`, `.claude/skills`). Raycast is not available on Linux, so `skillctl raycast` subcommands are simply unused.
 
-### Windows Subsystem for Linux (WSL)
-Works out of the box inside WSL with Node 20+:
-- **Recommended:** Keep your library (`~/dotfiles/agent-skills`) and git repositories inside the **WSL Linux filesystem** (`~/projects/...`), where symlinks work natively and fast.
-- **Windows drive (`/mnt/c/...`):** Creating symlinks on DrvFs requires **Windows Developer Mode** enabled (or elevated permissions). If you don't want to enable Developer Mode for repos on `/mnt/c/...`, use `--copy` mode instead.
-- As on Linux, `skillctl raycast` subcommands are not used inside WSL.
+### Windows (Native & WSL)
+- **Native Windows (PowerShell / cmd):** Full native support using NTFS directory junctions (`"junction"`), which work **without Administrator privileges or Developer Mode**. Includes PowerShell tab completion (`skillctl completion powershell | Out-String | Invoke-Expression`).
+- **WSL:** Works out of the box inside the WSL Linux filesystem (`~/projects/...`), where POSIX symlinks work natively and fast.
+- As on Linux, `skillctl raycast` subcommands are macOS-only and simply unused on Windows/WSL.
 
 ## Installation
 
@@ -153,12 +154,13 @@ Run `skillctl --help` or `skillctl <command> --help` for all flags.
 
 | Command | Description |
 |---|---|
-| `skillctl setup` | Configure library path, toggle Claude Code & Antigravity targets, and migrate existing skills |
+| `skillctl setup` | Configure library path, auto-detect installed agents (Claude Code, Antigravity, Windsurf, OpenCode, Gemini CLI), configure `extraTargets`, and migrate existing skills |
 | `skillctl status [--json]` | Show library path, enabled targets, global/project skill counts, worktree state, and Raycast bridge |
-| `skillctl init` | Scan project, capture unknown local skills, suggest matches, and sync (auto-runs setup on first run) |
+| `skillctl init` | Scan project (including monorepo workspaces), capture unknown local skills, suggest matches, and sync (auto-runs setup on first run) |
 | `skillctl add [skills...]` | Add skill(s) to current project (`--link` personal / `--copy` shared / `--private-ref` optional private reference for licensed teammates) |
 | `skillctl rm [skills...]` | Remove skill(s) from current project |
-| `skillctl sync` | Rebuild symlinks/copies (`--all` for all tracked projects; `--from-packages` for `node_modules` bundled skills; `--gitignore` to manage `.gitignore` instead of `.git/info/exclude`) |
+| `skillctl sync` | Rebuild symlinks/copies (`--all` for all tracked projects; `--install-missing` to auto-install missing public skills from recorded sources; `--from-packages` for `node_modules` bundled skills; `--gitignore` to manage `.gitignore` instead of `.git/info/exclude`) |
+| `skillctl prune [--dry-run] [--json]` | Remove deleted project directories from `trackedProjects` and clear stale Raycast active project |
 | `skillctl diff [skill]` | Compare copied (`--copy`) project skills against your central library |
 | `skillctl promote [skill]` | Push improvements from copied (`--copy`) project skills back up to your library |
 | `skillctl list` (`ls`) | List all library skills (`-p, --project` for current project; `--private` for private skills only; `--json` for scripting) |
@@ -169,15 +171,16 @@ Run `skillctl --help` or `skillctl <command> --help` for all flags.
 | `skillctl group list\|add\|rm` | Create and manage `@group` bundles in `index.yaml` |
 | `skillctl library sync [--push]` | Pull (and optionally push) your git-backed library repo and re-sync global & Raycast links |
 | `skillctl library export-plugin` | Export `.claude-plugin/marketplace.json` & `plugin.json` from your library and `@groups` |
-| `skillctl global list\|add\|rm\|sync` | Manage global skills in `~/.agents/skills` (plus `~/.claude/skills` and `~/.gemini/config/skills` if enabled) |
-| `skillctl raycast use\|clear\|add\|rm\|status` | Switch active project or pin skills in `~/.config/raycast/skills` (macOS) |
+| `skillctl global list\|add\|rm\|sync` | Manage global skills in `~/.agents/skills` (plus `~/.claude/skills`, `~/.gemini/config/skills`, and any `extraTargets.global`) |
+| `skillctl raycast use\|clear\|add\|rm\|status\|hook` | Switch active project, pin skills in `~/.config/raycast/skills`, or print a `chpwd` auto-switch hook (`zsh\|bash\|fish`) |
+| `skillctl hook install\|uninstall\|status` | Install/manage fenced git `post-checkout` and `post-merge` hooks that auto-run `skillctl sync` |
 | `skillctl install <source>` | Import skill(s) from GitHub (`owner/repo`, tree URL, git URL), npm CLI installer (`@scope/pkg@latest --token=...`), or local folder (`--list`, `--plugin`, `--group`, `--private`, `--skill`, `--exclude`, `--select`, `--all`) |
 | `skillctl private list\|add\|rm` | Manage private/licensed skills stored in git-ignored `~/dotfiles/private-skills/` |
 | `skillctl update [skills...]` | Re-pull installed skill(s) from upstream with file-level diff & commit tracking (`--dry-run`, `--token`, `--json`) |
 | `skillctl migrate` | Import existing skills from `~/.agents/skills`, `~/.claude/skills`, `~/.cursor/skills`, `~/.codegpt/skills` |
-| `skillctl doctor [--fix] [--json]` | Check/repair broken symlinks, duplicates, legacy `~/.cursor/skills` copies, invalid `SKILL.md`, and copy drift |
+| `skillctl doctor [--all] [--fix] [--strict\|--ci] [--json]` | Audit current or all tracked projects, enforce strict CI checks on drift/warnings, and auto-repair broken symlinks, duplicates, or copy drift |
 | `skillctl upgrade [--check] [--manager npm\|pnpm\|bun]` | Check for and install the latest version of `skillctl` itself from npm |
-| `skillctl completion <zsh\|bash\|fish>` | Print dynamic shell autocompletion script for subcommands, skills, and `@groups` |
+| `skillctl completion <zsh\|bash\|fish\|powershell>` | Print dynamic shell autocompletion script for subcommands, skills, and `@groups` |
 
 ## Library Layout & `index.yaml`
 

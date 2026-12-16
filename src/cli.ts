@@ -228,6 +228,34 @@ raycastCmd
   .description("Show active Raycast project and pinned skills")
   .action(lazy(() => import("./commands/raycast.js").then((m) => m.runRaycastStatusCommand)));
 
+raycastCmd
+  .command("hook <shell>")
+  .description("Print shell chpwd hook to auto-switch Raycast project on cd (zsh, bash, or fish)")
+  .action(lazy(() => import("./commands/raycast.js").then((m) => m.runRaycastHookCommand)));
+
+const hookCmd = program
+  .command("hook")
+  .description("Manage git post-checkout / post-merge hooks that auto-run skillctl sync");
+
+hookCmd
+  .command("install")
+  .description("Install fenced post-checkout and post-merge git hooks in the current repo")
+  .option("--dir <path>", "Target project directory")
+  .action(lazy(() => import("./commands/hook.js").then((m) => m.runHookInstallCommand)));
+
+hookCmd
+  .command("uninstall")
+  .description("Remove skillctl blocks from git hooks in the current repo")
+  .option("--dir <path>", "Target project directory")
+  .action(lazy(() => import("./commands/hook.js").then((m) => m.runHookUninstallCommand)));
+
+hookCmd
+  .command("status")
+  .description("Show whether skillctl git hooks are installed in the current repo")
+  .option("--dir <path>", "Target project directory")
+  .option("--json", "Output machine-readable JSON")
+  .action(lazy(() => import("./commands/hook.js").then((m) => m.runHookStatusCommand)));
+
 program
   .command("install <source>")
   .description("Import skill(s) from GitHub (owner/repo, tree URL, git URL), npm installer (@scope/pkg or npm:<pkg>), or local folder")

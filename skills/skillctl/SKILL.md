@@ -32,10 +32,12 @@ skillctl add <skill|@group>
 skillctl add <skill|@group> --copy
 skillctl rm <skill|@group>
 
-# Re-sync symlinks/copies (or include skills bundled in node_modules packages)
+# Re-sync symlinks/copies (supports monorepos & running from subdirectories)
 skillctl sync
+skillctl sync --install-missing      # auto-install missing public skills with recorded source
 skillctl sync --from-packages
 skillctl sync --all
+skillctl prune                       # remove deleted repos from trackedProjects
 
 # Compare and push local edits in --copy skills back to the central library
 skillctl diff [skill]
@@ -43,7 +45,12 @@ skillctl promote [skill]
 
 # Validate frontmatter, repair broken symlinks, remove duplicates, fix copy drift
 skillctl doctor --json
-skillctl doctor --fix
+skillctl doctor --all --fix          # audit & repair across all tracked projects
+skillctl doctor --strict --json      # CI mode: fail on warnings & copy drift
+
+# Install git post-checkout/post-merge sync hooks & Raycast auto-switch shell hook
+skillctl hook install
+skillctl raycast hook zsh
 
 # Import skills from GitHub or tokenized npm installers (auto-marked PRIVATE in git-ignored private-skills/)
 skillctl install owner/repo --list
