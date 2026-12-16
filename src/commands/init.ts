@@ -22,6 +22,7 @@ import {
 } from "../library.js";
 import { syncProject } from "../linker.js";
 import {
+  getPrivateLibraryPath,
   getProjectLocalManifestPath,
   getProjectManifestPath,
 } from "../paths.js";
@@ -60,6 +61,7 @@ export async function runInitCommand(options: InitOptions): Promise<void> {
   }
 
   const config = await loadConfig();
+  const privateLibraryPath = getPrivateLibraryPath(config);
   const index = await loadLibraryIndex(config.libraryPath);
   const existing = await loadMergedProjectManifest(projectDir);
 
@@ -74,6 +76,7 @@ export async function runInitCommand(options: InitOptions): Promise<void> {
     const unmanaged = await discoverProjectUnmanagedSkills(
       projectDir,
       config.libraryPath,
+      privateLibraryPath,
     );
 
     if (unmanaged.length > 0) {
@@ -165,7 +168,10 @@ export async function runInitCommand(options: InitOptions): Promise<void> {
     }
   }
 
-  const librarySkills = await listLibrarySkills(config.libraryPath);
+  const librarySkills = await listLibrarySkills(
+    config.libraryPath,
+    privateLibraryPath,
+  );
 
   if (librarySkills.length === 0) {
     console.log(

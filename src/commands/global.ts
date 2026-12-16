@@ -21,8 +21,10 @@ import {
   syncRaycast,
 } from "../linker.js";
 import {
+  getPrivateLibraryPath,
   getProjectLocalManifestPath,
   getProjectManifestPath,
+  resolveProjectDir,
 } from "../paths.js";
 import { badge, icons, sanitizeTerminalText, sectionHeader } from "../ui.js";
 
@@ -56,7 +58,10 @@ export async function runGlobalAddCommand(
 ): Promise<void> {
   const config = await loadConfig();
   const index = await loadLibraryIndex(config.libraryPath);
-  const librarySkills = await listLibrarySkills(config.libraryPath);
+  const librarySkills = await listLibrarySkills(
+    config.libraryPath,
+    getPrivateLibraryPath(config),
+  );
   const availableNames = new Set(librarySkills.map((s) => s.name));
   const globalSet = new Set(index.global);
 
@@ -104,8 +109,9 @@ export async function runGlobalAddCommand(
   }
 
   // Bidirectional duplicate check: global vs current + tracked projects
+  const currentProjectDir = await resolveProjectDir();
   const projectsToCheck = [
-    ...new Set([process.cwd(), ...config.trackedProjects]),
+    ...new Set([currentProjectDir, ...config.trackedProjects]),
   ];
   const dupHits = await findProjectDuplicates(targets, projectsToCheck);
   if (dupHits.length > 0) {
@@ -143,7 +149,12 @@ export async function runGlobalAddCommand(
         for (const s of skills) {
           if (existing.shared?.skills[s]) delete existing.shared.skills[s];
           if (existing.local?.skills[s]) delete existing.local.skills[s];
-          await removeProjectSkillFiles(projectDir, s, useClaude);
+          await removeProjectSkillFiles(
+            projectDir,
+            s,
+            useClaude,
+            config.extraTargets?.project,
+          );
         }
         if (existing.shared) {
           await saveProjectManifest(projectDir, existing.shared);

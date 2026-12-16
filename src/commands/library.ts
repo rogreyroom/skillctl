@@ -16,7 +16,7 @@ import {
 import { pathExists, resolveGitInfo, syncGlobal, syncRaycast } from "../linker.js";
 
 const execFileAsync = promisify(execFile);
-import { getLibrarySkillsDir } from "../paths.js";
+import { getLibrarySkillsDir, getPrivateLibraryPath } from "../paths.js";
 import {
   badge,
   formatSkillRow,
@@ -142,7 +142,10 @@ ${description}
 export async function runSearchCommand(query: string): Promise<void> {
   const config = await loadConfig();
   const index = await loadLibraryIndex(config.libraryPath);
-  const skills = await listLibrarySkills(config.libraryPath);
+  const skills = await listLibrarySkills(
+    config.libraryPath,
+    getPrivateLibraryPath(config),
+  );
   const needle = query.toLowerCase();
   const globalSet = new Set(index.global);
 
@@ -184,6 +187,7 @@ export async function runSearchCommand(query: string): Promise<void> {
   );
   for (const skill of matches) {
     const badges: string[] = [];
+    if (skill.isPrivate) badges.push(badge("private", "yellow"));
     if (globalSet.has(skill.name)) badges.push(badge("global", "cyan"));
     for (const g of skillGroups.get(skill.name) ?? []) {
       badges.push(badge(g, "magenta"));
@@ -203,7 +207,10 @@ export async function runSearchCommand(query: string): Promise<void> {
 export async function runInfoCommand(skillName: string): Promise<void> {
   const config = await loadConfig();
   const index = await loadLibraryIndex(config.libraryPath);
-  const skills = await listLibrarySkills(config.libraryPath);
+  const skills = await listLibrarySkills(
+    config.libraryPath,
+    getPrivateLibraryPath(config),
+  );
   const skill = skills.find((s) => s.name === skillName);
 
   if (!skill) {
@@ -323,7 +330,10 @@ export async function runInfoCommand(skillName: string): Promise<void> {
 
 export async function runEditCommand(skillName?: string): Promise<void> {
   const config = await loadConfig();
-  const skills = await listLibrarySkills(config.libraryPath);
+  const skills = await listLibrarySkills(
+    config.libraryPath,
+    getPrivateLibraryPath(config),
+  );
 
   if (skills.length === 0) {
     console.log(pc.yellow("No skills found in library."));
@@ -354,7 +364,8 @@ export async function runEditCommand(skillName?: string): Promise<void> {
     return;
   }
 
-  const editorCmd = process.env.VISUAL || process.env.EDITOR || "vi";
+  const defaultEditor = process.platform === "win32" ? "notepad" : "vi";
+  const editorCmd = process.env.VISUAL || process.env.EDITOR || defaultEditor;
   const parts = editorCmd.split(/\s+/).filter(Boolean);
   const bin = parts[0]!;
   const args = [...parts.slice(1), skill.skillMdPath];
@@ -460,7 +471,10 @@ export async function runLibraryExportPluginCommand(
   const config = await loadConfig();
   const libraryDir = config.libraryPath;
   const index = await loadLibraryIndex(libraryDir);
-  const allSkills = await listLibrarySkills(libraryDir);
+  const allSkills = await listLibrarySkills(
+    libraryDir,
+    getPrivateLibraryPath(config),
+  );
   const skills = allSkills.filter((s) => !s.isPrivate);
   const skippedPrivateCount = allSkills.length - skills.length;
 

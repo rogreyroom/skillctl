@@ -56,7 +56,10 @@ export async function runProjectAddCommand(
   const projectDir = await resolveProjectDir(options.dir);
   const config = await loadConfig();
   const index = await loadLibraryIndex(config.libraryPath);
-  const librarySkills = await listLibrarySkills(config.libraryPath);
+  const librarySkills = await listLibrarySkills(
+    config.libraryPath,
+    getPrivateLibraryPath(config),
+  );
   const availableNames = new Set(librarySkills.map((s) => s.name));
   const globalSet = new Set(index.global);
 

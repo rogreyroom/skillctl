@@ -1915,10 +1915,57 @@ describe("skillctl core", () => {
     expect(generateRaycastHookScript("fish")).toContain("--on-variable PWD");
     expect(generateRaycastHookScript("unknown")).toBeNull();
 
-    // Completions include new prune & hook commands
-    expect(generateCompletionScript("zsh")).toContain("hook");
-    expect(generateCompletionScript("zsh")).toContain("prune");
-    expect(generateCompletionScript("powershell")).toContain("'hook'");
-    expect(generateCompletionScript("powershell")).toContain("'prune'");
+    // Completions include new prune, hook, diff, promote, private, library commands
+    for (const shell of ["zsh", "bash", "fish", "powershell"]) {
+      const script = generateCompletionScript(shell);
+      expect(script).toContain("hook");
+      expect(script).toContain("prune");
+      expect(script).toContain("diff");
+      expect(script).toContain("promote");
+      expect(script).toContain("private");
+      expect(script).toContain("library");
+    }
+  });
+
+  it("honors custom privateLibraryPath across add, search, info, and group commands", async () => {
+    const customPrivateDir = path.join(tmpHome, "custom-vault-skills");
+    const customSkillDir = path.join(customPrivateDir, "vault-skill");
+    await fs.mkdir(customSkillDir, { recursive: true });
+    await fs.writeFile(
+      path.join(customSkillDir, "SKILL.md"),
+      "---\nname: vault-skill\ndescription: Custom vault private skill\n---\n# Vault\n",
+      "utf8",
+    );
+
+    const config = createDefaultConfig();
+    config.libraryPath = libraryPath;
+    config.privateLibraryPath = customPrivateDir;
+    await saveConfig(config);
+
+    // add, group add, search, info all discover vault-skill from customPrivateDir
+    await runProjectAddCommand(["vault-skill"], { dir: projectDir });
+    const linkPath = path.join(getProjectAgentsSkillsDir(projectDir), "vault-skill");
+    expect((await fs.lstat(linkPath)).isSymbolicLink()).toBe(true);
+
+    await runGroupAddCommand("vip", ["vault-skill"]);
+    const idx = await loadLibraryIndex(libraryPath);
+    expect(idx.groups?.vip).toEqual(["vault-skill"]);
+
+    const logs: string[] = [];
+    const spy = vi.spyOn(console, "log").mockImplementation((...args: unknown[]) => {
+      logs.push(args.map(String).join(" "));
+    });
+    try {
+      await runSearchCommand("vault");
+      expect(logs.join("\n")).toContain("vault-skill");
+      expect(logs.join("\n")).toContain("private");
+
+      logs.length = 0;
+      await runInfoCommand("vault-skill");
+      expect(logs.join("\n")).toContain("vault-skill");
+      expect(logs.join("\n")).toContain("Custom vault private skill");
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

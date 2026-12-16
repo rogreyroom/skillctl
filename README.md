@@ -118,7 +118,7 @@ skillctl raycast use
 skillctl doctor --fix
 ```
 
-### Setting Up on a Second Machine (macOS / Linux / WSL)
+### Setting Up on a Second Machine (macOS / Linux / Windows / WSL)
 
 If your library (`~/dotfiles/agent-skills`) is a git repo:
 
@@ -131,7 +131,8 @@ skillctl global sync
 Then in any cloned project:
 
 ```bash
-skillctl sync   # restores skills from .skillctl.json / .skillctl.local.json
+skillctl sync --install-missing   # restores skills & installs missing public ones from recorded sources
+skillctl hook install             # optional: auto-run sync after git checkout / merge
 ```
 
 ## Personal vs. Repo-Committed Project Skills

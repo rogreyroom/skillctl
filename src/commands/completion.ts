@@ -1,6 +1,7 @@
 import pc from "picocolors";
 import { loadConfig } from "../config.js";
 import { listLibrarySkills, loadLibraryIndex } from "../library.js";
+import { getPrivateLibraryPath } from "../paths.js";
 
 const TOP_LEVEL_COMMANDS = [
   "setup",
@@ -10,6 +11,8 @@ const TOP_LEVEL_COMMANDS = [
   "rm",
   "sync",
   "prune",
+  "diff",
+  "promote",
   "list",
   "ls",
   "new",
@@ -37,7 +40,10 @@ export async function runInternalCompleteCommand(
   try {
     const config = await loadConfig();
     const index = await loadLibraryIndex(config.libraryPath);
-    const skills = await listLibrarySkills(config.libraryPath);
+    const skills = await listLibrarySkills(
+      config.libraryPath,
+      getPrivateLibraryPath(config),
+    );
     const skillNames = skills.map((s) => s.name);
     const groupNames = Object.keys(index.groups ?? {}).map((g) => `@${g}`);
 
@@ -76,6 +82,8 @@ _skillctl() {
     'rm:Remove skill(s) or @group from the current project'
     'sync:Rebuild project skill symlinks/copies'
     'prune:Remove deleted project directories from trackedProjects'
+    'diff:Compare copied (--copy) project skills against your library'
+    'promote:Push improvements from copied project skills back to library'
     'list:List library skills or project skills (-p)'
     'new:Scaffold a new kebab-case skill in the library'
     'edit:Open a skill SKILL.md in $EDITOR and validate'
@@ -107,7 +115,7 @@ _skillctl() {
       targets=(\${(f)"$(skillctl __complete targets 2>/dev/null)"})
       _describe 'skill or @group' targets
       ;;
-    edit|info|update)
+    edit|info|update|diff|promote)
       local -a skills
       skills=(\${(f)"$(skillctl __complete skills 2>/dev/null)"})
       _describe 'skill' skills
@@ -135,6 +143,20 @@ _skillctl() {
     hook)
       if (( CURRENT == 3 )); then
         _values 'subcommand' install uninstall status
+      fi
+      ;;
+    private)
+      if (( CURRENT == 3 )); then
+        _values 'subcommand' list add rm
+      elif [[ "\${words[3]}" == "add" || "\${words[3]}" == "rm" ]]; then
+        local -a skills
+        skills=(\${(f)"$(skillctl __complete skills 2>/dev/null)"})
+        _describe 'skill' skills
+      fi
+      ;;
+    library)
+      if (( CURRENT == 3 )); then
+        _values 'subcommand' sync export-plugin
       fi
       ;;
     group)
@@ -178,7 +200,7 @@ _skillctl_completions() {
       targets="$(skillctl __complete targets 2>/dev/null)"
       COMPREPLY=( $(compgen -W "$targets" -- "$cur") )
       ;;
-    edit|info|update)
+    edit|info|update|diff|promote)
       local skills
       skills="$(skillctl __complete skills 2>/dev/null)"
       COMPREPLY=( $(compgen -W "$skills" -- "$cur") )
@@ -206,6 +228,20 @@ _skillctl_completions() {
     hook)
       if [[ \${COMP_CWORD} -eq 2 ]]; then
         COMPREPLY=( $(compgen -W "install uninstall status" -- "$cur") )
+      fi
+      ;;
+    private)
+      if [[ \${COMP_CWORD} -eq 2 ]]; then
+        COMPREPLY=( $(compgen -W "list add rm" -- "$cur") )
+      else
+        local skills
+        skills="$(skillctl __complete skills 2>/dev/null)"
+        COMPREPLY=( $(compgen -W "$skills" -- "$cur") )
+      fi
+      ;;
+    library)
+      if [[ \${COMP_CWORD} -eq 2 ]]; then
+        COMPREPLY=( $(compgen -W "sync export-plugin" -- "$cur") )
       fi
       ;;
     group)
@@ -237,13 +273,16 @@ complete -F _skillctl_completions skillctl
 complete -c skillctl -f
 complete -c skillctl -n "__fish_use_subcommand" -a "${TOP_LEVEL_COMMANDS.join(" ")}"
 complete -c skillctl -n "__fish_seen_subcommand_from add rm" -a "(skillctl __complete targets 2>/dev/null)"
-complete -c skillctl -n "__fish_seen_subcommand_from edit info update" -a "(skillctl __complete skills 2>/dev/null)"
+complete -c skillctl -n "__fish_seen_subcommand_from edit info update diff promote" -a "(skillctl __complete skills 2>/dev/null)"
 complete -c skillctl -n "__fish_seen_subcommand_from global; and not __fish_seen_subcommand_from list add rm sync" -a "list add rm sync"
 complete -c skillctl -n "__fish_seen_subcommand_from global; and __fish_seen_subcommand_from add rm" -a "(skillctl __complete targets 2>/dev/null)"
 complete -c skillctl -n "__fish_seen_subcommand_from raycast; and not __fish_seen_subcommand_from use clear add rm status hook" -a "use clear add rm status hook"
 complete -c skillctl -n "__fish_seen_subcommand_from raycast; and __fish_seen_subcommand_from hook" -a "zsh bash fish"
 complete -c skillctl -n "__fish_seen_subcommand_from raycast; and __fish_seen_subcommand_from add rm" -a "(skillctl __complete targets 2>/dev/null)"
 complete -c skillctl -n "__fish_seen_subcommand_from hook; and not __fish_seen_subcommand_from install uninstall status" -a "install uninstall status"
+complete -c skillctl -n "__fish_seen_subcommand_from private; and not __fish_seen_subcommand_from list add rm" -a "list add rm"
+complete -c skillctl -n "__fish_seen_subcommand_from private; and __fish_seen_subcommand_from add rm" -a "(skillctl __complete skills 2>/dev/null)"
+complete -c skillctl -n "__fish_seen_subcommand_from library; and not __fish_seen_subcommand_from sync export-plugin" -a "sync export-plugin"
 complete -c skillctl -n "__fish_seen_subcommand_from group; and not __fish_seen_subcommand_from list add rm" -a "list add rm"
 complete -c skillctl -n "__fish_seen_subcommand_from group; and __fish_seen_subcommand_from add rm" -a "(skillctl __complete groups 2>/dev/null) (skillctl __complete skills 2>/dev/null)"
 complete -c skillctl -n "__fish_seen_subcommand_from completion" -a "zsh bash fish powershell"
@@ -271,6 +310,8 @@ Register-ArgumentCompleter -Native -CommandName skillctl -ScriptBlock {
       'edit'       { $candidates = @(skillctl __complete skills 2>$null) }
       'info'       { $candidates = @(skillctl __complete skills 2>$null) }
       'update'     { $candidates = @(skillctl __complete skills 2>$null) }
+      'diff'       { $candidates = @(skillctl __complete skills 2>$null) }
+      'promote'    { $candidates = @(skillctl __complete skills 2>$null) }
       'global'     { $candidates = if ($tokens.Count -le 3) { @('list','add','rm','sync') } else { @(skillctl __complete targets 2>$null) } }
       'raycast'    { $candidates = if ($tokens.Count -le 3) { @('use','clear','add','rm','status','hook') } elseif ($tokens[2] -eq 'hook') { @('zsh','bash','fish') } else { @(skillctl __complete targets 2>$null) } }
       'hook'       { $candidates = @('install','uninstall','status') }

@@ -870,6 +870,9 @@
       <span>T3 CODE</span><span class="sep">·</span>
       <span>CODEX</span><span class="sep">·</span>
       <span>CLAUDE CODE</span><span class="sep">·</span>
+      <span>WINDSURF</span><span class="sep">·</span>
+      <span>OPENCODE</span><span class="sep">·</span>
+      <span>GEMINI CLI</span><span class="sep">·</span>
       <span>RAYCAST</span>
     </div>
 
@@ -885,7 +888,7 @@
           </p>
           <div class="ascii-box">
             <div class="ascii-row"><span>SKILLCTL // CENTRAL SKILL OPS</span><b>v0.9.0 · MIT</b></div>
-            <div class="ascii-row"><span>TARGETS</span><span>.agents/ · .claude/ · .gemini/ · raycast</span></div>
+            <div class="ascii-row"><span>TARGETS</span><span>.agents/ · .claude/ · .gemini/ · + extraTargets</span></div>
             <div class="ascii-row"><span>SECURITY</span><b>PATH-SAFE · 0 VULNS</b></div>
             <div class="ascii-row"><span>NPM DOWNLOADS</span><a class="ascii-link" id="hero-downloads" href="#downloads">LOADING…</a></div>
           </div>
@@ -937,12 +940,12 @@
         </div>
         <div class="grid-3">
           <article class="card">
-            <div class="card-num">01 // AUTO-DETECT</div>
+            <div class="card-num">01 // AUTO-DETECT &amp; MONOREPOS</div>
             <h3>Reads your project stack</h3>
             <p>
-              Parses <code>package.json</code>, <code>composer.json</code>, <code>pyproject.toml</code>,
-              <code>Cargo.toml</code>, and config globs like <code>nuxt.config.*</code> against
-              <code>index.yaml</code> without touching <code>SKILL.md</code>.
+              Scans <code>package.json</code>, <code>composer.json</code>, <code>pyproject.toml</code>,
+              <code>Cargo.toml</code>, config globs, and monorepo workspaces (<code>pnpm-workspace.yaml</code>,
+              <code>workspaces</code>). Commands auto-resolve the project root from any subdirectory.
             </p>
           </article>
           <article class="card">
@@ -959,32 +962,31 @@
             <h3>Project skills inside Raycast</h3>
             <p>
               Uses <code>~/.config/raycast/skills</code> exclusively for Raycast so you can switch active
-              projects or pin extras without duplicating skills in Cursor or VS Code.
+              projects manually or automatically on <code>cd</code> via <code>skillctl raycast hook zsh|bash|fish</code>.
             </p>
           </article>
           <article class="card">
-            <div class="card-num">04 // CAPTURE</div>
-            <h3>Save unknown repo skills</h3>
+            <div class="card-num">04 // CAPTURE &amp; PRIVATE</div>
+            <h3>Safe repo &amp; paid skills</h3>
             <p>
-              During <code>skillctl init</code>, discovers unmanaged skills in <code>.agents/</code>,
-              <code>.claude/</code>, and <code>.cursor/</code> so you can import them into your library and
-              choose whether they stay in the repo.
+              Captures unmanaged repo skills during <code>init</code>, isolates paid/tokenized npm installs in
+              git-ignored <code>private-skills/</code>, and lets licensed teammates opt in via <code>--private-ref</code>.
             </p>
           </article>
           <article class="card">
-            <div class="card-num">05 // WORKTREES &amp; GROUPS</div>
+            <div class="card-num">05 // HOOKS &amp; GROUPS</div>
             <h3>Built for daily speed</h3>
             <p>
-              Bundle skills into <code>@nuxt</code> or <code>@ui</code> groups with <code>skillctl group</code>,
-              auto-inherit local manifests in fresh git worktrees, and tab-complete in zsh, bash, or fish.
+              Bundle skills into <code>@group</code>s, auto-sync on <code>git checkout</code>/<code>merge</code> via
+              <code>skillctl hook install</code>, inherit local manifests in worktrees, and tab-complete in zsh, bash, fish, or PowerShell.
             </p>
           </article>
           <article class="card">
-            <div class="card-num">06 // HARDENED</div>
-            <h3>Doctor &amp; security checks</h3>
+            <div class="card-num">06 // HARDENED CI</div>
+            <h3>Doctor, prune &amp; security</h3>
             <p>
-              Validates Raycast kebab-case rules, detects copy drift via SHA-256 hash, cleans legacy
-              <code>~/.cursor/skills</code> duplicates, blocks path traversal, and strips untrusted symlinks.
+              Audit all tracked repos with <code>doctor --all</code>, enforce zero-drift in CI with <code>--strict</code>,
+              clean deleted projects via <code>prune</code>, block path traversal, and prevent token or private-skill leaks.
             </p>
           </article>
         </div>
@@ -1002,7 +1004,7 @@
               <code>skillctl setup</code>
               <button class="copy-sm" data-copy="skillctl setup">COPY</button>
             </div>
-            <p>Configure your dotfiles library path, enable Antigravity / Claude Code targets, and migrate existing skills.</p>
+            <p>Configure your dotfiles library path, auto-detect installed agents &amp; <code>extraTargets</code>, and migrate existing skills.</p>
           </div>
           <div class="step">
             <div class="card-num">STEP 02</div>
@@ -1047,7 +1049,7 @@
             placeholder="Filter commands (e.g. raycast, group, doctor)..."
             aria-label="Filter CLI commands"
           />
-          <span class="section-kicker" id="cmd-count">17 COMMANDS</span>
+          <span class="section-kicker" id="cmd-count">23 COMMANDS</span>
         </div>
         <table class="cmd-table">
           <thead>

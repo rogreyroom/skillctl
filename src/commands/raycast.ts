@@ -11,7 +11,11 @@ import {
   loadLibraryIndex,
 } from "../library.js";
 import { syncRaycast } from "../linker.js";
-import { getRaycastSkillsDir, resolveProjectDir } from "../paths.js";
+import {
+  getPrivateLibraryPath,
+  getRaycastSkillsDir,
+  resolveProjectDir,
+} from "../paths.js";
 import { renderCard } from "../ui.js";
 
 export async function runRaycastUseCommand(
@@ -76,7 +80,10 @@ export async function runRaycastAddCommand(
 ): Promise<void> {
   const config = await loadConfig();
   const index = await loadLibraryIndex(config.libraryPath);
-  const librarySkills = await listLibrarySkills(config.libraryPath);
+  const librarySkills = await listLibrarySkills(
+    config.libraryPath,
+    getPrivateLibraryPath(config),
+  );
   const available = new Set(librarySkills.map((s) => s.name));
   const globalSet = new Set(index.global);
 

@@ -7,6 +7,7 @@ import {
   loadLibraryIndex,
   saveLibraryIndex,
 } from "../library.js";
+import { getPrivateLibraryPath } from "../paths.js";
 import {
   badge,
   icons,
@@ -59,7 +60,10 @@ export async function runGroupAddCommand(
 
   const config = await loadConfig();
   const index = await loadLibraryIndex(config.libraryPath);
-  const librarySkills = await listLibrarySkills(config.libraryPath);
+  const librarySkills = await listLibrarySkills(
+    config.libraryPath,
+    getPrivateLibraryPath(config),
+  );
   const available = new Set(librarySkills.map((s) => s.name));
   const currentMembers = new Set(index.groups?.[groupName] ?? []);
 
