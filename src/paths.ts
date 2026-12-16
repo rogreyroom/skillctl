@@ -1,5 +1,15 @@
+import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+
+async function exists(p: string): Promise<boolean> {
+  try {
+    await fs.lstat(p);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 export function getHomeDir(): string {
   return process.env.SKILLCTL_HOME || os.homedir();
@@ -114,4 +124,49 @@ export function resolveSafeChildPath(baseDir: string, childName: string): string
     );
   }
   return resolvedChild;
+}
+
+/**
+ * Resolve the target project directory for project-scoped commands.
+ * - If `explicitDir` is given, returns `path.resolve(explicitDir)`.
+ * - Otherwise walks upward from `cwd` (stopping at `getHomeDir()` or filesystem root):
+ *   1. Returns the nearest directory containing `.skillctl.json` or `.skillctl.local.json`.
+ *   2. Otherwise returns the nearest directory containing `.git` (excluding `getHomeDir()` itself).
+ *   3. Otherwise falls back to `cwd`.
+ */
+export async function resolveProjectDir(
+  explicitDir?: string,
+  cwd: string = process.cwd(),
+): Promise<string> {
+  if (explicitDir) {
+    return path.resolve(explicitDir);
+  }
+
+  const startDir = path.resolve(cwd);
+  const homeDir = path.resolve(getHomeDir());
+  let current = startDir;
+  let nearestGitRoot: string | null = null;
+
+  while (true) {
+    const isHome = current === homeDir;
+
+    if (
+      (await exists(getProjectManifestPath(current))) ||
+      (await exists(getProjectLocalManifestPath(current)))
+    ) {
+      return current;
+    }
+
+    if (!isHome && !nearestGitRoot && (await exists(path.join(current, ".git")))) {
+      nearestGitRoot = current;
+    }
+
+    const parent = path.dirname(current);
+    if (isHome || parent === current) {
+      break;
+    }
+    current = parent;
+  }
+
+  return nearestGitRoot ?? startDir;
 }

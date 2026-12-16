@@ -11,13 +11,13 @@ import {
   loadLibraryIndex,
 } from "../library.js";
 import { syncRaycast } from "../linker.js";
-import { getRaycastSkillsDir } from "../paths.js";
+import { getRaycastSkillsDir, resolveProjectDir } from "../paths.js";
 import { renderCard } from "../ui.js";
 
 export async function runRaycastUseCommand(
   projectArg?: string,
 ): Promise<void> {
-  const projectDir = path.resolve(projectArg ?? process.cwd());
+  const projectDir = await resolveProjectDir(projectArg);
   const { merged: manifest } = await loadMergedProjectManifest(projectDir);
   if (!manifest) {
     console.error(

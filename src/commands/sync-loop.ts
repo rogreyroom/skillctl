@@ -14,6 +14,7 @@ import {
   getLibrarySkillsDir,
   getProjectAgentsSkillsDir,
   isSafeSkillSegment,
+  resolveProjectDir,
   resolveSafeChildPath,
 } from "../paths.js";
 import { badge, icons, sectionHeader } from "../ui.js";
@@ -44,7 +45,7 @@ export async function runDiffCommand(
   skillName?: string,
   options: { dir?: string } = {},
 ): Promise<void> {
-  const projectDir = path.resolve(options.dir ?? process.cwd());
+  const projectDir = await resolveProjectDir(options.dir);
   const config = await loadConfig();
   const existing = await loadMergedProjectManifest(projectDir);
 
@@ -122,7 +123,7 @@ export async function runPromoteCommand(
   skillName?: string,
   options: { dir?: string } = {},
 ): Promise<void> {
-  const projectDir = path.resolve(options.dir ?? process.cwd());
+  const projectDir = await resolveProjectDir(options.dir);
   const config = await loadConfig();
   const existing = await loadMergedProjectManifest(projectDir);
 

@@ -49,7 +49,10 @@ import {
   saveProjectLocalManifest,
   saveProjectManifest,
 } from "../src/config.js";
-import { detectProjectSkills } from "../src/detect.js";
+import {
+  detectProjectSkills,
+  discoverWorkspaceDirs,
+} from "../src/detect.js";
 import { runDoctor } from "../src/doctor.js";
 import {
   findGlobalDuplicates,
@@ -82,6 +85,7 @@ import {
   getProjectAgentsSkillsDir,
   getProjectClaudeSkillsDir,
   getRaycastSkillsDir,
+  resolveProjectDir,
 } from "../src/paths.js";
 
 async function writeSkill(
@@ -1548,5 +1552,67 @@ describe("skillctl core", () => {
     const pwsh = generateCompletionScript("powershell");
     expect(pwsh).toContain("Register-ArgumentCompleter");
     expect(pwsh).toContain("'private'");
+  });
+
+  it("detects skills across monorepo workspaces and resolves project root from subdirectories", async () => {
+    const monoRoot = path.join(tmpHome, "mono-repo");
+    const webApp = path.join(monoRoot, "apps", "web");
+    const ignoredApp = path.join(monoRoot, "apps", "ignored");
+    const dbPkg = path.join(monoRoot, "packages", "db");
+    const nestedDir = path.join(webApp, "src", "components");
+
+    await fs.mkdir(path.join(monoRoot, ".git"), { recursive: true });
+    await fs.mkdir(nestedDir, { recursive: true });
+    await fs.mkdir(ignoredApp, { recursive: true });
+    await fs.mkdir(dbPkg, { recursive: true });
+
+    await fs.writeFile(
+      path.join(monoRoot, "pnpm-workspace.yaml"),
+      "packages:\n  - 'apps/*'\n  - '!apps/ignored'\n  - 'packages/*'\n",
+      "utf8",
+    );
+    await fs.writeFile(
+      path.join(webApp, "package.json"),
+      JSON.stringify({ name: "web", dependencies: { nuxt: "^3.0.0" } }),
+      "utf8",
+    );
+    await fs.writeFile(path.join(webApp, "nuxt.config.ts"), "export default {};\n", "utf8");
+    await fs.writeFile(
+      path.join(ignoredApp, "package.json"),
+      JSON.stringify({ name: "ignored", dependencies: { svelte: "^5.0.0" } }),
+      "utf8",
+    );
+    await fs.writeFile(
+      path.join(dbPkg, "package.json"),
+      JSON.stringify({ name: "db", dependencies: { "drizzle-orm": "^0.30.0" } }),
+      "utf8",
+    );
+
+    const workspaces = await discoverWorkspaceDirs(monoRoot);
+    expect(workspaces).toEqual([webApp, dbPkg].sort());
+
+    const index = await loadLibraryIndex(libraryPath);
+    index.skills = {
+      nuxt: { match: { deps: ["nuxt"], files: ["nuxt.config.*"] } },
+      drizzle: { match: { deps: ["drizzle-orm"] } },
+      svelte: { match: { deps: ["svelte"] } },
+    };
+    const available = new Set(["nuxt", "drizzle", "svelte"]);
+    const matches = await detectProjectSkills(monoRoot, index, available);
+    expect(matches.map((m) => m.skill)).toEqual(["drizzle", "nuxt"]);
+    expect(matches.find((m) => m.skill === "nuxt")?.reasons).toEqual([
+      'dep "nuxt"',
+      'file "nuxt.config.ts"',
+    ]);
+
+    // resolveProjectDir walks up to .git root when no manifest exists yet
+    expect(await resolveProjectDir(undefined, nestedDir)).toBe(monoRoot);
+
+    // Once a manifest exists at monoRoot (or a sub-package), nearest manifest wins
+    await saveProjectManifest(monoRoot, { skills: { nuxt: { mode: "copy" } }, claude: true });
+    expect(await resolveProjectDir(undefined, nestedDir)).toBe(monoRoot);
+
+    // Explicit --dir always overrides upward search
+    expect(await resolveProjectDir(webApp, nestedDir)).toBe(webApp);
   });
 });

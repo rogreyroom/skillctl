@@ -1,5 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
+import YAML from "yaml";
 import { isSafeSkillSegment } from "./paths.js";
 import type { DetectionMatch, LibraryIndex } from "./types.js";
 
@@ -9,13 +10,20 @@ export interface PackageBundledSkill {
   sourcePath: string;
 }
 
-export async function discoverPackageSkills(
-  projectDir: string,
-): Promise<PackageBundledSkill[]> {
-  const pkg = await readJsonSafe(path.join(projectDir, "package.json"));
-  if (!pkg) return [];
+const SKIP_DIRS = new Set([
+  "node_modules",
+  ".git",
+  ".agents",
+  ".claude",
+  ".cursor",
+  ".next",
+  ".nuxt",
+  ".output",
+  "dist",
+  "build",
+]);
 
-  const depNames = new Set<string>();
+function extractPackageDeps(pkg: Record<string, unknown>, target: Set<string>): void {
   for (const field of [
     "dependencies",
     "devDependencies",
@@ -25,45 +33,214 @@ export async function discoverPackageSkills(
     const group = pkg[field];
     if (group && typeof group === "object") {
       for (const dep of Object.keys(group as Record<string, unknown>)) {
-        depNames.add(dep);
+        target.add(dep);
+      }
+    }
+  }
+}
+
+async function expandWorkspacePattern(
+  baseDir: string,
+  segments: string[],
+  out: Set<string>,
+  depth = 0,
+): Promise<void> {
+  if (depth > 3) return;
+  if (segments.length === 0) {
+    try {
+      const stat = await fs.stat(baseDir);
+      if (stat.isDirectory()) {
+        out.add(path.resolve(baseDir));
+      }
+    } catch {
+      // ignore missing path
+    }
+    return;
+  }
+
+  const [head, ...rest] = segments;
+  if (!head || head === ".") {
+    await expandWorkspacePattern(baseDir, rest, out, depth);
+    return;
+  }
+  if (head === "..") {
+    return;
+  }
+
+  if (head === "**") {
+    // Match zero levels and one/two nested levels
+    await expandWorkspacePattern(baseDir, rest, out, depth + 1);
+    let entries;
+    try {
+      entries = await fs.readdir(baseDir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue;
+      if (entry.name.startsWith(".") || SKIP_DIRS.has(entry.name)) continue;
+      const nextDir = path.join(baseDir, entry.name);
+      await expandWorkspacePattern(nextDir, rest, out, depth + 1);
+      await expandWorkspacePattern(nextDir, segments, out, depth + 1);
+    }
+    return;
+  }
+
+  if (!head.includes("*")) {
+    await expandWorkspacePattern(path.join(baseDir, head), rest, out, depth + 1);
+    return;
+  }
+
+  let entries;
+  try {
+    entries = await fs.readdir(baseDir, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue;
+    if (entry.name.startsWith(".") || SKIP_DIRS.has(entry.name)) continue;
+    if (fileMatchesPattern(entry.name, head)) {
+      await expandWorkspacePattern(
+        path.join(baseDir, entry.name),
+        rest,
+        out,
+        depth + 1,
+      );
+    }
+  }
+}
+
+/**
+ * Discover monorepo workspace directories from pnpm-workspace.yaml and
+ * package.json#workspaces (array or { packages: [...] }).
+ */
+export async function discoverWorkspaceDirs(
+  projectDir: string,
+): Promise<string[]> {
+  const rootDir = path.resolve(projectDir);
+  const rawPatterns: string[] = [];
+
+  // 1. pnpm-workspace.yaml
+  try {
+    const raw = await fs.readFile(
+      path.join(rootDir, "pnpm-workspace.yaml"),
+      "utf8",
+    );
+    const parsed = YAML.parse(raw) as { packages?: unknown } | null;
+    if (parsed && Array.isArray(parsed.packages)) {
+      for (const item of parsed.packages) {
+        if (typeof item === "string" && item.trim()) {
+          rawPatterns.push(item.trim());
+        }
+      }
+    }
+  } catch {
+    // no pnpm-workspace.yaml or unreadable
+  }
+
+  // 2. package.json#workspaces
+  const pkg = await readJsonSafe(path.join(rootDir, "package.json"));
+  if (pkg?.workspaces) {
+    const ws = pkg.workspaces;
+    const list = Array.isArray(ws)
+      ? ws
+      : typeof ws === "object" &&
+          ws !== null &&
+          Array.isArray((ws as { packages?: unknown }).packages)
+        ? (ws as { packages: unknown[] }).packages
+        : [];
+    for (const item of list) {
+      if (typeof item === "string" && item.trim()) {
+        rawPatterns.push(item.trim());
       }
     }
   }
 
-  const found = new Map<string, PackageBundledSkill>();
-  const nodeModulesDir = path.join(projectDir, "node_modules");
+  if (rawPatterns.length === 0) return [];
 
-  for (const dep of [...depNames].sort()) {
-    const pkgRoot = path.join(nodeModulesDir, ...dep.split("/"));
-    const candidateRoots = [
-      path.join(pkgRoot, "skills"),
-      path.join(pkgRoot, ".agents", "skills"),
+  const included = new Set<string>();
+  const excluded = new Set<string>();
+
+  for (const rawPattern of rawPatterns) {
+    const isNegated = rawPattern.startsWith("!");
+    const cleaned = (isNegated ? rawPattern.slice(1) : rawPattern)
+      .replace(/\\/g, "/")
+      .replace(/^\.\//, "")
+      .replace(/\/+$/, "");
+    if (!cleaned) continue;
+    const segments = cleaned.split("/").filter(Boolean);
+    await expandWorkspacePattern(
+      rootDir,
+      segments,
+      isNegated ? excluded : included,
+    );
+  }
+
+  const results: string[] = [];
+  for (const dir of included) {
+    if (dir === rootDir) continue;
+    if (!dir.startsWith(rootDir + path.sep)) continue;
+    if (excluded.has(dir)) continue;
+    results.push(dir);
+  }
+
+  return results.sort();
+}
+
+export async function discoverPackageSkills(
+  projectDir: string,
+): Promise<PackageBundledSkill[]> {
+  const workspaceDirs = await discoverWorkspaceDirs(projectDir);
+  const dirsToCheck = [projectDir, ...workspaceDirs];
+  const found = new Map<string, PackageBundledSkill>();
+
+  for (const dir of dirsToCheck) {
+    const pkg = await readJsonSafe(path.join(dir, "package.json"));
+    if (!pkg) continue;
+
+    const depNames = new Set<string>();
+    extractPackageDeps(pkg, depNames);
+
+    const nodeModulesRoots = [
+      path.join(dir, "node_modules"),
+      ...(dir !== projectDir ? [path.join(projectDir, "node_modules")] : []),
     ];
 
-    for (const root of candidateRoots) {
-      let entries;
-      try {
-        entries = await fs.readdir(root, { withFileTypes: true });
-      } catch {
-        continue;
-      }
+    for (const dep of [...depNames].sort()) {
+      for (const nodeModulesDir of nodeModulesRoots) {
+        const pkgRoot = path.join(nodeModulesDir, ...dep.split("/"));
+        const candidateRoots = [
+          path.join(pkgRoot, "skills"),
+          path.join(pkgRoot, ".agents", "skills"),
+        ];
 
-      for (const entry of entries) {
-        if (!isSafeSkillSegment(entry.name)) continue;
-        const skillDir = path.join(root, entry.name);
-        try {
-          const stat = await fs.stat(skillDir);
-          if (!stat.isDirectory()) continue;
-          await fs.access(path.join(skillDir, "SKILL.md"));
-        } catch {
-          continue;
-        }
-        if (!found.has(entry.name)) {
-          found.set(entry.name, {
-            name: entry.name,
-            packageName: dep,
-            sourcePath: skillDir,
-          });
+        for (const root of candidateRoots) {
+          let entries;
+          try {
+            entries = await fs.readdir(root, { withFileTypes: true });
+          } catch {
+            continue;
+          }
+
+          for (const entry of entries) {
+            if (!isSafeSkillSegment(entry.name)) continue;
+            const skillDir = path.join(root, entry.name);
+            try {
+              const stat = await fs.stat(skillDir);
+              if (!stat.isDirectory()) continue;
+              await fs.access(path.join(skillDir, "SKILL.md"));
+            } catch {
+              continue;
+            }
+            if (!found.has(entry.name)) {
+              found.set(entry.name, {
+                name: entry.name,
+                packageName: dep,
+                sourcePath: skillDir,
+              });
+            }
+          }
         }
       }
     }
@@ -75,6 +252,7 @@ export async function discoverPackageSkills(
 export interface ProjectFacts {
   deps: Set<string>;
   files: Set<string>;
+  workspaces: string[];
 }
 
 async function readJsonSafe(
@@ -88,42 +266,30 @@ async function readJsonSafe(
   }
 }
 
-export async function scanProjectFacts(
-  projectDir: string,
-): Promise<ProjectFacts> {
-  const deps = new Set<string>();
-  const files = new Set<string>();
-
-  // Top-level files & directories
+async function scanSingleDirFacts(
+  dir: string,
+  deps: Set<string>,
+  files: Set<string>,
+): Promise<void> {
+  const localFiles = new Set<string>();
   try {
-    const entries = await fs.readdir(projectDir, { withFileTypes: true });
+    const entries = await fs.readdir(dir, { withFileTypes: true });
     for (const entry of entries) {
       files.add(entry.name);
+      localFiles.add(entry.name);
     }
   } catch {
-    return { deps, files };
+    return;
   }
 
   // package.json dependencies
-  const pkg = await readJsonSafe(path.join(projectDir, "package.json"));
+  const pkg = await readJsonSafe(path.join(dir, "package.json"));
   if (pkg) {
-    for (const field of [
-      "dependencies",
-      "devDependencies",
-      "peerDependencies",
-      "optionalDependencies",
-    ]) {
-      const group = pkg[field];
-      if (group && typeof group === "object") {
-        for (const dep of Object.keys(group as Record<string, unknown>)) {
-          deps.add(dep);
-        }
-      }
-    }
+    extractPackageDeps(pkg, deps);
   }
 
   // composer.json dependencies (PHP / Laravel)
-  const composer = await readJsonSafe(path.join(projectDir, "composer.json"));
+  const composer = await readJsonSafe(path.join(dir, "composer.json"));
   if (composer) {
     for (const field of ["require", "require-dev"]) {
       const group = composer[field];
@@ -136,12 +302,9 @@ export async function scanProjectFacts(
   }
 
   // pyproject.toml (best-effort package name extraction)
-  if (files.has("pyproject.toml")) {
+  if (localFiles.has("pyproject.toml")) {
     try {
-      const raw = await fs.readFile(
-        path.join(projectDir, "pyproject.toml"),
-        "utf8",
-      );
+      const raw = await fs.readFile(path.join(dir, "pyproject.toml"), "utf8");
       const matches = raw.matchAll(/["']([a-zA-Z0-9_.-]+)(?:[><=!~;[\s"'])/g);
       for (const m of matches) {
         if (m[1]) deps.add(m[1].toLowerCase());
@@ -152,9 +315,9 @@ export async function scanProjectFacts(
   }
 
   // Cargo.toml (best-effort crate name extraction)
-  if (files.has("Cargo.toml")) {
+  if (localFiles.has("Cargo.toml")) {
     try {
-      const raw = await fs.readFile(path.join(projectDir, "Cargo.toml"), "utf8");
+      const raw = await fs.readFile(path.join(dir, "Cargo.toml"), "utf8");
       let inDeps = false;
       for (const line of raw.split(/\r?\n/)) {
         const trimmed = line.trim();
@@ -173,8 +336,21 @@ export async function scanProjectFacts(
       // ignore
     }
   }
+}
 
-  return { deps, files };
+export async function scanProjectFacts(
+  projectDir: string,
+): Promise<ProjectFacts> {
+  const deps = new Set<string>();
+  const files = new Set<string>();
+
+  await scanSingleDirFacts(projectDir, deps, files);
+  const workspaces = await discoverWorkspaceDirs(projectDir);
+  for (const wsDir of workspaces) {
+    await scanSingleDirFacts(wsDir, deps, files);
+  }
+
+  return { deps, files, workspaces };
 }
 
 function fileMatchesPattern(fileName: string, pattern: string): boolean {
@@ -188,18 +364,21 @@ function fileMatchesPattern(fileName: string, pattern: string): boolean {
 }
 
 async function projectHasFilePattern(
-  projectDir: string,
+  searchDirs: string[],
   topLevelFiles: Set<string>,
   pattern: string,
 ): Promise<string | null> {
   // Nested path like .github/workflows or src/app.vue
   if (pattern.includes("/")) {
-    try {
-      await fs.access(path.join(projectDir, pattern));
-      return pattern;
-    } catch {
-      return null;
+    for (const dir of searchDirs) {
+      try {
+        await fs.access(path.join(dir, pattern));
+        return pattern;
+      } catch {
+        continue;
+      }
     }
+    return null;
   }
 
   for (const file of topLevelFiles) {
@@ -216,6 +395,7 @@ export async function detectProjectSkills(
   availableSkillNames: Set<string>,
 ): Promise<DetectionMatch[]> {
   const facts = await scanProjectFacts(projectDir);
+  const searchDirs = [projectDir, ...facts.workspaces];
   const matches: DetectionMatch[] = [];
 
   for (const [skillName, entry] of Object.entries(index.skills)) {
@@ -233,7 +413,7 @@ export async function detectProjectSkills(
 
     for (const filePattern of rule.files ?? []) {
       const matched = await projectHasFilePattern(
-        projectDir,
+        searchDirs,
         facts.files,
         filePattern,
       );

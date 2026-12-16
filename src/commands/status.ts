@@ -10,14 +10,14 @@ import {
   RECOMMENDED_MAX_GLOBAL_SKILLS,
 } from "../library.js";
 import { resolveGitInfo } from "../linker.js";
-import { getPrivateLibraryPath } from "../paths.js";
+import { getPrivateLibraryPath, resolveProjectDir } from "../paths.js";
 import { badge, renderCard } from "../ui.js";
 
 export async function runStatusCommand(options: {
   dir?: string;
   json?: boolean;
 }): Promise<void> {
-  const projectDir = path.resolve(options.dir ?? process.cwd());
+  const projectDir = await resolveProjectDir(options.dir);
   const config = await loadConfig();
   const privateLibraryPath = getPrivateLibraryPath(config);
   const index = await loadLibraryIndex(config.libraryPath);

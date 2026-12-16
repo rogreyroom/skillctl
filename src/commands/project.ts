@@ -27,6 +27,7 @@ import {
   getProjectAgentsSkillsDir,
   getProjectLocalManifestPath,
   getProjectManifestPath,
+  resolveProjectDir,
 } from "../paths.js";
 import type { InstallMode, ProjectManifest } from "../types.js";
 import {
@@ -48,7 +49,7 @@ export async function runProjectAddCommand(
   skillNames: string[],
   options: AddOptions,
 ): Promise<void> {
-  const projectDir = path.resolve(options.dir ?? process.cwd());
+  const projectDir = await resolveProjectDir(options.dir);
   const config = await loadConfig();
   const index = await loadLibraryIndex(config.libraryPath);
   const librarySkills = await listLibrarySkills(config.libraryPath);
@@ -214,7 +215,7 @@ export async function runProjectRmCommand(
   skillNames: string[],
   options: { dir?: string },
 ): Promise<void> {
-  const projectDir = path.resolve(options.dir ?? process.cwd());
+  const projectDir = await resolveProjectDir(options.dir);
   const config = await loadConfig();
   const existing = await loadMergedProjectManifest(projectDir);
 
@@ -328,7 +329,7 @@ export async function runProjectSyncCommand(options: {
     return;
   }
 
-  const projectDir = path.resolve(options.dir ?? process.cwd());
+  const projectDir = await resolveProjectDir(options.dir);
   let existing = await loadMergedProjectManifest(projectDir);
 
   // If running in a linked git worktree without .skillctl.local.json, inherit it from the main worktree
@@ -394,7 +395,7 @@ export async function runListCommand(options: {
   private?: boolean;
   json?: boolean;
 }): Promise<void> {
-  const projectDir = path.resolve(options.dir ?? process.cwd());
+  const projectDir = await resolveProjectDir(options.dir);
   const config = await loadConfig();
   const privateLibraryPath = getPrivateLibraryPath(config);
   const index = await loadLibraryIndex(config.libraryPath);

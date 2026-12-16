@@ -1,7 +1,7 @@
-import path from "node:path";
 import pc from "picocolors";
 import { loadConfig } from "../config.js";
 import { runDoctor } from "../doctor.js";
+import { resolveProjectDir } from "../paths.js";
 import { badge, icons, sanitizeTerminalText, sectionHeader } from "../ui.js";
 
 export async function runDoctorCommand(options: {
@@ -9,7 +9,7 @@ export async function runDoctorCommand(options: {
   dir?: string;
   json?: boolean;
 }): Promise<void> {
-  const projectDir = path.resolve(options.dir ?? process.cwd());
+  const projectDir = await resolveProjectDir(options.dir);
   const config = await loadConfig();
   const issues = await runDoctor(config, projectDir);
 
