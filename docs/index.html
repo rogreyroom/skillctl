@@ -1163,14 +1163,14 @@
 │ Library         ~/dotfiles/agent-skills (23 skills)        │
 │ Targets         ~/.agents/skills, ~/.gemini/config/skills  │
 │ Global          find-skills, grill-me, planning-assistant  │
-│ Project         farm24-app (/Users/robert/farm24-app)      │
+│ Project         acme-app (~/code/personal/acme-app)        │
 │ Project skills  2 repo · 4 local · 0 unmanaged             │
-│ Raycast         active: farm24-app · pinned: 1             │
+│ Raycast         active: acme-app · pinned: 1               │
 ╰────────────────────────────────────────────────────────────╯`
       },
       init: {
         cmd: "skillctl init",
-        out: `◆ skillctl init — farm24-app
+        out: `◆ skillctl init — acme-app
 │
 ├─ Detected matching skills:
 │  • vitest               (dep "vitest")
@@ -1183,7 +1183,7 @@
       },
       list: {
         cmd: "skillctl list --project",
-        out: `◆ Project: farm24-app /Users/robert/farm24-app
+        out: `◆ Project: acme-app ~/code/personal/acme-app
   • drizzle-migration-review  repo:copy   Drizzle + SQLite…
   • nuxt-api-development      local:link  Nuxt API handlers…
   • vitest                    local:link  Vitest unit tests…
@@ -1194,7 +1194,7 @@
       },
       doctor: {
         cmd: "skillctl doctor --fix",
-        out: `◆ skillctl doctor /Users/robert/farm24-app
+        out: `◆ skillctl doctor ~/code/personal/acme-app
   FIXED  [global]  Legacy skill in ~/.cursor/skills/
   FIXED  [project] Copied skill drifted (synced to library)
   FIXED  [raycast] Removed duplicate (already global)
@@ -1203,7 +1203,7 @@
       },
       raycast: {
         cmd: "skillctl raycast use",
-        out: `✓ Raycast active project set to farm24-app
+        out: `✓ Raycast active project set to acme-app
   Linked in ~/.config/raycast/skills:
     • drizzle-migration-review
     • nuxt-api-development

@@ -1320,7 +1320,7 @@ describe("skillctl core", () => {
 
     await runLibraryExportPluginCommand({
       name: "my-team-skills",
-      owner: "Robert",
+      owner: "Acme",
       version: "1.2.0",
     });
 
@@ -1335,7 +1335,7 @@ describe("skillctl core", () => {
     );
 
     expect(marketplace.name).toBe("my-team-skills");
-    expect(marketplace.owner.name).toBe("Robert");
+    expect(marketplace.owner.name).toBe("Acme");
     expect(marketplace.metadata.version).toBe("1.2.0");
     expect(marketplace.plugins.map((p: { name: string }) => p.name)).toEqual([
       "my-team-skills",
