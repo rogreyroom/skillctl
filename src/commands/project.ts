@@ -268,7 +268,12 @@ export async function runProjectRmCommand(
       found = true;
     }
     if (found) {
-      await removeProjectSkillFiles(projectDir, name, useClaude);
+      await removeProjectSkillFiles(
+        projectDir,
+        name,
+        useClaude,
+        config.extraTargets?.project,
+      );
       removed.push(name);
     }
   }

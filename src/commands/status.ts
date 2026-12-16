@@ -57,6 +57,8 @@ export async function runStatusCommand(options: {
         agents: true,
         claude: config.agents.claude,
         antigravity: config.agents.antigravity,
+        extraGlobal: config.extraTargets?.global ?? [],
+        extraProject: config.extraTargets?.project ?? [],
       },
       global: index.global,
       globalContextBudget: {
@@ -83,6 +85,9 @@ export async function runStatusCommand(options: {
   if (config.agents.claude) enabledTargets.push(pc.cyan("~/.claude/skills"));
   if (config.agents.antigravity)
     enabledTargets.push(pc.cyan("~/.gemini/config/skills"));
+  for (const extra of config.extraTargets?.global ?? []) {
+    enabledTargets.push(pc.cyan(extra));
+  }
 
   const projectValue =
     `${pc.bold(path.basename(projectDir))} ${pc.dim(`(${projectDir})`)}` +
@@ -120,6 +125,14 @@ export async function runStatusCommand(options: {
       ? [["Private", `${pc.yellow(privateLibraryPath)} ${pc.dim("(git-ignored)")}`] as [string, string]]
       : []),
     ["Targets", enabledTargets.join(pc.dim(", "))],
+    ...(config.extraTargets?.project?.length
+      ? [
+          [
+            "Extra project",
+            config.extraTargets.project.map((t) => pc.cyan(t)).join(pc.dim(", ")),
+          ] as [string, string],
+        ]
+      : []),
     [
       "Global",
       index.global.length > 0

@@ -1,6 +1,11 @@
 export type InstallMode = "link" | "copy";
 export type GitIgnoreTarget = "exclude" | "gitignore" | "none";
 
+export interface ExtraTargetsConfig {
+  global?: string[];
+  project?: string[];
+}
+
 export interface AppConfig {
   libraryPath: string;
   privateLibraryPath?: string;
@@ -8,6 +13,7 @@ export interface AppConfig {
     claude: boolean;
     antigravity: boolean;
   };
+  extraTargets?: ExtraTargetsConfig;
   raycast: {
     activeProject?: string;
     pinned: string[];

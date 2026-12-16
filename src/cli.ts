@@ -30,11 +30,24 @@ program
   .command("setup")
   .description("Configure central library path, agent targets, and migrate existing skills")
   .option("--library <path>", "Central skill library path")
+  .option("--private-library <path>", "Custom private skills directory path")
   .option("--claude", "Enable Claude Code (~/.claude/skills & .claude/skills)")
   .option("--no-claude", "Disable Claude Code sync")
   .option("--antigravity", "Enable Antigravity global skills (~/.gemini/config/skills)")
   .option("--no-antigravity", "Disable Antigravity global sync")
-  .option("-y, --yes", "Run non-interactively with defaults")
+  .option(
+    "--extra-global <path>",
+    "Additional global skills target directory (repeatable, e.g. ~/.codeium/windsurf/skills)",
+    (val: string, prev: string[]) => [...prev, val],
+    [] as string[],
+  )
+  .option(
+    "--extra-project <relPath>",
+    "Additional relative project skills target directory (repeatable, e.g. .windsurf/skills)",
+    (val: string, prev: string[]) => [...prev, val],
+    [] as string[],
+  )
+  .option("-y, --yes", "Run non-interactively with defaults (auto-detects installed agents)")
   .action(lazy(() => import("./commands/setup.js").then((m) => m.runSetupCommand)));
 
 program

@@ -27,6 +27,10 @@ import {
   runProjectAddCommand,
   runProjectSyncCommand,
 } from "../src/commands/project.js";
+import {
+  detectInstalledAgents,
+  runSetupCommand,
+} from "../src/commands/setup.js";
 import { runStatusCommand } from "../src/commands/status.js";
 import { runPromoteCommand } from "../src/commands/sync-loop.js";
 import {
@@ -45,6 +49,7 @@ import {
   loadConfig,
   loadMergedProjectManifest,
   loadProjectManifest,
+  normalizeProjectTargetPath,
   saveConfig,
   saveProjectLocalManifest,
   saveProjectManifest,
@@ -1614,5 +1619,98 @@ describe("skillctl core", () => {
 
     // Explicit --dir always overrides upward search
     expect(await resolveProjectDir(webApp, nestedDir)).toBe(webApp);
+  });
+
+  it("auto-detects installed agents in setup and syncs extraTargets (global + project) with doctor coverage", async () => {
+    // Simulate installed Claude, Windsurf, and OpenCode directories
+    await fs.mkdir(path.join(tmpHome, ".claude"), { recursive: true });
+    await fs.mkdir(path.join(tmpHome, ".codeium", "windsurf"), { recursive: true });
+    await fs.mkdir(path.join(tmpHome, ".config", "opencode"), { recursive: true });
+
+    const detected = await detectInstalledAgents();
+    expect(detected.claude).toBe(true);
+    expect(detected.antigravity).toBe(false);
+    expect(detected.windsurf).toBe(true);
+    expect(detected.opencode).toBe(true);
+    expect(detected.geminiCli).toBe(false);
+
+    // Unsafe relative project targets must be rejected
+    expect(normalizeProjectTargetPath("../escape/skills")).toBeNull();
+    expect(normalizeProjectTargetPath("/abs/path")).toBeNull();
+    expect(normalizeProjectTargetPath(".git/hooks")).toBeNull();
+    expect(normalizeProjectTargetPath("./.windsurf/skills/")).toBe(".windsurf/skills");
+
+    // Non-interactive setup auto-detects Claude and saves extraTargets + privateLibraryPath
+    const windsurfGlobal = path.join(tmpHome, ".codeium", "windsurf", "skills");
+    await runSetupCommand({
+      yes: true,
+      library: libraryPath,
+      extraGlobal: [windsurfGlobal],
+      extraProject: [".windsurf/skills", "../unsafe"],
+    });
+
+    const config = await loadConfig();
+    expect(config.agents.claude).toBe(true);
+    expect(config.agents.antigravity).toBe(false);
+    expect(config.extraTargets?.global).toEqual([windsurfGlobal]);
+    expect(config.extraTargets?.project).toEqual([".windsurf/skills"]);
+
+    // Sync global + project skills to extraTargets
+    await writeSkill(libraryPath, "global-helper", "global-helper", "Global skill");
+    await writeSkill(libraryPath, "proj-helper", "proj-helper", "Project skill");
+    const index = await loadLibraryIndex(libraryPath);
+    index.global = ["global-helper"];
+    await saveLibraryIndex(libraryPath, index);
+
+    await syncGlobal(config, index);
+    expect(
+      (await fs.lstat(path.join(windsurfGlobal, "global-helper"))).isSymbolicLink(),
+    ).toBe(true);
+
+    await saveProjectLocalManifest(projectDir, {
+      skills: { "proj-helper": { mode: "link" } },
+      claude: true,
+      gitExclude: true,
+    });
+    await syncProject(projectDir, config);
+
+    const extraProjectLink = path.join(projectDir, ".windsurf", "skills", "proj-helper");
+    expect((await fs.lstat(extraProjectLink)).isSymbolicLink()).toBe(true);
+
+    // .git/info/exclude includes the extra project target pattern
+    const excludeContent = await fs.readFile(
+      path.join(projectDir, ".git", "info", "exclude"),
+      "utf8",
+    );
+    expect(excludeContent).toContain(".windsurf/skills/proj-helper");
+
+    // Doctor detects broken symlink inside extraTargets.global
+    const brokenExtra = path.join(windsurfGlobal, "dangling");
+    await fs.symlink(
+      path.join(tmpHome, "does-not-exist"),
+      brokenExtra,
+      process.platform === "win32" ? "junction" : "dir",
+    );
+    const issues = await runDoctor(config, projectDir);
+    const brokenIssue = issues.find(
+      (i) => i.code === "broken-symlink" && i.message.includes("dangling"),
+    );
+    expect(brokenIssue).toBeDefined();
+    await brokenIssue!.fix!();
+    await expect(fs.lstat(brokenExtra)).rejects.toThrow();
+
+    // Status --json reports extraTargets
+    const statusChunks: string[] = [];
+    const spy = vi.spyOn(console, "log").mockImplementation((...args: unknown[]) => {
+      statusChunks.push(args.map(String).join(" "));
+    });
+    try {
+      await runStatusCommand({ dir: projectDir, json: true });
+    } finally {
+      spy.mockRestore();
+    }
+    const statusJson = JSON.parse(statusChunks.join("\n"));
+    expect(statusJson.targets.extraGlobal).toEqual([windsurfGlobal]);
+    expect(statusJson.targets.extraProject).toEqual([".windsurf/skills"]);
   });
 });

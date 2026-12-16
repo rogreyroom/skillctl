@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import {
   loadMergedProjectManifest,
+  normalizeProjectTargetPath,
   saveProjectLocalManifest,
   saveProjectManifest,
 } from "./config.js";
@@ -12,6 +13,7 @@ import {
   resolveSkillSourceDir,
 } from "./library.js";
 import {
+  expandHome,
   getGlobalAgentsSkillsDir,
   getGlobalAntigravitySkillsDir,
   getGlobalClaudeSkillsDir,
@@ -189,13 +191,19 @@ export async function syncGlobal(
 ): Promise<SyncResult> {
   const librarySkillsDir = getLibrarySkillsDir(config.libraryPath);
   const privateLibraryDir = getPrivateLibraryPath(config);
-  const targets = [getGlobalAgentsSkillsDir()];
+  const targetSet = new Set<string>([path.resolve(getGlobalAgentsSkillsDir())]);
   if (config.agents.claude) {
-    targets.push(getGlobalClaudeSkillsDir());
+    targetSet.add(path.resolve(getGlobalClaudeSkillsDir()));
   }
   if (config.agents.antigravity) {
-    targets.push(getGlobalAntigravitySkillsDir());
+    targetSet.add(path.resolve(getGlobalAntigravitySkillsDir()));
   }
+  for (const extra of config.extraTargets?.global ?? []) {
+    if (extra.trim()) {
+      targetSet.add(path.resolve(expandHome(extra.trim())));
+    }
+  }
+  const targets = [...targetSet];
 
   const desired = new Set(index.global);
   const linked = new Set<string>();
@@ -484,13 +492,31 @@ export async function syncProject(
   const nodeModulesDir = path.join(projectDir, "node_modules");
   const useClaude = manifest.claude ?? config.agents.claude;
 
+  const resolvedProjectDir = path.resolve(projectDir);
   const targets: Array<{ dir: string; relPrefix: string }> = [
     { dir: getProjectAgentsSkillsDir(projectDir), relPrefix: ".agents/skills" },
   ];
+  const seenTargetDirs = new Set<string>([path.resolve(targets[0].dir)]);
   if (useClaude) {
+    const claudeDir = getProjectClaudeSkillsDir(projectDir);
+    if (!seenTargetDirs.has(path.resolve(claudeDir))) {
+      seenTargetDirs.add(path.resolve(claudeDir));
+      targets.push({
+        dir: claudeDir,
+        relPrefix: ".claude/skills",
+      });
+    }
+  }
+  for (const extraRel of config.extraTargets?.project ?? []) {
+    const normalizedRel = normalizeProjectTargetPath(extraRel);
+    if (!normalizedRel) continue;
+    const resolvedExtra = path.resolve(resolvedProjectDir, normalizedRel);
+    if (!resolvedExtra.startsWith(resolvedProjectDir + path.sep)) continue;
+    if (seenTargetDirs.has(resolvedExtra)) continue;
+    seenTargetDirs.add(resolvedExtra);
     targets.push({
-      dir: getProjectClaudeSkillsDir(projectDir),
-      relPrefix: ".claude/skills",
+      dir: resolvedExtra,
+      relPrefix: normalizedRel,
     });
   }
 
@@ -655,12 +681,22 @@ export async function removeProjectSkillFiles(
   projectDir: string,
   skillName: string,
   includeClaude: boolean,
+  extraProjectTargets: string[] = [],
 ): Promise<void> {
   if (!isSafeSkillSegment(skillName)) {
     throw new Error(`Refusing to remove unsafe skill name "${skillName}".`);
   }
+  const resolvedProjectDir = path.resolve(projectDir);
   const dirs = [getProjectAgentsSkillsDir(projectDir)];
   if (includeClaude) dirs.push(getProjectClaudeSkillsDir(projectDir));
+  for (const extraRel of extraProjectTargets) {
+    const normalizedRel = normalizeProjectTargetPath(extraRel);
+    if (!normalizedRel) continue;
+    const resolvedExtra = path.resolve(resolvedProjectDir, normalizedRel);
+    if (resolvedExtra.startsWith(resolvedProjectDir + path.sep)) {
+      dirs.push(resolvedExtra);
+    }
+  }
   for (const dir of dirs) {
     const p = resolveSafeChildPath(dir, skillName);
     await fs.rm(p, { recursive: true, force: true });

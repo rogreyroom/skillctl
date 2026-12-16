@@ -8,7 +8,64 @@ import {
   getProjectLocalManifestPath,
   getProjectManifestPath,
 } from "./paths.js";
-import type { AppConfig, ProjectManifest } from "./types.js";
+import type {
+  AppConfig,
+  ExtraTargetsConfig,
+  ProjectManifest,
+} from "./types.js";
+
+export function normalizeProjectTargetPath(input: string): string | null {
+  const cleaned = input
+    .trim()
+    .replace(/\\/g, "/")
+    .replace(/^\.\//, "")
+    .replace(/\/+$/, "");
+  if (!cleaned) return null;
+  if (path.isAbsolute(cleaned) || cleaned.startsWith("/") || /^[a-zA-Z]:/.test(cleaned)) {
+    return null;
+  }
+  const segments = cleaned.split("/").filter(Boolean);
+  if (segments.length === 0) return null;
+  for (const seg of segments) {
+    if (seg === "." || seg === ".." || seg === ".git" || seg.includes("\0")) {
+      return null;
+    }
+  }
+  return segments.join("/");
+}
+
+function normalizeExtraTargets(
+  raw?: ExtraTargetsConfig,
+): ExtraTargetsConfig | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const globalTargets = Array.isArray(raw.global)
+    ? [
+        ...new Set(
+          raw.global
+            .filter((p): p is string => typeof p === "string" && Boolean(p.trim()))
+            .map((p) => expandHome(p.trim())),
+        ),
+      ].sort()
+    : [];
+  const projectTargets = Array.isArray(raw.project)
+    ? [
+        ...new Set(
+          raw.project
+            .filter((p): p is string => typeof p === "string")
+            .map((p) => normalizeProjectTargetPath(p))
+            .filter((p): p is string => p !== null),
+        ),
+      ].sort()
+    : [];
+
+  if (globalTargets.length === 0 && projectTargets.length === 0) {
+    return undefined;
+  }
+  return {
+    ...(globalTargets.length > 0 ? { global: globalTargets } : {}),
+    ...(projectTargets.length > 0 ? { project: projectTargets } : {}),
+  };
+}
 
 export function createDefaultConfig(): AppConfig {
   return {
@@ -38,6 +95,7 @@ export async function loadConfig(): Promise<AppConfig> {
     const raw = await fs.readFile(getConfigPath(), "utf8");
     const parsed = JSON.parse(raw) as Partial<AppConfig>;
     const defaults = createDefaultConfig();
+    const extraTargets = normalizeExtraTargets(parsed.extraTargets);
     return {
       libraryPath: parsed.libraryPath
         ? expandHome(parsed.libraryPath)
@@ -49,6 +107,7 @@ export async function loadConfig(): Promise<AppConfig> {
         claude: parsed.agents?.claude ?? defaults.agents.claude,
         antigravity: parsed.agents?.antigravity ?? defaults.agents.antigravity,
       },
+      ...(extraTargets ? { extraTargets } : {}),
       raycast: {
         activeProject: parsed.raycast?.activeProject,
         pinned: Array.isArray(parsed.raycast?.pinned)
@@ -66,6 +125,7 @@ export async function loadConfig(): Promise<AppConfig> {
 
 export async function saveConfig(config: AppConfig): Promise<void> {
   await fs.mkdir(getConfigDir(), { recursive: true });
+  const extraTargets = normalizeExtraTargets(config.extraTargets);
   const normalized: AppConfig = {
     libraryPath: expandHome(config.libraryPath),
     ...(config.privateLibraryPath
@@ -75,6 +135,7 @@ export async function saveConfig(config: AppConfig): Promise<void> {
       claude: Boolean(config.agents.claude),
       antigravity: Boolean(config.agents.antigravity),
     },
+    ...(extraTargets ? { extraTargets } : {}),
     raycast: {
       ...(config.raycast.activeProject
         ? { activeProject: path.resolve(config.raycast.activeProject) }

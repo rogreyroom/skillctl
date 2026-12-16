@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import {
   loadMergedProjectManifest,
+  normalizeProjectTargetPath,
   removeManifestIfEmpty,
   saveProjectLocalManifest,
   saveProjectManifest,
@@ -25,6 +26,7 @@ import {
   syncRaycast,
 } from "./linker.js";
 import {
+  expandHome,
   getConfigPath,
   getGlobalAgentsSkillsDir,
   getGlobalAntigravitySkillsDir,
@@ -227,6 +229,11 @@ export async function runDoctor(
       issues,
     );
   }
+  for (const extraGlobal of config.extraTargets?.global ?? []) {
+    if (extraGlobal.trim()) {
+      await checkBrokenSymlinks(expandHome(extraGlobal), "global", issues);
+    }
+  }
   await checkBrokenSymlinks(getGlobalCursorSkillsDir(), "global", issues);
   await checkBrokenSymlinks(getRaycastSkillsDir(), "raycast", issues);
 
@@ -313,6 +320,14 @@ export async function runDoctor(
       "project",
       issues,
     );
+    for (const extraRel of config.extraTargets?.project ?? []) {
+      const normalizedRel = normalizeProjectTargetPath(extraRel);
+      if (!normalizedRel) continue;
+      const resolvedExtra = path.resolve(projectDir, normalizedRel);
+      if (resolvedExtra.startsWith(path.resolve(projectDir) + path.sep)) {
+        await checkBrokenSymlinks(resolvedExtra, "project", issues);
+      }
+    }
 
     const { merged: manifest } = await loadMergedProjectManifest(projectDir);
     if (manifest) {
@@ -382,7 +397,12 @@ export async function runDoctor(
                   getProjectLocalManifestPath(projectDir),
                 );
               }
-              await removeProjectSkillFiles(projectDir, skillName, useClaude);
+              await removeProjectSkillFiles(
+                projectDir,
+                skillName,
+                useClaude,
+                config.extraTargets?.project,
+              );
               await syncProject(projectDir, config);
             },
           });
@@ -455,6 +475,17 @@ export async function runDoctor(
                         skillName,
                       ),
                     );
+                  }
+                  for (const extraRel of config.extraTargets?.project ?? []) {
+                    const normalizedRel = normalizeProjectTargetPath(extraRel);
+                    if (!normalizedRel) continue;
+                    const resolvedExtra = path.resolve(projectDir, normalizedRel);
+                    if (resolvedExtra.startsWith(path.resolve(projectDir) + path.sep)) {
+                      await copySkillDir(
+                        librarySkillDir,
+                        resolveSafeChildPath(resolvedExtra, skillName),
+                      );
+                    }
                   }
                   const latest = await loadMergedProjectManifest(projectDir);
                   if (latest.shared?.skills[skillName]) {
