@@ -5,6 +5,14 @@ All notable changes to `skillctl` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.1] - 2026-12-16
+
+### Fixed
+- **Custom `privateLibraryPath` honored everywhere** — `add`, `init`, `search`, `info`, `edit`, `global add`, `group add`, `raycast add`, `library export-plugin`, and shell completion now all read private skills from a configured custom `privateLibraryPath`.
+- **`global add --clean-project-duplicates`** — now resolves the project root from subdirectories and cleans duplicate skill entries from configured `extraTargets.project` directories as well.
+- **UI & Windows polish** — `skillctl search` now shows the yellow `private` badge for private skills, and `skillctl edit` falls back to `notepad` on Windows when `$VISUAL`/`$EDITOR` are unset.
+- **Complete shell completions** — added missing `diff` and `promote` commands across all shells, plus `private` and `library` subcommand completions for `zsh`, `bash`, and `fish`.
+
 ## [0.9.0] - 2026-12-16
 
 ### Added
