@@ -310,7 +310,7 @@ program
 
 program
   .command("completion <shell>")
-  .description("Print shell autocompletion script (zsh, bash, or fish)")
+  .description("Print shell autocompletion script (zsh, bash, fish, or powershell)")
   .action(lazy(() => import("./commands/completion.js").then((m) => m.runCompletionCommand)));
 
 program

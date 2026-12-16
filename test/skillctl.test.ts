@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { generateCompletionScript } from "../src/commands/completion.js";
 import { runDoctorCommand } from "../src/commands/doctor.js";
@@ -41,6 +42,7 @@ import {
 import { PKG_NAME, PKG_VERSION } from "../src/version.js";
 import {
   createDefaultConfig,
+  loadConfig,
   loadMergedProjectManifest,
   loadProjectManifest,
   saveConfig,
@@ -310,6 +312,7 @@ describe("skillctl core", () => {
     await fs.symlink(
       path.join(libraryPath, "skills", "nonexistent"),
       path.join(getGlobalAgentsSkillsDir(), "stale-link"),
+      process.platform === "win32" ? "junction" : "dir",
     );
 
     // Project has duplicate of global + copied skill that will drift
@@ -703,11 +706,14 @@ describe("skillctl core", () => {
       "---\nname: safe-skill\ndescription: Safe skill with sneaky symlink\n---\n",
       "utf8",
     );
-    await fs.symlink("/etc/hosts", path.join(safeSkill, "leaked-link"));
-
     // Create a sentinel directory outside skills/ that must NOT be touched
     const sentinel = path.join(tmpHome, "escaped");
     await fs.mkdir(sentinel, { recursive: true });
+    await fs.symlink(
+      sentinel,
+      path.join(safeSkill, "leaked-link"),
+      process.platform === "win32" ? "junction" : "dir",
+    );
 
     await runInstallCommand(evilRepo, { overwrite: true });
 
@@ -968,7 +974,7 @@ describe("skillctl core", () => {
   });
 
   it("ships a valid bundled skillctl SKILL.md and valid JSON schemas", async () => {
-    const repoRoot = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
+    const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
     const bundledSkill = await inspectSkillDir(path.join(repoRoot, "skills", "skillctl"));
     expect(bundledSkill.name).toBe("skillctl");
     expect(bundledSkill.frontmatterName).toBe("skillctl");
@@ -1380,7 +1386,11 @@ describe("skillctl core", () => {
         );
         const claudeDir = path.join(sandboxRoot, ".claude", "skills");
         await fs.mkdir(claudeDir, { recursive: true });
-        await fs.symlink(skillDir, path.join(claudeDir, "aiforui-motion"), "dir");
+        await fs.symlink(
+          skillDir,
+          path.join(claudeDir, "aiforui-motion"),
+          process.platform === "win32" ? "junction" : "dir",
+        );
       },
     });
 
@@ -1527,5 +1537,16 @@ describe("skillctl core", () => {
         "utf8",
       ),
     ).toContain("# Paid");
+
+    // 12. Custom privateLibraryPath persists cleanly through saveConfig / loadConfig & PowerShell completion works
+    const customPrivate = path.join(tmpHome, "custom-private");
+    config.privateLibraryPath = customPrivate;
+    await saveConfig(config);
+    const reloaded = await loadConfig();
+    expect(reloaded.privateLibraryPath).toBe(customPrivate);
+
+    const pwsh = generateCompletionScript("powershell");
+    expect(pwsh).toContain("Register-ArgumentCompleter");
+    expect(pwsh).toContain("'private'");
   });
 });

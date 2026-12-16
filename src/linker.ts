@@ -85,6 +85,9 @@ export async function ensureRealDirectory(dirPath: string): Promise<void> {
   }
 }
 
+export const DIR_SYMLINK_TYPE: "junction" | "dir" =
+  process.platform === "win32" ? "junction" : "dir";
+
 export async function ensureSymlink(
   targetPath: string,
   linkPath: string,
@@ -101,15 +104,15 @@ export async function ensureSymlink(
         return "unchanged";
       }
       await fs.unlink(linkPath);
-      await fs.symlink(resolvedTarget, linkPath, "dir");
+      await fs.symlink(resolvedTarget, linkPath, DIR_SYMLINK_TYPE);
       return "updated";
     }
     await fs.rm(linkPath, { recursive: true, force: true });
-    await fs.symlink(resolvedTarget, linkPath, "dir");
+    await fs.symlink(resolvedTarget, linkPath, DIR_SYMLINK_TYPE);
     return "updated";
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === "ENOENT") {
-      await fs.symlink(resolvedTarget, linkPath, "dir");
+      await fs.symlink(resolvedTarget, linkPath, DIR_SYMLINK_TYPE);
       return "created";
     }
     throw err;

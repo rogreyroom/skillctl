@@ -42,6 +42,9 @@ export async function loadConfig(): Promise<AppConfig> {
       libraryPath: parsed.libraryPath
         ? expandHome(parsed.libraryPath)
         : defaults.libraryPath,
+      ...(parsed.privateLibraryPath
+        ? { privateLibraryPath: expandHome(parsed.privateLibraryPath) }
+        : {}),
       agents: {
         claude: parsed.agents?.claude ?? defaults.agents.claude,
         antigravity: parsed.agents?.antigravity ?? defaults.agents.antigravity,
@@ -65,6 +68,9 @@ export async function saveConfig(config: AppConfig): Promise<void> {
   await fs.mkdir(getConfigDir(), { recursive: true });
   const normalized: AppConfig = {
     libraryPath: expandHome(config.libraryPath),
+    ...(config.privateLibraryPath
+      ? { privateLibraryPath: expandHome(config.privateLibraryPath) }
+      : {}),
     agents: {
       claude: Boolean(config.agents.claude),
       antigravity: Boolean(config.agents.antigravity),

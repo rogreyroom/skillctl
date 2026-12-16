@@ -230,6 +230,44 @@ complete -c skillctl -n "__fish_seen_subcommand_from completion" -a "zsh bash fi
 `;
   }
 
+  if (normalized === "powershell" || normalized === "pwsh") {
+    return `# Add to your PowerShell $PROFILE:
+#   skillctl completion powershell | Out-String | Invoke-Expression
+
+Register-ArgumentCompleter -Native -CommandName skillctl -ScriptBlock {
+  param($wordToComplete, $commandAst, $cursorPosition)
+  $tokens = $commandAst.CommandElements | ForEach-Object { $_.Extent.Text }
+  $topLevel = @(${TOP_LEVEL_COMMANDS.map((c) => `'${c}'`).join(", ")})
+
+  if ($tokens.Count -le 2 -and $wordToComplete -ne '') {
+    $candidates = $topLevel
+  } elseif ($tokens.Count -eq 1) {
+    $candidates = $topLevel
+  } else {
+    $sub = $tokens[1]
+    switch ($sub) {
+      'add'        { $candidates = @(skillctl __complete targets 2>$null) }
+      'rm'         { $candidates = @(skillctl __complete targets 2>$null) }
+      'edit'       { $candidates = @(skillctl __complete skills 2>$null) }
+      'info'       { $candidates = @(skillctl __complete skills 2>$null) }
+      'update'     { $candidates = @(skillctl __complete skills 2>$null) }
+      'global'     { $candidates = if ($tokens.Count -le 3) { @('list','add','rm','sync') } else { @(skillctl __complete targets 2>$null) } }
+      'raycast'    { $candidates = if ($tokens.Count -le 3) { @('use','clear','add','rm','status') } else { @(skillctl __complete targets 2>$null) } }
+      'group'      { $candidates = if ($tokens.Count -le 3) { @('list','add','rm') } else { @(skillctl __complete groups 2>$null) + @(skillctl __complete skills 2>$null) } }
+      'private'    { $candidates = if ($tokens.Count -le 3) { @('list','add','rm') } else { @(skillctl __complete skills 2>$null) } }
+      'library'    { $candidates = @('sync','export-plugin') }
+      'completion' { $candidates = @('zsh','bash','fish','powershell') }
+      default      { $candidates = @() }
+    }
+  }
+
+  $candidates | Where-Object { $_ -like "$wordToComplete*" } | ForEach-Object {
+    [System.Management.Automation.CompletionResult]::new($_, $_, 'ParameterValue', $_)
+  }
+}
+`;
+  }
+
   return null;
 }
 
@@ -238,7 +276,7 @@ export async function runCompletionCommand(shell: string): Promise<void> {
   if (!script) {
     console.error(
       pc.red(
-        `Unsupported shell "${shell}". Supported shells: zsh, bash, fish.`,
+        `Unsupported shell "${shell}". Supported shells: zsh, bash, fish, powershell.`,
       ),
     );
     process.exitCode = 1;
