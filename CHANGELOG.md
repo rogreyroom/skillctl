@@ -5,6 +5,18 @@ All notable changes to `skillctl` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.0] - 2026-12-16
+
+### Added
+- **Native Windows support & PowerShell completion** — directory symlinks now use NTFS junctions (`"junction"`) on `win32` (no Administrator privileges or Developer Mode required), added `skillctl completion powershell`, and added `windows-latest` to CI.
+- **Monorepo workspace detection & automatic project root resolution** — `skillctl init` and `sync --from-packages` scan `pnpm-workspace.yaml` and `package.json#workspaces` (including `!` negations), and project commands (`status`, `add`, `rm`, `sync`, `list`, `doctor`, `diff`, `promote`, `raycast use`) automatically resolve the nearest `.skillctl.json`/`.skillctl.local.json` or `.git` root when run from nested subdirectories.
+- **Agent auto-detection in `setup` & extensible `extraTargets`** — `skillctl setup` auto-detects installed agents (Claude Code, Antigravity, Windsurf, OpenCode, Gemini CLI) and supports configurable `extraTargets.global` and `extraTargets.project` (`--extra-global`, `--extra-project`, `--private-library`), synced across `syncGlobal`/`syncProject`, excluded in Git, shown in `status`, and checked in `doctor`.
+- **Multi-project maintenance & CI enforcement** — added `skillctl doctor --all` (audits every tracked project and flags deleted directories), `skillctl doctor --strict` / `--ci` (exits 1 on warnings and `--copy` drift), `skillctl prune [--dry-run] [--json]`, and `skillctl sync --install-missing` (auto-installs missing public skills from recorded upstream sources while skipping private refs).
+- **Automation hooks** — added `skillctl hook install|uninstall|status` (fenced `# >>> skillctl hook >>>` git `post-checkout`/`post-merge` hooks that preserve existing/Husky hooks and respect `core.hooksPath`) and `skillctl raycast hook <zsh|bash|fish>` (auto-switches the active Raycast project on `cd`).
+
+### Fixed
+- **Persist `privateLibraryPath` in config** — `loadConfig()` and `saveConfig()` now preserve custom `privateLibraryPath` values instead of dropping them on rewrite.
+
 ## [0.8.0] - 2026-12-16
 
 ### Added
