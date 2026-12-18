@@ -43,10 +43,26 @@ skillctl prune                       # remove deleted repos from trackedProjects
 skillctl diff [skill]
 skillctl promote [skill]
 
-# Validate frontmatter, repair broken symlinks, remove duplicates, fix copy drift
+# Validate frontmatter, quality lints, context budgets, trigger collisions, broken symlinks, duplicates, and copy drift
 skillctl doctor --json
 skillctl doctor --all --fix          # audit & repair across all tracked projects
 skillctl doctor --strict --json      # CI mode: fail on warnings & copy drift
+
+# Security scan for prompt injection, hidden Unicode, credential exfiltration, and unsafe shell patterns
+skillctl audit --json
+skillctl audit --project --ci
+
+# Suggest skills to create/enable (uncovered stack, bloated CLAUDE.md/AGENTS.md, MCP recipes, match rules)
+skillctl suggest --json
+skillctl suggest --apply-rules
+skillctl suggest --prompt
+
+# Scaffold a new best-practice skill in the central library
+skillctl new <name> --template workflow --deps <pkgs> --files <globs>
+
+# Inspect library usage analytics, unused skills, and global promote/demote candidates
+skillctl stats --json
+skillctl unused --json
 
 # Install git post-checkout/post-merge sync hooks & Raycast auto-switch shell hook
 skillctl hook install

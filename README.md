@@ -43,14 +43,17 @@ flowchart LR
 
 - **Central skill library** (`~/dotfiles/agent-skills` by default, configurable via `skillctl setup`) with project-matching rules kept in `index.yaml` so `SKILL.md` stays untouched and Raycast-compatible.
 - **Private / licensed skills (`~/dotfiles/private-skills`)** — install paid or tokenized npm skill packs (`skillctl install @scope/pkg@latest --token=...`) into an isolated, auto-git-ignored sibling folder. Tokens are never stored, private skills can never be `--copy`ed into repos or exported to plugins, and teammates with their own license can opt in via `--private-ref`.
-- **Smart project & monorepo detection (`skillctl init`)** — scans `package.json`, `composer.json`, `pyproject.toml`, `Cargo.toml`, config files, and monorepo workspaces (`pnpm-workspace.yaml`, `package.json#workspaces`) to suggest matching skills. Project commands also auto-resolve the nearest `.skillctl.json` or `.git` root when invoked from any subdirectory.
+- **Smart project & monorepo detection (`skillctl init`)** — scans `package.json`, `composer.json`, `pyproject.toml`, `Cargo.toml`, `go.mod`, `Gemfile`, `pubspec.yaml`, `Package.swift`, config files, and monorepo workspaces (`pnpm-workspace.yaml`, `package.json#workspaces`) to suggest matching skills. Project commands also auto-resolve the nearest `.skillctl.json` or `.git` root when invoked from any subdirectory.
+- **Security auditing & install gates (`skillctl audit`)** — scans `SKILL.md`, `references/`, and `scripts/` for prompt injection, hidden Unicode (Trojan Source bidi & Unicode tag smuggling), credential exfiltration, hardcoded private keys/secrets, dangerous shell/dynamic `!` commands, and broad `allowed-tools`. Automatically gates `skillctl install` and `skillctl update` (override with `--allow-unsafe`).
+- **Actionable skill suggestions (`skillctl suggest`)** — detects uncovered stack gaps, bloated `CLAUDE.md`/`AGENTS.md` sections worth extracting into on-demand skills, configured MCP servers missing a companion recipe skill, repo workflow scripts, and missing `index.yaml` auto-match rules (`--apply-rules`), plus `--prompt` for coding agents.
+- **Library hygiene & usage analytics (`skillctl stats`, `skillctl unused`)** — surfaces unused library skills across tracked projects and suggests promoting frequently-used project skills to global or moving stack-specific globals back to projects.
 - **Auto-detected agent targets & extensible `extraTargets`** — `skillctl setup` detects installed agents (Claude Code, Antigravity, Windsurf, OpenCode, Gemini CLI) and lets you configure extra global/project target directories (`--extra-global`, `--extra-project`).
 - **Mixed personal & team/repo skills** — split cleanly between `.skillctl.local.json` (personal symlinks, auto-excluded via `.git/info/exclude`) and `.skillctl.json` (shared `copy` mode, committed for teammates & CI with hash-based drift detection).
 - **Automation hooks** — `skillctl hook install` keeps project skills synced automatically on `git checkout` / `git merge` (preserving existing/Husky hooks), and `skillctl raycast hook <zsh|bash|fish>` switches the active Raycast project automatically on `cd`.
 - **Capture existing project skills** — `skillctl init` detects skills already inside `.agents/skills/`, `.claude/skills/`, or `.cursor/skills/` that aren't in your library yet, lets you save them to your library, and lets you decide whether they stay in the repo, become personal symlinks, or are removed from the project.
 - **Raycast bridge (`~/.config/raycast/skills`)** — expose an active project's skills (`skillctl raycast use`) or pin specific skills (`skillctl raycast add`) to Raycast without polluting `~/.agents/skills` for Cursor, VS Code, or Codex.
 - **Bidirectional duplicate checks** — prevents or warns on overlap between global and project skills in both directions.
-- **Health checks (`skillctl doctor --fix`)** — finds and repairs broken symlinks, global/project/Raycast duplicates, invalid `SKILL.md` files (kebab-case / name mismatch), and drifted copied skills.
+- **Health checks & quality linting (`skillctl doctor --fix`)** — finds and repairs broken symlinks, global/project/Raycast duplicates, invalid `SKILL.md` files (kebab-case, name mismatch, description style/length, bloated bodies, broken relative links, path traversal, non-executable scripts), combined global + project context budgets, trigger collisions, and drifted copied skills.
 - **Import & Migrate** — install remote skills from GitHub (`skillctl install owner/repo`) or migrate existing skills from `~/.agents/skills`, `~/.claude/skills`, `~/.cursor/skills`, and `~/.codegpt/skills`.
 
 ## Requirements & Environments
@@ -171,21 +174,24 @@ Run `skillctl --help` or `skillctl <command> --help` for all flags.
 | `skillctl diff [skill]` | Compare copied (`--copy`) project skills against your central library |
 | `skillctl promote [skill]` | Push improvements from copied (`--copy`) project skills back up to your library |
 | `skillctl list` (`ls`) | List all library skills (`-p, --project` for current project; `--private` for private skills only; `--json` for scripting) |
-| `skillctl new <name>` | Scaffold a new kebab-case skill with Raycast-valid `SKILL.md` frontmatter and optional match rules |
+| `skillctl new <name>` | Scaffold a new kebab-case skill with best-practice templates (`--template basic\|workflow\|scripted\|reference`, `--with-scripts`, `--with-references`, `--with-assets`, `--license`, `--compatibility`) and optional match rules |
+| `skillctl suggest` | Analyze current project for uncovered stack gaps, bloated `CLAUDE.md`/`AGENTS.md` sections, MCP servers without recipe skills, and missing `index.yaml` match rules (`--apply-rules`, `--prompt`, `--json`) |
+| `skillctl stats` / `unused` | Show library usage analytics, unused skills across tracked projects, and global promote/demote recommendations (`--unused`, `--json`) |
 | `skillctl edit [skill]` | Open a skill's `SKILL.md` in `$EDITOR` and validate frontmatter on save |
 | `skillctl search <query>` | Search library skills by name, description, `@group`, or match rules |
-| `skillctl info <skill>` | Show metadata, rules, upstream source, and tracked project usage for a skill |
+| `skillctl info <skill>` | Show metadata, body size, `scripts/`/`references/`/`assets/`, rules, upstream source, and tracked project usage for a skill |
 | `skillctl group list\|add\|rm` | Create and manage `@group` bundles in `index.yaml` |
 | `skillctl library sync [--push]` | Pull (and optionally push) your git-backed library repo and re-sync global & Raycast links |
 | `skillctl library export-plugin` | Export `.claude-plugin/marketplace.json` & `plugin.json` from your library and `@groups` |
 | `skillctl global list\|add\|rm\|sync` | Manage global skills in `~/.agents/skills` (plus `~/.claude/skills`, `~/.gemini/config/skills`, and any `extraTargets.global`) |
 | `skillctl raycast use\|clear\|add\|rm\|status\|hook` | Switch active project, pin skills in `~/.config/raycast/skills`, or print a `chpwd` auto-switch hook (`zsh\|bash\|fish`) |
 | `skillctl hook install\|uninstall\|status` | Install/manage fenced git `post-checkout` and `post-merge` hooks that auto-run `skillctl sync` |
-| `skillctl install <source>` | Import skill(s) from GitHub (`owner/repo`, tree URL, git URL), npm CLI installer (`@scope/pkg@latest --token=...`), or local folder (`--list`, `--plugin`, `--group`, `--private`, `--skill`, `--exclude`, `--select`, `--all`) |
+| `skillctl install <source>` | Import skill(s) from GitHub (`owner/repo`, tree URL, git URL), npm CLI installer (`@scope/pkg@latest --token=...`), or local folder with automatic security scanning (`--list`, `--plugin`, `--group`, `--private`, `--skill`, `--exclude`, `--select`, `--all`, `--allow-unsafe`) |
 | `skillctl private list\|add\|rm` | Manage private/licensed skills stored in git-ignored `~/dotfiles/private-skills/` |
-| `skillctl update [skills...]` | Re-pull installed skill(s) from upstream with file-level diff & commit tracking (`--dry-run`, `--token`, `--json`) |
+| `skillctl update [skills...]` | Re-pull installed skill(s) from upstream with file-level diff, security scan, & commit tracking (`--dry-run`, `--token`, `--allow-unsafe`, `--json`) |
 | `skillctl migrate` | Import existing skills from `~/.agents/skills`, `~/.claude/skills`, `~/.cursor/skills`, `~/.codegpt/skills` |
-| `skillctl doctor [--all] [--fix] [--strict\|--ci] [--json]` | Audit current or all tracked projects, enforce strict CI checks on drift/warnings, and auto-repair broken symlinks, duplicates, or copy drift |
+| `skillctl audit [skills...]` | Scan library or current project (`-p`) skills for prompt injection, hidden Unicode, credential exfiltration, and dangerous shell patterns (`--strict\|--ci`, `--json`) |
+| `skillctl doctor [--all] [--fix] [--strict\|--ci] [--json]` | Audit current or all tracked projects for broken symlinks, duplicates, copy drift, quality lints, combined context budgets, and trigger collisions |
 | `skillctl upgrade [--check] [--manager npm\|pnpm\|bun]` | Check for and install the latest version of `skillctl` itself from npm |
 | `skillctl completion <zsh\|bash\|fish\|powershell>` | Print dynamic shell autocompletion script for subcommands, skills, and `@groups` |
 
@@ -258,9 +264,9 @@ For inline validation and autocomplete in VS Code / Cursor:
   # yaml-language-server: $schema=https://rogreyroom.github.io/skillctl/schemas/index.schema.json
   ```
 
-### Bundled Agent Skill
+### Bundled Agent Skills
 
-`@rogreyroom/skillctl` ships its own `skills/skillctl/SKILL.md` inside the npm package, so projects with `@rogreyroom/skillctl` as a dependency can expose it automatically via `skillctl sync --from-packages` (or import it directly from `rogreyroom/skillctl`).
+`@rogreyroom/skillctl` ships two bundled skills inside the npm package (`skills/skillctl/SKILL.md` and `skills/extract-skill/SKILL.md` for session retrospectives & skill extraction), so projects with `@rogreyroom/skillctl` as a dependency can expose them automatically via `skillctl sync --from-packages` (or import them directly from `rogreyroom/skillctl`).
 
 ## Development
 

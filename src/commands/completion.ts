@@ -19,6 +19,9 @@ const TOP_LEVEL_COMMANDS = [
   "edit",
   "search",
   "info",
+  "suggest",
+  "stats",
+  "unused",
   "group",
   "global",
   "raycast",
@@ -28,6 +31,7 @@ const TOP_LEVEL_COMMANDS = [
   "library",
   "update",
   "migrate",
+  "audit",
   "doctor",
   "upgrade",
   "completion",
@@ -89,6 +93,9 @@ _skillctl() {
     'edit:Open a skill SKILL.md in $EDITOR and validate'
     'search:Search library skills by keyword or @group'
     'info:Show details and usage for a skill'
+    'suggest:Analyze project for stack gaps, bloated docs, MCP recipes, and match rules'
+    'stats:Show library usage analytics, unused skills, and global recommendations'
+    'unused:List unused skills in your library'
     'group:Manage @group skill bundles in index.yaml'
     'global:Manage global skills'
     'raycast:Manage Raycast bridge (~/.config/raycast/skills)'
@@ -98,7 +105,8 @@ _skillctl() {
     'library:Manage git-backed library (sync, export-plugin)'
     'update:Update installed skill(s) from upstream source'
     'migrate:Import existing skills from agent folders'
-    'doctor:Check and fix broken links, duplicates, and drift'
+    'audit:Scan skills for prompt injection, hidden Unicode, and unsafe shell patterns'
+    'doctor:Check and fix broken links, duplicates, collisions, and drift'
     'upgrade:Check for and install the latest version of skillctl'
     'completion:Output shell completion script (zsh, bash, fish, powershell)'
   )
@@ -115,7 +123,7 @@ _skillctl() {
       targets=(\${(f)"$(skillctl __complete targets 2>/dev/null)"})
       _describe 'skill or @group' targets
       ;;
-    edit|info|update|diff|promote)
+    edit|info|update|diff|promote|audit)
       local -a skills
       skills=(\${(f)"$(skillctl __complete skills 2>/dev/null)"})
       _describe 'skill' skills
@@ -200,7 +208,7 @@ _skillctl_completions() {
       targets="$(skillctl __complete targets 2>/dev/null)"
       COMPREPLY=( $(compgen -W "$targets" -- "$cur") )
       ;;
-    edit|info|update|diff|promote)
+    edit|info|update|diff|promote|audit)
       local skills
       skills="$(skillctl __complete skills 2>/dev/null)"
       COMPREPLY=( $(compgen -W "$skills" -- "$cur") )
@@ -273,7 +281,7 @@ complete -F _skillctl_completions skillctl
 complete -c skillctl -f
 complete -c skillctl -n "__fish_use_subcommand" -a "${TOP_LEVEL_COMMANDS.join(" ")}"
 complete -c skillctl -n "__fish_seen_subcommand_from add rm" -a "(skillctl __complete targets 2>/dev/null)"
-complete -c skillctl -n "__fish_seen_subcommand_from edit info update diff promote" -a "(skillctl __complete skills 2>/dev/null)"
+complete -c skillctl -n "__fish_seen_subcommand_from edit info update diff promote audit" -a "(skillctl __complete skills 2>/dev/null)"
 complete -c skillctl -n "__fish_seen_subcommand_from global; and not __fish_seen_subcommand_from list add rm sync" -a "list add rm sync"
 complete -c skillctl -n "__fish_seen_subcommand_from global; and __fish_seen_subcommand_from add rm" -a "(skillctl __complete targets 2>/dev/null)"
 complete -c skillctl -n "__fish_seen_subcommand_from raycast; and not __fish_seen_subcommand_from use clear add rm status hook" -a "use clear add rm status hook"
@@ -312,6 +320,7 @@ Register-ArgumentCompleter -Native -CommandName skillctl -ScriptBlock {
       'update'     { $candidates = @(skillctl __complete skills 2>$null) }
       'diff'       { $candidates = @(skillctl __complete skills 2>$null) }
       'promote'    { $candidates = @(skillctl __complete skills 2>$null) }
+      'audit'      { $candidates = @(skillctl __complete skills 2>$null) }
       'global'     { $candidates = if ($tokens.Count -le 3) { @('list','add','rm','sync') } else { @(skillctl __complete targets 2>$null) } }
       'raycast'    { $candidates = if ($tokens.Count -le 3) { @('use','clear','add','rm','status','hook') } elseif ($tokens[2] -eq 'hook') { @('zsh','bash','fish') } else { @(skillctl __complete targets 2>$null) } }
       'hook'       { $candidates = @('install','uninstall','status') }

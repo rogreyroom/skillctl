@@ -419,7 +419,10 @@ Examples:
   $ skillctl add vitest                Add personal skill (.skillctl.local.json, git-excluded)
   $ skillctl add vitest --copy         Add shared skill (.skillctl.json, committed to repo)
   $ skillctl add @nuxt                 Add all skills in the "nuxt" group from index.yaml
-  $ skillctl new my-skill              Scaffold a new Raycast-valid skill in your library
+  $ skillctl new my-skill --template workflow   Scaffold a best-practice skill in your library
+  $ skillctl suggest                   Find uncovered stack gaps, bloated docs, and MCP recipes
+  $ skillctl audit                     Scan skills for prompt injection and unsafe patterns
+  $ skillctl stats                     Show library usage, unused skills, and global recommendations
   $ skillctl search nuxt               Search library skills by keyword or group
   $ skillctl list --project            Verify all skills active in the current project
   $ skillctl sync --all                Re-sync all tracked projects
