@@ -4,6 +4,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import * as p from "@clack/prompts";
 import pc from "picocolors";
+import YAML from "yaml";
 import { loadConfig, loadMergedProjectManifest } from "../config.js";
 import {
   ensureLibraryScaffold,
@@ -26,11 +27,26 @@ import {
   sectionHeader,
 } from "../ui.js";
 
+export type SkillTemplate = "basic" | "workflow" | "scripted" | "reference";
+
+const VALID_TEMPLATES = new Set<SkillTemplate>([
+  "basic",
+  "workflow",
+  "scripted",
+  "reference",
+]);
+
 export interface NewSkillOptions {
   description?: string;
   deps?: string;
   files?: string;
   global?: boolean;
+  template?: string;
+  withScripts?: boolean;
+  withReferences?: boolean;
+  withAssets?: boolean;
+  license?: string;
+  compatibility?: string;
 }
 
 export async function runNewSkillCommand(
@@ -47,6 +63,23 @@ export async function runNewSkillCommand(
     return;
   }
 
+  const rawTemplate = (options.template ?? "basic").trim().toLowerCase();
+  if (!VALID_TEMPLATES.has(rawTemplate as SkillTemplate)) {
+    console.error(
+      pc.red(
+        `Invalid template "${options.template}". Supported templates: basic, workflow, scripted, reference.`,
+      ),
+    );
+    process.exitCode = 1;
+    return;
+  }
+  const template = rawTemplate as SkillTemplate;
+  const includeScripts = Boolean(options.withScripts || template === "scripted");
+  const includeReferences = Boolean(
+    options.withReferences || template === "reference",
+  );
+  const includeAssets = Boolean(options.withAssets);
+
   const config = await loadConfig();
   await ensureLibraryScaffold(config.libraryPath);
   const skillDir = path.join(getLibrarySkillsDir(config.libraryPath), name);
@@ -62,10 +95,12 @@ export async function runNewSkillCommand(
   let description = options.description?.trim();
   if (!description) {
     const answer = await p.text({
-      message: 'Description (start with "Use when..."):',
-      placeholder: "Use when working with ...",
+      message: 'Description (third person — what it does + "Use when..."):',
+      placeholder: "Processes ... Use when working with ...",
       validate: (val) =>
-        !val || !val.trim() ? "Description is required for agents and Raycast." : undefined,
+        !val || !val.trim()
+          ? "Description is required for agents and Raycast."
+          : undefined,
     });
     if (p.isCancel(answer)) {
       p.cancel("Cancelled.");
@@ -79,25 +114,127 @@ export async function runNewSkillCommand(
     .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
     .join(" ");
 
-  const content = `---
-name: ${name}
-description: ${description}
----
+  const frontmatterObj: Record<string, string> = {
+    name,
+    description,
+    ...(options.license?.trim() ? { license: options.license.trim() } : {}),
+    ...(options.compatibility?.trim()
+      ? { compatibility: options.compatibility.trim() }
+      : {}),
+  };
+  const frontmatterYaml = YAML.stringify(frontmatterObj).trimEnd();
 
-# ${title}
+  const sections: string[] = [
+    `# ${title}`,
+    "",
+    "## When to Use",
+    "",
+    description,
+    "",
+    "## When NOT to Use",
+    "",
+    "- Clarify out-of-scope tasks here to avoid trigger collisions with neighboring skills.",
+  ];
 
-## When to Use
+  if (template === "workflow") {
+    sections.push(
+      "",
+      "## Workflow",
+      "",
+      "1. **Explore:** Inspect relevant files and existing conventions first.",
+      "2. **Plan:** Outline concrete changes and edge cases before editing.",
+      "3. **Implement:** Make minimal, focused changes following repo rules.",
+      "4. **Verify:** Run the verification commands below before finishing.",
+    );
+  } else {
+    sections.push(
+      "",
+      "## Instructions",
+      "",
+      "- Add clear, imperative guidelines here. Keep SKILL.md concise (< 500 lines).",
+    );
+  }
 
-${description}
+  if (includeScripts) {
+    sections.push(
+      "",
+      "## Scripts",
+      "",
+      "- Run [scripts/run.sh](scripts/run.sh) for deterministic steps instead of ad-hoc commands.",
+    );
+  }
 
-## Instructions
+  if (includeReferences) {
+    sections.push(
+      "",
+      "## References",
+      "",
+      "- Consult [references/guide.md](references/guide.md) on demand for detailed rules or schemas.",
+    );
+  }
 
-- Add clear, actionable guidelines here.
-`;
+  if (includeAssets) {
+    sections.push(
+      "",
+      "## Assets",
+      "",
+      "- Reuse templates from [assets/template.txt](assets/template.txt).",
+    );
+  }
+
+  sections.push(
+    "",
+    "## Gotchas",
+    "",
+    "- Document recurring pitfalls and edge cases here.",
+    "",
+    "## Verification",
+    "",
+    "- Run tests / typecheck / linter to verify the result before reporting completion.",
+    "",
+  );
+
+  const content = `---\n${frontmatterYaml}\n---\n\n${sections.join("\n")}`;
 
   await fs.mkdir(skillDir, { recursive: true });
   const skillMdPath = path.join(skillDir, "SKILL.md");
   await fs.writeFile(skillMdPath, content, "utf8");
+
+  const createdExtras: string[] = [];
+  if (includeScripts) {
+    const scriptsDir = path.join(skillDir, "scripts");
+    await fs.mkdir(scriptsDir, { recursive: true });
+    const runScriptPath = path.join(scriptsDir, "run.sh");
+    await fs.writeFile(
+      runScriptPath,
+      `#!/usr/bin/env bash\nset -euo pipefail\n\n# Deterministic helper script for ${name}\necho "${name}: replace with your command"\n`,
+      "utf8",
+    );
+    if (process.platform !== "win32") {
+      await fs.chmod(runScriptPath, 0o755);
+    }
+    createdExtras.push("scripts/run.sh");
+  }
+  if (includeReferences) {
+    const refsDir = path.join(skillDir, "references");
+    await fs.mkdir(refsDir, { recursive: true });
+    await fs.writeFile(
+      path.join(refsDir, "guide.md"),
+      `# ${title} — Reference Guide\n\nPlace detailed documentation, schemas, or checklists here so SKILL.md stays concise.\n`,
+      "utf8",
+    );
+    createdExtras.push("references/guide.md");
+  }
+  if (includeAssets) {
+    const assetsDir = path.join(skillDir, "assets");
+    await fs.mkdir(assetsDir, { recursive: true });
+    await fs.writeFile(
+      path.join(assetsDir, "template.txt"),
+      `# Starter template asset for ${name}\n`,
+      "utf8",
+    );
+    createdExtras.push("assets/template.txt");
+  }
 
   const index = await loadLibraryIndex(config.libraryPath);
   const deps = options.deps
@@ -134,6 +271,9 @@ ${description}
   }
 
   console.log(pc.green(`Created skill "${name}" at ${skillMdPath}`));
+  if (createdExtras.length > 0) {
+    console.log(pc.dim(`  Scaffolded: ${createdExtras.join(", ")}`));
+  }
   if (options.global) {
     console.log(pc.cyan(`Linked "${name}" globally.`));
   }

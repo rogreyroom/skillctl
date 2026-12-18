@@ -107,11 +107,26 @@ program
 program
   .command("new <name>")
   .description("Scaffold a new kebab-case skill in your central library")
-  .option("-d, --description <text>", 'Skill description (start with "Use when...")')
+  .option("-d, --description <text>", 'Skill description (third person + "Use when...")')
+  .option("--template <type>", "Skill template: basic, workflow, scripted, or reference", "basic")
+  .option("--with-scripts", "Also scaffold scripts/run.sh")
+  .option("--with-references", "Also scaffold references/guide.md")
+  .option("--with-assets", "Also scaffold assets/template.txt")
+  .option("--license <spdx>", "Optional SPDX license in frontmatter (e.g. MIT)")
+  .option("--compatibility <text>", "Optional compatibility note in frontmatter")
   .option("--deps <list>", "Comma-separated dependency match rules (e.g. nuxt,vitest)")
   .option("--files <list>", "Comma-separated file match rules (e.g. nuxt.config.*)")
   .option("-g, --global", "Also enable the new skill globally")
   .action(lazy(() => import("./commands/library.js").then((m) => m.runNewSkillCommand)));
+
+program
+  .command("suggest")
+  .description("Analyze current project for uncovered stack gaps, bloated CLAUDE.md/AGENTS.md sections, MCP recipes, and missing match rules")
+  .option("--dir <path>", "Target project directory")
+  .option("--prompt", "Output a ready-to-paste prompt for your AI coding agent")
+  .option("--apply-rules", "Write inferred match rules for library skills into index.yaml")
+  .option("--json", "Output machine-readable JSON")
+  .action(lazy(() => import("./commands/suggest.js").then((m) => m.runSuggestCommand)));
 
 program
   .command("edit [skill]")
