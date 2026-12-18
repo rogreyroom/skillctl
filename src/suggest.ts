@@ -8,6 +8,7 @@ import {
 } from "./library.js";
 import { loadMergedProjectManifest } from "./config.js";
 import { getPrivateLibraryPath } from "./paths.js";
+import { sanitizeTerminalText } from "./ui.js";
 import type {
   AppConfig,
   LibraryIndex,
@@ -49,7 +50,7 @@ export const STACK_CATALOG: StackCatalogEntry[] = [
     label: "React",
     suggestedSkillName: "react-components",
     deps: ["react"],
-    keywords: ["react", "jsx", "tsx", "hooks"],
+    keywords: ["react", "reactjs", "jsx", "tsx"],
     reason: "Component patterns, state management, and performance gotchas",
   },
   {
@@ -111,7 +112,7 @@ export const STACK_CATALOG: StackCatalogEntry[] = [
     suggestedSkillName: "playwright-e2e",
     deps: ["@playwright/test", "playwright"],
     files: ["playwright.config.*"],
-    keywords: ["playwright", "e2e"],
+    keywords: ["playwright"],
     reason: "Locator best practices, fixtures, and flake-free E2E tests",
   },
   {
@@ -146,7 +147,7 @@ export const STACK_CATALOG: StackCatalogEntry[] = [
     label: "Stripe",
     suggestedSkillName: "stripe-billing",
     deps: ["stripe", "@stripe/stripe-js"],
-    keywords: ["stripe", "webhook", "checkout"],
+    keywords: ["stripe", "stripe-js"],
     reason: "Idempotent webhooks, subscription lifecycle, and test mode checks",
   },
   {
@@ -170,7 +171,7 @@ export const STACK_CATALOG: StackCatalogEntry[] = [
     label: "GitHub Actions",
     suggestedSkillName: "github-actions-ci",
     files: [".github/workflows"],
-    keywords: ["github-actions", "workflows", "ci"],
+    keywords: ["github-actions", "github actions", ".github/workflows"],
     reason: "Pinned action versions, least-privilege permissions, and CI caching",
   },
   {
@@ -220,8 +221,7 @@ export const STACK_CATALOG: StackCatalogEntry[] = [
     label: "Ruby on Rails",
     suggestedSkillName: "rails-development",
     deps: ["rails"],
-    files: ["Gemfile"],
-    keywords: ["rails", "ruby", "rspec"],
+    keywords: ["rails", "ruby-on-rails", "activerecord"],
     reason: "ActiveRecord conventions, migrations, and RSpec/Minitest workflow",
   },
   {
@@ -314,6 +314,10 @@ const MCP_CONFIG_FILES = [
   ".claude/settings.local.json",
 ];
 
+function escapeRegExp(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
 function toKebabCase(raw: string): string {
   return raw
     .toLowerCase()
@@ -324,10 +328,30 @@ function toKebabCase(raw: string): string {
 
 function fileMatchesSimpleGlob(fileName: string, pattern: string): boolean {
   if (!pattern.includes("*")) return fileName === pattern;
-  const escaped = pattern
-    .replace(/[.+?^${}()|[\]\\]/g, "\\$&")
-    .replace(/\*/g, ".*");
-  return new RegExp(`^${escaped}$`).test(fileName);
+  let fi = 0;
+  let pi = 0;
+  let starIdx = -1;
+  let matchIdx = 0;
+  while (fi < fileName.length) {
+    if (pi < pattern.length && pattern[pi] === fileName[fi]) {
+      fi++;
+      pi++;
+    } else if (pi < pattern.length && pattern[pi] === "*") {
+      starIdx = pi;
+      matchIdx = fi;
+      pi++;
+    } else if (starIdx !== -1) {
+      pi = starIdx + 1;
+      matchIdx++;
+      fi = matchIdx;
+    } else {
+      return false;
+    }
+  }
+  while (pi < pattern.length && pattern[pi] === "*") {
+    pi++;
+  }
+  return pi === pattern.length;
 }
 
 async function detectCatalogSignals(
@@ -383,7 +407,7 @@ function skillMatchesCatalog(
     if (indexEntry?.match?.deps?.includes(dep)) return true;
   }
   for (const kw of catalog.keywords) {
-    const escaped = kw.replace(/[.+?^${}()|[\]\\]/g, "\\$&");
+    const escaped = escapeRegExp(kw);
     if (new RegExp(`(?:^|[^a-z0-9])${escaped}(?:$|[^a-z0-9])`, "i").test(hay)) {
       return true;
     }
@@ -482,15 +506,18 @@ async function analyzeMcpServers(
 
   for (const relFile of MCP_CONFIG_FILES) {
     const fullPath = path.join(projectDir, relFile);
-    let parsed: Record<string, unknown>;
+    let parsed: unknown;
     try {
       const raw = await fs.readFile(fullPath, "utf8");
-      parsed = JSON.parse(raw) as Record<string, unknown>;
+      parsed = JSON.parse(raw);
     } catch {
       continue;
     }
 
-    const servers = parsed.mcpServers;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      continue;
+    }
+    const servers = (parsed as Record<string, unknown>).mcpServers;
     if (!servers || typeof servers !== "object" || Array.isArray(servers)) {
       continue;
     }
@@ -501,7 +528,7 @@ async function analyzeMcpServers(
       seenServers.add(clean);
 
       // Check if an active skill already references this MCP server
-      const escaped = clean.replace(/[.+?^${}()|[\]\\]/g, "\\$&");
+      const escaped = escapeRegExp(clean);
       const alreadyCovered = new RegExp(
         `(?:^|[^a-z0-9])${escaped}(?:$|[^a-z0-9])`,
         "i",
@@ -529,50 +556,71 @@ async function analyzeWorkflowCandidates(
   // Check package.json scripts for multi-step release / deploy / migrate / codegen flows
   try {
     const raw = await fs.readFile(path.join(projectDir, "package.json"), "utf8");
-    const pkg = JSON.parse(raw) as { scripts?: Record<string, string> };
-    const scripts = pkg.scripts ?? {};
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return candidates;
+    }
+    const rawScripts = (parsed as Record<string, unknown>).scripts;
+    if (!rawScripts || typeof rawScripts !== "object" || Array.isArray(rawScripts)) {
+      return candidates;
+    }
+    const activeNames = [...activeSkills];
+    const hasActiveMatching = (re: RegExp): boolean =>
+      activeNames.some((n) => re.test(n));
+
     const interesting: Array<{
       key: string;
       suggestedName: string;
+      domainRe: RegExp;
       label: string;
       reason: string;
     }> = [];
 
-    for (const [key, cmd] of Object.entries(scripts)) {
+    for (const [key, rawCmd] of Object.entries(rawScripts as Record<string, unknown>)) {
+      if (typeof rawCmd !== "string") continue;
+      const cmd = sanitizeTerminalText(rawCmd).slice(0, 60);
       if (/\brelease\b/i.test(key)) {
         interesting.push({
           key,
           suggestedName: "release-workflow",
-          label: `npm script "${key}"`,
-          reason: `Codify release checklist & verification around \`${cmd.slice(0, 60)}\``,
+          domainRe: /release/i,
+          label: `npm script "${sanitizeTerminalText(key)}"`,
+          reason: `Codify release checklist & verification around \`${cmd}\``,
         });
       } else if (/\b(?:migrate|db:push|db:migrate|prisma:migrate)\b/i.test(key)) {
         interesting.push({
           key,
           suggestedName: "database-migrations",
-          label: `npm script "${key}"`,
-          reason: `Safe migration workflow & rollback checks around \`${cmd.slice(0, 60)}\``,
+          domainRe: /migrat/i,
+          label: `npm script "${sanitizeTerminalText(key)}"`,
+          reason: `Safe migration workflow & rollback checks around \`${cmd}\``,
         });
       } else if (/\bdeploy\b/i.test(key)) {
         interesting.push({
           key,
           suggestedName: "deploy-workflow",
-          label: `npm script "${key}"`,
-          reason: `Pre-deploy verification & rollback procedure around \`${cmd.slice(0, 60)}\``,
+          domainRe: /deploy/i,
+          label: `npm script "${sanitizeTerminalText(key)}"`,
+          reason: `Pre-deploy verification & rollback procedure around \`${cmd}\``,
         });
       } else if (/\b(?:codegen|generate)\b/i.test(key)) {
         interesting.push({
           key,
           suggestedName: "code-generation",
-          label: `npm script "${key}"`,
-          reason: `Regeneration order and verification around \`${cmd.slice(0, 60)}\``,
+          domainRe: /codegen|generat/i,
+          label: `npm script "${sanitizeTerminalText(key)}"`,
+          reason: `Regeneration order and verification around \`${cmd}\``,
         });
       }
     }
 
     const seenNames = new Set<string>();
     for (const item of interesting) {
-      if (seenNames.has(item.suggestedName) || activeSkills.has(item.suggestedName)) {
+      if (
+        seenNames.has(item.suggestedName) ||
+        activeSkills.has(item.suggestedName) ||
+        hasActiveMatching(item.domainRe)
+      ) {
         continue;
       }
       seenNames.add(item.suggestedName);
@@ -604,31 +652,19 @@ export async function inferLibraryMatchRules(
       continue;
     }
 
-    let bodySample = "";
-    try {
-      const raw = await fs.readFile(skill.skillMdPath, "utf8");
-      bodySample = raw.slice(0, 4000).toLowerCase();
-    } catch {
-      bodySample = "";
-    }
-
-    const hay = `${skill.name} ${skill.description ?? ""} ${bodySample}`.toLowerCase();
     const matchedDeps = new Set<string>();
     const matchedFiles = new Set<string>();
     const matchedLabels: string[] = [];
+    const nameAndDesc = `${skill.name} ${skill.description ?? ""}`.toLowerCase();
 
     for (const cat of STACK_CATALOG) {
-      // Require strong signal: either skill name contains keyword OR description contains keyword
-      const nameAndDesc = `${skill.name} ${skill.description ?? ""}`.toLowerCase();
       const hit = cat.keywords.some((kw) => {
-        const escaped = kw.replace(/[.+?^${}()|[\]\\]/g, "\\$&");
+        const escaped = escapeRegExp(kw);
         return new RegExp(`(?:^|[^a-z0-9])${escaped}(?:$|[^a-z0-9])`, "i").test(
           nameAndDesc,
         );
       });
       if (!hit) continue;
-      // Also sanity check against full content if ambiguous
-      if (!hay) continue;
       for (const d of cat.deps ?? []) matchedDeps.add(d);
       for (const f of cat.files ?? []) matchedFiles.add(f);
       matchedLabels.push(cat.label);
@@ -748,8 +784,12 @@ export async function analyzeProjectSuggestions(
   };
 }
 
+function sanitizePromptFragment(raw: string): string {
+  return sanitizeTerminalText(raw).replace(/`/g, "'").slice(0, 120);
+}
+
 export function buildAgentSkillPrompt(suggestions: ProjectSuggestions): string {
-  const projectName = path.basename(suggestions.projectDir);
+  const projectName = sanitizePromptFragment(path.basename(suggestions.projectDir));
   const lines: string[] = [
     `# Create / Improve Agent Skills for \`${projectName}\``,
     "",
@@ -757,7 +797,7 @@ export function buildAgentSkillPrompt(suggestions: ProjectSuggestions): string {
     "",
     "## Already Active Skills (avoid overlap / trigger collisions)",
     suggestions.activeSkills.length > 0
-      ? suggestions.activeSkills.map((s) => `- \`${s}\``).join("\n")
+      ? suggestions.activeSkills.map((s) => `- \`${sanitizePromptFragment(s)}\``).join("\n")
       : "- (none)",
     "",
   ];
@@ -766,7 +806,7 @@ export function buildAgentSkillPrompt(suggestions: ProjectSuggestions): string {
     lines.push("## Uncovered Stack Areas (candidates for new skills)");
     for (const gap of suggestions.stackGaps) {
       lines.push(
-        `- **${gap.label}** (${gap.matchedSignals.join(", ")}) → suggested name: \`${gap.suggestedSkillName}\` — ${gap.reason}`,
+        `- **${gap.label}** (${gap.matchedSignals.map(sanitizePromptFragment).join(", ")}) → suggested name: \`${gap.suggestedSkillName}\` — ${gap.reason}`,
       );
     }
     lines.push("");
@@ -776,7 +816,7 @@ export function buildAgentSkillPrompt(suggestions: ProjectSuggestions): string {
     lines.push("## Always-On Instruction Sections Worth Extracting into On-Demand Skills");
     for (const ext of suggestions.contextExtractions) {
       lines.push(
-        `- \`${ext.file}\` → \`## ${ext.heading}\` (~${ext.sectionTokens} tokens) → suggested skill: \`${ext.suggestedSkillName}\``,
+        `- \`${sanitizePromptFragment(ext.file)}\` → \`## ${sanitizePromptFragment(ext.heading)}\` (~${ext.sectionTokens} tokens) → suggested skill: \`${ext.suggestedSkillName}\``,
       );
     }
     lines.push("");
@@ -786,7 +826,7 @@ export function buildAgentSkillPrompt(suggestions: ProjectSuggestions): string {
     lines.push("## Configured MCP Servers Without a Companion Recipe Skill");
     for (const mcp of suggestions.mcpSuggestions) {
       lines.push(
-        `- MCP \`${mcp.server}\` (from \`${mcp.configFile}\`) → suggested skill: \`${mcp.suggestedSkillName}\``,
+        `- MCP \`${sanitizePromptFragment(mcp.server)}\` (from \`${sanitizePromptFragment(mcp.configFile)}\`) → suggested skill: \`${mcp.suggestedSkillName}\``,
       );
     }
     lines.push("");
@@ -796,7 +836,7 @@ export function buildAgentSkillPrompt(suggestions: ProjectSuggestions): string {
     lines.push("## Repo Scripts / Workflows Suitable for Playbook Skills");
     for (const wf of suggestions.workflowCandidates) {
       lines.push(
-        `- ${wf.label} (\`${wf.source}\`) → suggested skill: \`${wf.suggestedSkillName}\` — ${wf.reason}`,
+        `- ${sanitizePromptFragment(wf.label)} (\`${sanitizePromptFragment(wf.source)}\`) → suggested skill: \`${wf.suggestedSkillName}\` — ${sanitizePromptFragment(wf.reason)}`,
       );
     }
     lines.push("");

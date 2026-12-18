@@ -89,7 +89,7 @@ export async function runSuggestCommand(
     console.log(`\n  ${pc.bold("Already in your library (ready to add)")}`);
     for (const item of suggestions.libraryToEnable) {
       console.log(
-        `    ${icons.ok} ${pc.cyan(item.skill)} ${pc.dim(`(${item.reasons.join(", ")})`)}  ${icons.arrow} ${pc.dim(`skillctl add ${item.skill}`)}`,
+        `    ${icons.ok} ${pc.cyan(sanitizeTerminalText(item.skill))} ${pc.dim(`(${item.reasons.map(sanitizeTerminalText).join(", ")})`)}  ${icons.arrow} ${pc.dim(`skillctl add ${sanitizeTerminalText(item.skill)}`)}`,
       );
     }
   }
@@ -105,7 +105,7 @@ export async function runSuggestCommand(
         ruleFlags.push(`--files ${gap.matchRule.files.join(",")}`);
       }
       console.log(
-        `    ${icons.bullet} ${pc.bold(gap.label)} ${pc.dim(`(${gap.matchedSignals.join(", ")})`)}`,
+        `    ${icons.bullet} ${pc.bold(gap.label)} ${pc.dim(`(${gap.matchedSignals.map(sanitizeTerminalText).join(", ")})`)}`,
       );
       console.log(`      ${pc.dim(gap.reason)}`);
       console.log(
@@ -144,7 +144,7 @@ export async function runSuggestCommand(
     console.log(`\n  ${pc.bold("Repo scripts / workflows suitable as skills")}`);
     for (const wf of suggestions.workflowCandidates) {
       console.log(
-        `    ${icons.bullet} ${pc.bold(wf.label)} ${pc.dim(`(${wf.source})`)} — ${pc.dim(wf.reason)}`,
+        `    ${icons.bullet} ${pc.bold(sanitizeTerminalText(wf.label))} ${pc.dim(`(${sanitizeTerminalText(wf.source)})`)} — ${pc.dim(sanitizeTerminalText(wf.reason))}`,
       );
       console.log(
         `      ${icons.arrow} ${pc.cyan(`skillctl new ${wf.suggestedSkillName} --template workflow`)}`,

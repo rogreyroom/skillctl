@@ -434,10 +434,31 @@ function fileMatchesPattern(fileName: string, pattern: string): boolean {
   if (!pattern.includes("*")) {
     return fileName === pattern;
   }
-  const escaped = pattern
-    .replace(/[.+?^${}()|[\]\\]/g, "\\$&")
-    .replace(/\*/g, ".*");
-  return new RegExp(`^${escaped}$`).test(fileName);
+  // Linear-time wildcard matcher (ReDoS-safe even on patterns with multiple `*`)
+  let fi = 0;
+  let pi = 0;
+  let starIdx = -1;
+  let matchIdx = 0;
+  while (fi < fileName.length) {
+    if (pi < pattern.length && pattern[pi] === fileName[fi]) {
+      fi++;
+      pi++;
+    } else if (pi < pattern.length && pattern[pi] === "*") {
+      starIdx = pi;
+      matchIdx = fi;
+      pi++;
+    } else if (starIdx !== -1) {
+      pi = starIdx + 1;
+      matchIdx++;
+      fi = matchIdx;
+    } else {
+      return false;
+    }
+  }
+  while (pi < pattern.length && pattern[pi] === "*") {
+    pi++;
+  }
+  return pi === pattern.length;
 }
 
 async function projectHasFilePattern(

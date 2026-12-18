@@ -25,7 +25,7 @@ import {
   syncProject,
   syncRaycast,
 } from "../linker.js";
-import { runInstallCommand } from "./install.js";
+import { parseNpmInstallSource, runInstallCommand } from "./install.js";
 import {
   getPrivateLibraryPath,
   getProjectAgentsSkillsDir,
@@ -331,7 +331,7 @@ async function installMissingProjectSkills(
     if (isPrivate) continue;
 
     const source = entry.source ?? index.skills[skillName]?.source;
-    if (!source || source.startsWith("npm:")) continue;
+    if (!source || parseNpmInstallSource(source)) continue;
 
     const list = bySource.get(source) ?? [];
     list.push(skillName);

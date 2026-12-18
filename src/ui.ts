@@ -4,7 +4,7 @@ import pc from "picocolors";
 const ANSI_RE = /\x1b\[[0-9;]*m/g;
 // eslint-disable-next-line no-control-regex
 const TERMINAL_ESCAPE_RE =
-  /\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[PX^_][^\x1b]*\x1b\\|\x1b\[[0-?]*[ -/]*[@-~]|\x1b[@-Z\\-_]|[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/g;
+  /\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[PX^_][^\x1b]*\x1b\\|\x1b\[[0-?]*[ -/]*[@-~]|\x1b[@-Z\\-_]|[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]|[\u202A-\u202E\u2066-\u2069\u200E\u200F\u061C]|[\u{E0000}-\u{E007F}]/gu;
 
 export function stripAnsi(str: string): string {
   return str.replace(ANSI_RE, "");

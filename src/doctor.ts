@@ -19,6 +19,7 @@ import {
   RECOMMENDED_MAX_GLOBAL_SKILLS,
   RECOMMENDED_MAX_PROJECT_DESC_CHARS,
   RECOMMENDED_MAX_PROJECT_SKILLS,
+  VALIDATION_WARN_CODES,
 } from "./library.js";
 import {
   copySkillDir,
@@ -53,18 +54,7 @@ import type {
   DoctorIssue,
   LibraryIndex,
   SkillInfo,
-  SkillValidationIssue,
 } from "./types.js";
-
-const VALIDATION_WARN_CODES = new Set<SkillValidationIssue["code"]>([
-  "missing-description",
-  "description-too-long",
-  "description-too-short",
-  "description-person-style",
-  "skill-body-too-large",
-  "broken-reference-link",
-  "script-not-executable",
-]);
 
 async function checkBrokenSymlinks(
   dirPath: string,

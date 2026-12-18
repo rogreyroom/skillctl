@@ -12,7 +12,9 @@ import {
   isValidSkillName,
   listLibrarySkills,
   loadLibraryIndex,
+  MAX_SKILL_NAME_LENGTH,
   saveLibraryIndex,
+  VALIDATION_WARN_CODES,
 } from "../library.js";
 import { pathExists, resolveGitInfo, syncGlobal, syncRaycast } from "../linker.js";
 
@@ -57,6 +59,15 @@ export async function runNewSkillCommand(
     console.error(
       pc.red(
         `Invalid skill name "${name}". Use kebab-case (lowercase letters, digits, hyphens — e.g. "my-skill").`,
+      ),
+    );
+    process.exitCode = 1;
+    return;
+  }
+  if (name.length > MAX_SKILL_NAME_LENGTH) {
+    console.error(
+      pc.red(
+        `Skill name "${name}" exceeds the ${MAX_SKILL_NAME_LENGTH}-character limit (${name.length}).`,
       ),
     );
     process.exitCode = 1;
@@ -250,7 +261,9 @@ export async function runNewSkillCommand(
         .filter(Boolean)
     : [];
 
+  const existingEntry = index.skills[name] ?? {};
   index.skills[name] = {
+    ...existingEntry,
     ...(deps.length > 0 || files.length > 0
       ? {
           match: {
@@ -464,7 +477,10 @@ export async function runInfoCommand(skillName: string): Promise<void> {
   if (skill.issues.length > 0) {
     console.log("");
     for (const i of skill.issues) {
-      console.log(`  ${icons.err} ${pc.red(i.message)}`);
+      const isWarn = VALIDATION_WARN_CODES.has(i.code);
+      const icon = isWarn ? icons.warn : icons.err;
+      const msg = sanitizeTerminalText(i.message);
+      console.log(`  ${icon} ${isWarn ? pc.yellow(msg) : pc.red(msg)}`);
     }
   }
   console.log("");
@@ -525,13 +541,21 @@ export async function runEditCommand(skillName?: string): Promise<void> {
       `${icons.ok} ${pc.green(`${updated.name}/SKILL.md is valid.`)}`,
     );
   } else {
+    const hasErrors = updated.issues.some(
+      (i) => !VALIDATION_WARN_CODES.has(i.code),
+    );
     console.log(
       `${icons.warn} ${pc.yellow(`Validation issues in ${updated.name}/SKILL.md:`)}`,
     );
     for (const issue of updated.issues) {
-      console.log(`  ${icons.err} ${pc.red(sanitizeTerminalText(issue.message))}`);
+      const isWarn = VALIDATION_WARN_CODES.has(issue.code);
+      const icon = isWarn ? icons.warn : icons.err;
+      const msg = sanitizeTerminalText(issue.message);
+      console.log(`  ${icon} ${isWarn ? pc.yellow(msg) : pc.red(msg)}`);
     }
-    process.exitCode = 1;
+    if (hasErrors) {
+      process.exitCode = 1;
+    }
   }
 }
 

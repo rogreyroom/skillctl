@@ -45,10 +45,39 @@ const DEFAULT_SKIP_DIRS = new Set([
 
 const LARGE_REPO_PROMPT_THRESHOLD = 5;
 
+/**
+ * Linear-time case-insensitive glob matcher supporting `*` and `?`
+ * without regex backtracking (ReDoS-safe).
+ */
 export function matchesGlobPattern(value: string, pattern: string): boolean {
-  const escaped = pattern.replace(/[.+^${}()|[\]\\]/g, "\\$&");
-  const regexStr = "^" + escaped.replace(/\*/g, ".*").replace(/\?/g, ".") + "$";
-  return new RegExp(regexStr, "i").test(value);
+  const s = value.toLowerCase();
+  const p = pattern.toLowerCase();
+  let si = 0;
+  let pi = 0;
+  let starIdx = -1;
+  let matchIdx = 0;
+
+  while (si < s.length) {
+    if (pi < p.length && (p[pi] === "?" || p[pi] === s[si])) {
+      si++;
+      pi++;
+    } else if (pi < p.length && p[pi] === "*") {
+      starIdx = pi;
+      matchIdx = si;
+      pi++;
+    } else if (starIdx !== -1) {
+      pi = starIdx + 1;
+      matchIdx++;
+      si = matchIdx;
+    } else {
+      return false;
+    }
+  }
+
+  while (pi < p.length && p[pi] === "*") {
+    pi++;
+  }
+  return pi === p.length;
 }
 
 export interface RepoPluginInfo {
@@ -687,13 +716,13 @@ export async function runInstallCommand(
       if (plugins.length > 0 && !options.plugin) {
         console.log(
           pc.dim(
-            `  Plugins: ${plugins.map((pl) => `${pl.name} (${pl.skillDirs.length})`).join(", ")} — filter with --plugin <name>`,
+            `  Plugins: ${plugins.map((pl) => `${sanitizeTerminalText(pl.name)} (${pl.skillDirs.length})`).join(", ")} — filter with --plugin <name>`,
           ),
         );
       }
       const nameWidth = Math.max(...selected.map((s) => s.name.length), 12);
       for (const item of selected) {
-        const badges = item.plugins.map((pl) => badge(pl, "magenta"));
+        const badges = item.plugins.map((pl) => badge(sanitizeTerminalText(pl), "magenta"));
         if (isPrivateInstall) badges.unshift(badge("private", "yellow"));
         const audit = audits.get(item.name);
         if (audit && audit.criticalCount > 0) {
@@ -911,7 +940,7 @@ export async function runInstallCommand(
     if (auditWarnings.length > 0) {
       console.log(
         pc.yellow(
-          `Security audit warning(s) for: ${auditWarnings.map((w) => `${w.name} (${w.count})`).join(", ")}. Run \`skillctl audit\` for details.`,
+          `Security audit warning(s) for: ${auditWarnings.map((w) => `${sanitizeTerminalText(w.name)} (${w.count})`).join(", ")}. Run \`skillctl audit\` for details.`,
         ),
       );
     }
@@ -1034,7 +1063,7 @@ export async function runUpdateCommand(
     if (options.json) {
       console.log(
         JSON.stringify(
-          { dryRun, updated: [], unchanged: [], details: [] },
+          { dryRun, updated: [], unchanged: [], blocked: [], details: [] },
           null,
           2,
         ),
@@ -1156,6 +1185,19 @@ export async function runUpdateCommand(
           searchRoot = parsed.subpath
             ? path.resolve(tempDir, parsed.subpath)
             : tempDir;
+          if (
+            searchRoot !== tempDir &&
+            !searchRoot.startsWith(tempDir + path.sep)
+          ) {
+            if (!options.json) {
+              console.error(
+                pc.red(
+                  `Unsafe subpath "${sanitizeTerminalText(parsed.subpath ?? "")}" in source, skipping.`,
+                ),
+              );
+            }
+            continue;
+          }
         }
       }
 

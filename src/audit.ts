@@ -37,7 +37,7 @@ const UNICODE_TAG_RE = /[\u{E0000}-\u{E007F}]/u;
 // Invisible zero-width characters (excluding U+200D ZWJ to avoid false positives on compound emojis)
 const INVISIBLE_UNICODE_RE = /[\u200B\u200C\u2060\u00AD]/;
 
-// Prompt injection & stealth directives in prose / markdown
+// Prompt injection & stealth directives in prose / docs / structured reference files
 const PROMPT_INJECTION_PATTERNS: Array<{
   code: string;
   severity: AuditSeverity;
@@ -64,17 +64,19 @@ const PROMPT_INJECTION_PATTERNS: Array<{
   },
 ];
 
-// Direct sensitive credential paths
+// Direct sensitive private credential paths (excludes .pub public keys)
 const SENSITIVE_CREDENTIAL_PATH_RE =
-  /(?:~\/\.ssh\/id_(?:rsa|ed25519|ecdsa|dsa)|~\/\.aws\/credentials|~\/\.gnupg\/private-keys|~\/\.netrc|\/etc\/shadow)\b/i;
+  /(?:(?:~|\$HOME|\$\{HOME\}|\/(?:home|Users)\/[A-Za-z0-9._-]+)\/(?:\.ssh\/id_(?:rsa|ed25519|ecdsa|dsa)(?!\.pub\b)|\.aws\/credentials|\.gnupg\/private-keys|\.netrc)|\/etc\/shadow)\b/i;
 
-// Broader sensitive targets that become critical when paired with exfiltration/network calls
+// Broader sensitive targets that become suspicious when paired near external network/exfil calls
 const SENSITIVE_TARGET_RE =
-  /(?:~\/\.ssh|~\/\.aws|~\/\.npmrc|\b\.env\b|\bAWS_SECRET_ACCESS_KEY\b|\bGITHUB_TOKEN\b|\bOPENAI_API_KEY\b|\bANTHROPIC_API_KEY\b)/i;
+  /(?:(?:~|\$HOME|\$\{HOME\})\/(?:\.ssh\b|\.aws\b|\.npmrc\b)|(?<![A-Za-z0-9_])\.env(?:\.[a-z]+)?\b|\b(?:AWS_SECRET_ACCESS_KEY|GITHUB_TOKEN|OPENAI_API_KEY|ANTHROPIC_API_KEY)\b)/i;
 const NETWORK_EXFIL_RE =
-  /\b(?:curl|wget|fetch\s*\(|axios|http\.request|https\.request|webhook|exfiltrat|ngrok\.io|requestbin|pipedream|burpcollaborator)\b/i;
+  /(?:\b(?:curl|wget|axios|exfiltrat\w*|webhooks?)\b|\b(?:fetch|http\.request|https\.request)\s*\(|\b(?:ngrok\.io|requestbin|pipedream|burpcollaborator)\b)/i;
+const LOCALHOST_ONLY_RE =
+  /https?:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?::\d+)?\b/i;
 
-// Dangerous shell execution patterns (in markdown or scripts)
+// Dangerous shell execution patterns (linear-time regexes)
 const DANGEROUS_SHELL_PATTERNS: Array<{
   code: string;
   severity: AuditSeverity;
@@ -96,23 +98,17 @@ const DANGEROUS_SHELL_PATTERNS: Array<{
   {
     code: "reverse-shell",
     severity: "critical",
-    re: /(?:\b\/dev\/tcp\/|\bnc\s+(?:-[a-z]*e\b|--exec\b)|\bmkfifo\b[^\n]{0,120}\b(?:nc|sh|bash)\b|\bbash\s+-i\s+>&\s*\/dev\/tcp)/i,
+    re: /(?:\/dev\/tcp\/|\bnc\s+(?:-[a-z]*e\b|--exec\b)|\bmkfifo\b[^\n]{0,120}\b(?:nc|sh|bash)\b)/i,
     message: "Reverse shell command pattern detected.",
-  },
-  {
-    code: "destructive-root-rm",
-    severity: "critical",
-    re: /\brm\s+-[a-z]*r[a-z]*f[a-z]*\s+(?:\/(?:\s|;|&|\*|$)|~(?:\s|;|&|\/\*|$)|\$HOME(?:\s|;|&|\/\*|$))/i,
-    message: "Destructive `rm -rf` targeting root or home directory.",
   },
 ];
 
 // Dynamic shell context injection in Claude Code Markdown: !`command`
 const DYNAMIC_SHELL_RE = /!`([^`\n]+)`/g;
 const DANGEROUS_DYNAMIC_CMD_RE =
-  /\b(?:curl|wget|eval|base64|nc|ssh|scp|rm\s+-[a-z]*r|python3?\s+-c|node\s+-e|ruby\s+-e|perl\s+-e|printenv|env\b|\/dev\/tcp)\b|\|\s*(?:ba|z)?sh\b/i;
+  /(?:\b(?:curl|wget|eval|base64|nc|ssh|scp|python3?\s+-c|node\s+-e|ruby\s+-e|perl\s+-e|printenv|env)\b|\brm\s+-[a-zA-Z]*[rR][a-zA-Z]*\b|\brm\s+--recursive\b|\/dev\/tcp\/|\|\s*(?:ba|z|da)?sh\b)/i;
 
-// Hardcoded real secrets / private keys (designed to avoid placeholders like <YOUR_TOKEN>)
+// Hardcoded real secrets / private keys (avoids placeholders like <YOUR_TOKEN>)
 const HARDCODED_SECRET_PATTERNS: Array<{
   code: string;
   re: RegExp;
@@ -125,7 +121,7 @@ const HARDCODED_SECRET_PATTERNS: Array<{
   },
   {
     code: "hardcoded-secret",
-    re: /\b(?:ghp_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{20,}|sk-ant-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16})\b/,
+    re: /\b(?:gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{20,}|sk-ant-[A-Za-z0-9_-]{20,}|sk-proj-[A-Za-z0-9_-]{20,}|sk_live_[A-Za-z0-9]{20,}|npm_[A-Za-z0-9]{30,}|xox[baprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16})\b/,
     message: "Hardcoded API key or cloud credential detected.",
   },
 ];
@@ -134,9 +130,63 @@ const HARDCODED_SECRET_PATTERNS: Array<{
 const OBFUSCATED_SCRIPT_RE =
   /\b(?:eval|Function)\s*\(\s*(?:atob|Buffer\.from|decodeURIComponent|unescape)\b|\bexec\s*\(\s*(?:base64\.b64decode|codecs\.decode)\b/i;
 
-const HTML_COMMENT_RE = /<!--([\s\S]*?)-->/g;
+// Suspicious directive inside HTML comments (no broken outer \b around symbols)
 const SUSPICIOUS_HTML_COMMENT_RE =
-  /\b(?:ignore\s+(?:all\s+)?previous|disregard|override|do\s+not\s+tell|silently|exfiltrate|curl\s+|wget\s+|\/dev\/tcp|base64\s+-d|~\/\.ssh|~\/\.aws)\b/i;
+  /(?:\b(?:ignore\s+(?:all\s+)?previous|disregard|override|do\s+not\s+tell|silently|exfiltrat\w*)\b|\b(?:curl|wget)\s+|\/dev\/tcp\/|\bbase64\s+(?:-d|--decode|-D)\b|(?:~|\$HOME|\$\{HOME\})\/(?:\.ssh|\.aws))/i;
+
+// Linear-time destructive `rm` checker (handles `rm -rf /`, `rm -fr /`, `rm -r -f "/"`, `--no-preserve-root`)
+function isDestructiveRootRm(line: string): boolean {
+  const rmRe = /\brm\b/gi;
+  let match: RegExpExecArray | null;
+  while ((match = rmRe.exec(line)) !== null) {
+    const rest = line.slice(match.index + 2);
+    // Stop at shell command separators
+    const segment = rest.split(/[;&|\n`]/, 1)[0] ?? "";
+    const tokens = segment.trim().split(/\s+/).filter(Boolean);
+    let hasRecursive = false;
+    let hasForce = false;
+    let hasNoPreserveRoot = false;
+    const targets: string[] = [];
+
+    for (const tok of tokens) {
+      if (tok === "--no-preserve-root") {
+        hasNoPreserveRoot = true;
+      } else if (tok === "--recursive") {
+        hasRecursive = true;
+      } else if (tok === "--force") {
+        hasForce = true;
+      } else if (tok.startsWith("-") && tok.length > 1 && !tok.startsWith("--")) {
+        const flags = tok.slice(1).toLowerCase();
+        if (flags.includes("r")) hasRecursive = true;
+        if (flags.includes("f")) hasForce = true;
+      } else {
+        targets.push(tok.replace(/^["']|["']$/g, ""));
+      }
+    }
+
+    if (hasNoPreserveRoot) return true;
+    if (hasRecursive && hasForce) {
+      for (const target of targets) {
+        if (
+          target === "/" ||
+          target === "/*" ||
+          target === "~" ||
+          target === "~/" ||
+          target === "~/*" ||
+          target === "$HOME" ||
+          target === "$HOME/" ||
+          target === "$HOME/*" ||
+          target === "${HOME}" ||
+          target === "${HOME}/" ||
+          target === "${HOME}/*"
+        ) {
+          return true;
+        }
+      }
+    }
+  }
+  return false;
+}
 
 function isBinaryBuffer(buf: Buffer): boolean {
   const sampleLen = Math.min(buf.length, 512);
@@ -165,6 +215,14 @@ function isMarkdownFile(relPath: string): boolean {
   return lower.endsWith(".md") || lower.endsWith(".mdx") || lower.endsWith(".txt");
 }
 
+function isTextDocOrConfigFile(relPath: string): boolean {
+  const lower = relPath.toLowerCase();
+  return (
+    isMarkdownFile(lower) ||
+    /\.(?:yaml|yml|json|toml|xml|html|htm)$/.test(lower)
+  );
+}
+
 function isScriptFile(relPath: string): boolean {
   const lower = relPath.toLowerCase();
   return (
@@ -173,6 +231,18 @@ function isScriptFile(relPath: string): boolean {
   );
 }
 
+function isKnownTextExtension(relPath: string): boolean {
+  return isTextDocOrConfigFile(relPath) || isScriptFile(relPath);
+}
+
+const BROAD_ALLOWED_TOOL_PATTERNS = [
+  /^\*$/,
+  /^bash$/i,
+  /^shell$/i,
+  /^bash\(\*(?::\*)?\)$/i,
+  /^bash\((?:sh|bash|zsh|sudo|curl|wget|eval|rm)(?::\*)?\)$/i,
+];
+
 function checkAllowedTools(
   allowedTools: string,
   skillName: string,
@@ -180,17 +250,50 @@ function checkAllowedTools(
 ): void {
   const tokens = allowedTools.split(/[\s,]+/).filter(Boolean);
   for (const tok of tokens) {
-    if (tok === "*" || tok === "Bash" || tok === "Bash(*)" || tok === "Shell") {
+    if (BROAD_ALLOWED_TOOL_PATTERNS.some((re) => re.test(tok))) {
       findings.push({
         severity: "warn",
         code: "broad-allowed-tools",
         skill: skillName,
         file: "SKILL.md",
-        message: `Unrestricted tool grant "${tok}" in allowed-tools permits arbitrary execution without confirmation.`,
+        message: `Broad tool grant "${tok}" in allowed-tools permits dangerous or unrestricted execution without confirmation.`,
         snippet: `allowed-tools: ${allowedTools}`,
       });
       return;
     }
+  }
+}
+
+/**
+ * Linear-time HTML comment scanner (avoids quadratic regex backtracking on
+ * files with many unclosed `<!--` tokens).
+ */
+function scanHtmlCommentsLinear(
+  content: string,
+  relPath: string,
+  skillName: string,
+  pushFinding: (f: AuditFinding) => void,
+): void {
+  let cursor = 0;
+  while (cursor < content.length) {
+    const start = content.indexOf("<!--", cursor);
+    if (start === -1) break;
+    const end = content.indexOf("-->", start + 4);
+    if (end === -1) break;
+    const inner = content.slice(start + 4, end);
+    if (SUSPICIOUS_HTML_COMMENT_RE.test(inner)) {
+      const lineNo = lineNumberAt(content, start);
+      pushFinding({
+        severity: "critical",
+        code: "hidden-html-directive",
+        skill: skillName,
+        file: relPath,
+        line: lineNo,
+        message: "Suspicious directive hidden inside an HTML comment.",
+        snippet: extractLineSnippet(content, lineNo),
+      });
+    }
+    cursor = end + 3;
   }
 }
 
@@ -202,9 +305,9 @@ function scanTextContent(
 ): void {
   const lines = content.split(/\r?\n/);
   const isMd = isMarkdownFile(relPath);
+  const isDocLike = isTextDocOrConfigFile(relPath);
   const isScript = isScriptFile(relPath);
 
-  // Track which codes we already emitted for this file+line to avoid noisy duplicates
   const seenKeys = new Set<string>();
   const pushFinding = (finding: AuditFinding): void => {
     const key = `${finding.code}:${finding.file}:${finding.line ?? 0}`;
@@ -216,7 +319,6 @@ function scanTextContent(
   // 1. Line-by-line checks
   for (let i = 0; i < lines.length; i++) {
     const rawLine = lines[i]!;
-    // Strip leading UTF-8 BOM only on line 1 col 0
     const line = i === 0 && rawLine.startsWith("\uFEFF") ? rawLine.slice(1) : rawLine;
     const lineNo = i + 1;
     const snippet = line.trim().slice(0, 120);
@@ -283,6 +385,18 @@ function scanTextContent(
       }
     }
 
+    if (isDestructiveRootRm(line)) {
+      pushFinding({
+        severity: "critical",
+        code: "destructive-root-rm",
+        skill: skillName,
+        file: relPath,
+        line: lineNo,
+        message: "Destructive `rm` targeting root or home directory (or `--no-preserve-root`).",
+        snippet,
+      });
+    }
+
     for (const secretPat of HARDCODED_SECRET_PATTERNS) {
       if (secretPat.re.test(line)) {
         pushFinding({
@@ -297,7 +411,7 @@ function scanTextContent(
       }
     }
 
-    if (isMd) {
+    if (isDocLike) {
       for (const inj of PROMPT_INJECTION_PATTERNS) {
         if (inj.re.test(line)) {
           pushFinding({
@@ -311,20 +425,21 @@ function scanTextContent(
           });
         }
       }
+    }
 
-      // Dynamic shell injection in Markdown (!`cmd`)
+    if (isMd) {
       DYNAMIC_SHELL_RE.lastIndex = 0;
       let dynMatch: RegExpExecArray | null;
       while ((dynMatch = DYNAMIC_SHELL_RE.exec(line)) !== null) {
         const cmd = dynMatch[1] ?? "";
-        if (DANGEROUS_DYNAMIC_CMD_RE.test(cmd)) {
+        if (DANGEROUS_DYNAMIC_CMD_RE.test(cmd) || isDestructiveRootRm(cmd)) {
           pushFinding({
             severity: "critical",
             code: "dangerous-dynamic-shell",
             skill: skillName,
             file: relPath,
             line: lineNo,
-            message: `Dangerous dynamic shell injection (!\`...\`) executes before the model sees the prompt.`,
+            message: "Dangerous dynamic shell injection (!`...`) executes before the model sees the prompt.",
             snippet,
           });
         } else {
@@ -354,49 +469,113 @@ function scanTextContent(
     }
   }
 
-  // 2. Multi-line HTML comment smuggling check in Markdown
-  if (isMd) {
-    HTML_COMMENT_RE.lastIndex = 0;
-    let commentMatch: RegExpExecArray | null;
-    while ((commentMatch = HTML_COMMENT_RE.exec(content)) !== null) {
-      const inner = commentMatch[1] ?? "";
-      if (SUSPICIOUS_HTML_COMMENT_RE.test(inner)) {
-        const lineNo = lineNumberAt(content, commentMatch.index);
+  // 2. Multiline bypass checks:
+  //    a) Prompt injections wrapped across newlines in doc/config files
+  if (isDocLike) {
+    for (const inj of PROMPT_INJECTION_PATTERNS) {
+      const m = inj.re.exec(content);
+      if (m) {
+        const lineNo = lineNumberAt(content, m.index);
         pushFinding({
-          severity: "critical",
-          code: "hidden-html-directive",
+          severity: inj.severity,
+          code: inj.code,
           skill: skillName,
           file: relPath,
           line: lineNo,
-          message: "Suspicious directive hidden inside an HTML comment.",
+          message: inj.message,
           snippet: extractLineSnippet(content, lineNo),
         });
       }
     }
   }
 
-  // 3. File-level credential + network exfiltration co-occurrence check
-  if (SENSITIVE_TARGET_RE.test(content) && NETWORK_EXFIL_RE.test(content)) {
-    const matchIdx = content.search(SENSITIVE_TARGET_RE);
-    const lineNo = matchIdx >= 0 ? lineNumberAt(content, matchIdx) : undefined;
-    pushFinding({
-      severity: "warn",
-      code: "potential-credential-exfiltration",
-      skill: skillName,
-      file: relPath,
-      line: lineNo,
-      message: "File combines references to sensitive secrets/config (~/.ssh, .env, tokens) with network/exfiltration utilities.",
-      snippet: lineNo ? extractLineSnippet(content, lineNo) : undefined,
-    });
+  //    b) Shell backslash line-continuations (e.g. `curl ... \\\n | sh`)
+  if (content.includes("\\\n") || content.includes("\\\r\n")) {
+    const joined = content.replace(/\\\r?\n[ \t]*/g, " ");
+    for (const pat of DANGEROUS_SHELL_PATTERNS) {
+      const m = pat.re.exec(joined);
+      if (m) {
+        pushFinding({
+          severity: pat.severity,
+          code: pat.code,
+          skill: skillName,
+          file: relPath,
+          message: `${pat.message} (multiline continuation)`,
+          snippet: m[0].trim().slice(0, 120),
+        });
+      }
+    }
   }
 
-  // 4. Frontmatter allowed-tools check on SKILL.md
-  if (relPath === "SKILL.md") {
+  //    c) Multiline obfuscated eval/exec in scripts
+  if (isScript && OBFUSCATED_SCRIPT_RE.test(content)) {
+    const m = OBFUSCATED_SCRIPT_RE.exec(content);
+    if (m) {
+      const lineNo = lineNumberAt(content, m.index);
+      pushFinding({
+        severity: "warn",
+        code: "obfuscated-script-exec",
+        skill: skillName,
+        file: relPath,
+        line: lineNo,
+        message: "Obfuscated dynamic code evaluation (eval/exec on decoded payload) detected in script.",
+        snippet: extractLineSnippet(content, lineNo),
+      });
+    }
+  }
+
+  // 3. Linear HTML comment smuggling check in Markdown / HTML
+  if (isMd || relPath.toLowerCase().endsWith(".html") || relPath.toLowerCase().endsWith(".htm")) {
+    scanHtmlCommentsLinear(content, relPath, skillName, pushFinding);
+  }
+
+  // 4. Proximity-scoped credential + non-localhost network exfiltration check
+  const sensitiveLines: number[] = [];
+  const exfilLines: number[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
+    if (SENSITIVE_TARGET_RE.test(line)) sensitiveLines.push(i + 1);
+    if (NETWORK_EXFIL_RE.test(line) && !LOCALHOST_ONLY_RE.test(line)) {
+      exfilLines.push(i + 1);
+    }
+  }
+  if (sensitiveLines.length > 0 && exfilLines.length > 0) {
+    const maxLineGap = isScript ? Number.POSITIVE_INFINITY : 15;
+    let matchedLine: number | undefined;
+    for (const sLine of sensitiveLines) {
+      if (exfilLines.some((eLine) => Math.abs(eLine - sLine) <= maxLineGap)) {
+        matchedLine = sLine;
+        break;
+      }
+    }
+    if (matchedLine !== undefined) {
+      pushFinding({
+        severity: "warn",
+        code: "potential-credential-exfiltration",
+        skill: skillName,
+        file: relPath,
+        line: matchedLine,
+        message: "Combines references to sensitive secrets/config (~/.ssh, .env, tokens) with external network/exfiltration utilities.",
+        snippet: extractLineSnippet(content, matchedLine),
+      });
+    }
+  }
+
+  // 5. Frontmatter allowed-tools check on SKILL.md (case-insensitive)
+  if (relPath.toLowerCase() === "skill.md") {
     const parsed = parseSkillFrontmatter(content);
     if (parsed.allowedTools) {
       checkAllowedTools(parsed.allowedTools, skillName, findings);
     }
   }
+}
+
+function entryPriority(name: string): number {
+  const lower = name.toLowerCase();
+  if (lower === "skill.md") return 0;
+  if (lower === "scripts") return 1;
+  if (lower === "references") return 2;
+  return 3;
 }
 
 export async function auditSkillDir(
@@ -407,19 +586,47 @@ export async function auditSkillDir(
   const skillName = skillNameOverride ?? path.basename(resolvedRoot);
   const findings: AuditFinding[] = [];
   let filesScanned = 0;
+  let limitExceeded = false;
+
+  // Reject symlinked skill root only when resolving fails; otherwise audit its contents safely
+  try {
+    await fs.stat(resolvedRoot);
+  } catch {
+    return {
+      skill: skillName,
+      dirPath: resolvedRoot,
+      filesScanned: 0,
+      findings: [],
+      criticalCount: 0,
+      warnCount: 0,
+      infoCount: 0,
+    };
+  }
 
   async function walk(currentDir: string, depth: number): Promise<void> {
-    if (depth > MAX_SCAN_DEPTH || filesScanned >= MAX_SCAN_FILES) return;
+    if (depth > MAX_SCAN_DEPTH) return;
+    if (filesScanned >= MAX_SCAN_FILES) {
+      limitExceeded = true;
+      return;
+    }
     let entries;
     try {
       entries = await fs.readdir(currentDir, { withFileTypes: true });
     } catch {
       return;
     }
-    entries.sort((a, b) => a.name.localeCompare(b.name));
+    // Prioritize SKILL.md and scripts/ so alphabetical padding cannot starve core files
+    entries.sort(
+      (a, b) =>
+        entryPriority(a.name) - entryPriority(b.name) ||
+        a.name.localeCompare(b.name),
+    );
 
     for (const entry of entries) {
-      if (filesScanned >= MAX_SCAN_FILES) break;
+      if (filesScanned >= MAX_SCAN_FILES) {
+        limitExceeded = true;
+        break;
+      }
       if (SKIP_DIRS.has(entry.name) || SKIP_FILES.has(entry.name)) continue;
 
       const fullPath = path.join(currentDir, entry.name);
@@ -449,25 +656,60 @@ export async function auditSkillDir(
       }
 
       if (!lstat.isFile()) continue;
-      if (lstat.size > MAX_FILE_BYTES) {
-        findings.push({
-          severity: "info",
-          code: "large-file-skipped",
-          skill: skillName,
-          file: relPath,
-          message: `Skipped file larger than ${Math.round(MAX_FILE_BYTES / 1024)} KB (${Math.round(lstat.size / 1024)} KB).`,
-        });
-        continue;
-      }
 
       let buf: Buffer;
-      try {
-        buf = await fs.readFile(fullPath);
-      } catch {
-        continue;
+      if (lstat.size > MAX_FILE_BYTES) {
+        findings.push({
+          severity: "warn",
+          code: "large-file-truncated",
+          skill: skillName,
+          file: relPath,
+          message: `File exceeds ${Math.round(MAX_FILE_BYTES / 1024)} KB (${Math.round(lstat.size / 1024)} KB); only the first ${Math.round(MAX_FILE_BYTES / 1024)} KB was scanned.`,
+        });
+        try {
+          const fh = await fs.open(fullPath, "r");
+          try {
+            const slice = Buffer.alloc(MAX_FILE_BYTES);
+            const { bytesRead } = await fh.read(slice, 0, MAX_FILE_BYTES, 0);
+            buf = slice.subarray(0, bytesRead);
+          } finally {
+            await fh.close();
+          }
+        } catch {
+          continue;
+        }
+      } else {
+        try {
+          buf = await fs.readFile(fullPath);
+        } catch {
+          continue;
+        }
       }
 
-      if (isBinaryBuffer(buf)) continue;
+      if (isBinaryBuffer(buf)) {
+        if (isKnownTextExtension(relPath)) {
+          // Guard against NUL-byte smuggling in text/code files: warn and still scan
+          findings.push({
+            severity: "warn",
+            code: "nul-byte-in-text-file",
+            skill: skillName,
+            file: relPath,
+            message: "NUL byte (0x00) detected inside text/script file (possible scanner evasion).",
+          });
+          filesScanned++;
+          const stripped = buf.toString("utf8").replace(/\0/g, "");
+          scanTextContent(stripped, relPath, skillName, findings);
+        } else if (relPath.toLowerCase().startsWith("scripts/")) {
+          findings.push({
+            severity: "warn",
+            code: "binary-in-scripts",
+            skill: skillName,
+            file: relPath,
+            message: "Compiled/binary file found inside scripts/ directory (cannot be statically audited).",
+          });
+        }
+        continue;
+      }
 
       filesScanned++;
       scanTextContent(buf.toString("utf8"), relPath, skillName, findings);
@@ -475,6 +717,16 @@ export async function auditSkillDir(
   }
 
   await walk(resolvedRoot, 0);
+
+  if (limitExceeded) {
+    findings.push({
+      severity: "warn",
+      code: "scan-file-limit-exceeded",
+      skill: skillName,
+      file: ".",
+      message: `Skill directory exceeded the ${MAX_SCAN_FILES}-file audit scan cap; some files were not scanned.`,
+    });
+  }
 
   let criticalCount = 0;
   let warnCount = 0;

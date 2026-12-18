@@ -99,18 +99,17 @@ const STOPWORDS = new Set([
 ]);
 
 export function extractDescriptionKeywords(description: string): Set<string> {
-  // Strip "Do not use..." / "When NOT to use..." negative trigger clauses so
-  // explicit disambiguation text does not falsely trigger collisions
+  // Strip negative trigger clauses ("Do not use...", "When NOT to use...", etc.)
+  // so explicit disambiguation text does not falsely trigger collisions.
   const positivePart = description.replace(
-    /\b(?:do\s+not\s+use|don't\s+use|not\s+for|avoid\s+using)[^.;\n]*/gi,
+    /\b(?:do\s+not\s+use|don't\s+use|when\s+not\s+to\s+use|not\s+intended\s+for|not\s+for|avoid\s+using)[^.;\n]*/gi,
     " ",
   );
 
   const tokens = positivePart
     .toLowerCase()
-    .replace(/[^a-z0-9-]+/g, " ")
+    .replace(/[^a-z0-9]+/g, " ")
     .split(/\s+/)
-    .flatMap((t) => (t.includes("-") ? [t, ...t.split("-")] : [t]))
     .filter((t) => t.length >= 3 && !STOPWORDS.has(t));
 
   return new Set(tokens);

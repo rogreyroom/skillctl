@@ -7,7 +7,14 @@ import {
   listLibrarySkills,
   loadLibraryIndex,
 } from "../library.js";
-import { getPrivateLibraryPath, resolveProjectDir } from "../paths.js";
+import { pathExists } from "../linker.js";
+import {
+  getPrivateLibraryPath,
+  getProjectAgentsSkillsDir,
+  isSafeSkillSegment,
+  resolveProjectDir,
+  resolveSafeChildPath,
+} from "../paths.js";
 import { badge, icons, sanitizeTerminalText, sectionHeader } from "../ui.js";
 
 export interface AuditCommandOptions {
@@ -33,8 +40,15 @@ export async function runAuditCommand(
 
   const targets: Array<{ name: string; dirPath: string }> = [];
   const missing: string[] = [];
+  const scope: "selected" | "project" | "library" =
+    skillNames.length > 0
+      ? "selected"
+      : options.project
+        ? "project"
+        : "library";
+  let resolvedProjectDir: string | undefined;
 
-  if (skillNames.length > 0) {
+  if (scope === "selected") {
     for (const name of skillNames) {
       const found = skillByName.get(name);
       if (found) {
@@ -43,19 +57,34 @@ export async function runAuditCommand(
         missing.push(name);
       }
     }
-  } else if (options.project) {
-    const projectDir = await resolveProjectDir(options.dir);
+  } else if (scope === "project") {
+    resolvedProjectDir = await resolveProjectDir(options.dir);
     const index = await loadLibraryIndex(config.libraryPath);
-    const existing = await loadMergedProjectManifest(projectDir);
+    const existing = await loadMergedProjectManifest(resolvedProjectDir);
     const unmanaged = await discoverProjectUnmanagedSkills(
-      projectDir,
+      resolvedProjectDir,
       config.libraryPath,
       privateLibraryPath,
     );
 
     const seen = new Set<string>();
-    const addFromLibrary = (name: string): void => {
+    const projectAgentsDir = getProjectAgentsSkillsDir(resolvedProjectDir);
+
+    // For project manifest skills, prefer auditing the actual on-disk project copy
+    // (critical for --copy mode so tampered repo copies are caught instead of the clean library)
+    const addProjectSkill = async (
+      name: string,
+      mode?: "link" | "copy",
+    ): Promise<void> => {
       if (seen.has(name)) return;
+      if (mode === "copy" && isSafeSkillSegment(name)) {
+        const onDisk = resolveSafeChildPath(projectAgentsDir, name);
+        if (await pathExists(onDisk)) {
+          seen.add(name);
+          targets.push({ name, dirPath: onDisk });
+          return;
+        }
+      }
       const found = skillByName.get(name);
       if (found) {
         seen.add(name);
@@ -63,14 +92,14 @@ export async function runAuditCommand(
       }
     };
 
-    for (const name of Object.keys(existing.shared?.skills ?? {})) {
-      addFromLibrary(name);
+    for (const [name, entry] of Object.entries(existing.shared?.skills ?? {})) {
+      await addProjectSkill(name, entry.mode);
     }
-    for (const name of Object.keys(existing.local?.skills ?? {})) {
-      addFromLibrary(name);
+    for (const [name, entry] of Object.entries(existing.local?.skills ?? {})) {
+      await addProjectSkill(name, entry.mode);
     }
     for (const name of index.global) {
-      addFromLibrary(name);
+      await addProjectSkill(name, "link");
     }
     for (const u of unmanaged) {
       if (!seen.has(u.name)) {
@@ -106,11 +135,7 @@ export async function runAuditCommand(
         {
           passed: !failed,
           strict: isStrict,
-          scope: options.project
-            ? "project"
-            : skillNames.length > 0
-              ? "selected"
-              : "library",
+          scope,
           skillsScanned: results.length,
           filesScanned: totalFiles,
           missing,
@@ -127,11 +152,12 @@ export async function runAuditCommand(
     return;
   }
 
-  const scopeLabel = options.project
-    ? path.basename(await resolveProjectDir(options.dir))
-    : skillNames.length > 0
-      ? `${targets.length} selected`
-      : `${targets.length} library skill(s)`;
+  const scopeLabel =
+    scope === "project" && resolvedProjectDir
+      ? path.basename(resolvedProjectDir)
+      : scope === "selected"
+        ? `${targets.length} selected`
+        : `${targets.length} library skill(s)`;
   console.log(sectionHeader("skillctl audit", `${scopeLabel} · ${totalFiles} file(s)`));
 
   if (missing.length > 0) {

@@ -31,6 +31,16 @@ export const RECOMMENDED_MAX_PROJECT_DESC_CHARS = 8000;
 export const RECOMMENDED_MAX_SKILL_BODY_LINES = 500;
 export const RECOMMENDED_MAX_SKILL_BODY_TOKENS = 5000;
 
+export const VALIDATION_WARN_CODES = new Set<SkillValidationIssue["code"]>([
+  "missing-description",
+  "description-too-long",
+  "description-too-short",
+  "description-person-style",
+  "skill-body-too-large",
+  "broken-reference-link",
+  "script-not-executable",
+]);
+
 const FIRST_OR_SECOND_PERSON_RE =
   /^(?:I|We|You)\s+(?:can|will|help|assist|should|must|handle|manage|provide|am|are)\b|\bI\s+(?:can|will)\s+help\s+you\b/i;
 
@@ -384,12 +394,39 @@ async function dirExists(p: string): Promise<boolean> {
   }
 }
 
-function stripFencedCodeBlocks(markdown: string): string {
-  return markdown.replace(/```[\s\S]*?```|~~~[\s\S]*?~~~/g, "");
+/**
+ * Linear-time strip of fenced code blocks (``` / ~~~) and inline code spans
+ * so example links inside code do not trigger broken-link warnings and
+ * unclosed fences cannot cause quadratic regex backtracking.
+ */
+function stripCodeFromMarkdown(markdown: string): string {
+  const lines = markdown.split(/\r?\n/);
+  const out: string[] = [];
+  let fenceMarker: string | null = null;
+
+  for (const line of lines) {
+    const trimmed = line.trimStart();
+    if (!fenceMarker) {
+      if (trimmed.startsWith("```")) {
+        fenceMarker = "```";
+        continue;
+      }
+      if (trimmed.startsWith("~~~")) {
+        fenceMarker = "~~~";
+        continue;
+      }
+      // Strip inline backtick code spans linearly
+      out.push(line.replace(/`[^`\n]+`/g, ""));
+    } else if (trimmed.startsWith(fenceMarker)) {
+      fenceMarker = null;
+    }
+  }
+
+  return out.join("\n");
 }
 
 function extractRelativeMarkdownLinks(body: string): string[] {
-  const cleaned = stripFencedCodeBlocks(body);
+  const cleaned = stripCodeFromMarkdown(body);
   const links: string[] = [];
   const seen = new Set<string>();
   const linkRe = /!?\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g;
@@ -405,9 +442,16 @@ function extractRelativeMarkdownLinks(body: string): string[] {
       continue;
     }
     const withoutQuery = rawTarget.split(/[?#]/, 1)[0]?.trim() ?? "";
-    if (!withoutQuery || seen.has(withoutQuery)) continue;
-    seen.add(withoutQuery);
-    links.push(withoutQuery);
+    if (!withoutQuery) continue;
+    let decoded = withoutQuery;
+    try {
+      decoded = decodeURIComponent(withoutQuery);
+    } catch {
+      // keep raw if invalid percent-encoding
+    }
+    if (seen.has(decoded)) continue;
+    seen.add(decoded);
+    links.push(decoded);
   }
   return links;
 }
