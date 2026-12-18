@@ -166,15 +166,46 @@ export async function loadLibraryIndex(
         }
       }
     }
+    const normalizedSkills: LibraryIndex["skills"] = {};
+    if (
+      parsed.skills &&
+      typeof parsed.skills === "object" &&
+      !Array.isArray(parsed.skills)
+    ) {
+      for (const [k, rawEntry] of Object.entries(parsed.skills)) {
+        if (!rawEntry || typeof rawEntry !== "object" || Array.isArray(rawEntry)) {
+          normalizedSkills[k] = {};
+          continue;
+        }
+        const entry = { ...rawEntry };
+        if (entry.auditIgnore !== undefined) {
+          if (Array.isArray(entry.auditIgnore)) {
+            const clean = [
+              ...new Set(
+                entry.auditIgnore
+                  .filter((item): item is string => typeof item === "string")
+                  .map((s) => s.trim())
+                  .filter(Boolean),
+              ),
+            ];
+            if (clean.length > 0) {
+              entry.auditIgnore = clean;
+            } else {
+              delete entry.auditIgnore;
+            }
+          } else {
+            delete entry.auditIgnore;
+          }
+        }
+        normalizedSkills[k] = entry;
+      }
+    }
     return {
       global: Array.isArray(parsed.global)
         ? [...new Set(parsed.global.map(String))]
         : [],
       ...(Object.keys(groups).length > 0 ? { groups } : {}),
-      skills:
-        parsed.skills && typeof parsed.skills === "object"
-          ? parsed.skills
-          : {},
+      skills: normalizedSkills,
     };
   } catch {
     return createStarterIndex();

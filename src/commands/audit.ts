@@ -11,6 +11,7 @@ import {
 } from "../audit.js";
 import { loadConfig, loadMergedProjectManifest } from "../config.js";
 import {
+  computeDirHash,
   discoverProjectUnmanagedSkills,
   listLibrarySkills,
   loadLibraryIndex,
@@ -90,31 +91,41 @@ export async function runAuditCommand(
   const isStrict = Boolean(options.strict || options.ci);
   const useAllowlist = options.allowlist !== false;
 
-  // Handle ergonomic invocation `skillctl audit --ignore my-skill` where Commander
-  // consumes a single skill name as the optional argument to --ignore / --unignore.
+  // Handle ergonomic invocation `skillctl audit --ignore skill-a [skill-b]` where
+  // Commander consumes the first skill name as the optional argument to --ignore / --unignore.
   let effectiveSkillNames = [...skillNames];
   let ignoreOpt = options.ignore;
   let unignoreOpt = options.unignore;
 
   if (
     typeof ignoreOpt === "string" &&
-    effectiveSkillNames.length === 0 &&
     !ignoreOpt.includes(",") &&
     !isValidAuditRuleCode(ignoreOpt) &&
     skillByName.has(ignoreOpt)
   ) {
-    effectiveSkillNames = [ignoreOpt];
+    effectiveSkillNames = [ignoreOpt, ...effectiveSkillNames];
     ignoreOpt = true;
   }
   if (
     typeof unignoreOpt === "string" &&
-    effectiveSkillNames.length === 0 &&
     !unignoreOpt.includes(",") &&
     !isValidAuditRuleCode(unignoreOpt) &&
-    skillByName.has(unignoreOpt)
+    (skillByName.has(unignoreOpt) ||
+      Boolean(index.skills[unignoreOpt]?.auditIgnore?.length))
   ) {
-    effectiveSkillNames = [unignoreOpt];
+    effectiveSkillNames = [unignoreOpt, ...effectiveSkillNames];
     unignoreOpt = true;
+  }
+
+  // Reject interactive --ignore / --unignore combined with --json (stdout must stay valid JSON)
+  if (options.json && (ignoreOpt === true || unignoreOpt === true)) {
+    console.error(
+      pc.red(
+        "Interactive --ignore / --unignore cannot be combined with --json. Pass explicit rule codes (e.g. `skillctl audit <skill> --ignore <rule> --json`).",
+      ),
+    );
+    process.exitCode = 1;
+    return;
   }
 
   // Non-interactive `--ignore <rule1,rule2>`
@@ -301,7 +312,9 @@ export async function runAuditCommand(
   }
 
   // Standard scan target resolution
-  const targets: Array<{ name: string; dirPath: string }> = [];
+  // `allowIgnore` is only true for trusted library skills or --copy skills whose
+  // on-disk hash matches the library (never for tampered --copy or unmanaged repo skills).
+  const targets: Array<{ name: string; dirPath: string; allowIgnore: boolean }> = [];
   const missing: string[] = [];
   const scope: "selected" | "project" | "library" =
     effectiveSkillNames.length > 0
@@ -315,7 +328,7 @@ export async function runAuditCommand(
     for (const name of effectiveSkillNames) {
       const found = skillByName.get(name);
       if (found) {
-        targets.push({ name: found.name, dirPath: found.dirPath });
+        targets.push({ name: found.name, dirPath: found.dirPath, allowIgnore: true });
       } else {
         missing.push(name);
       }
@@ -337,18 +350,34 @@ export async function runAuditCommand(
       mode?: "link" | "copy",
     ): Promise<void> => {
       if (seen.has(name)) return;
+      const found = skillByName.get(name);
       if (mode === "copy" && isSafeSkillSegment(name)) {
         const onDisk = resolveSafeChildPath(projectAgentsDir, name);
         if (await pathExists(onDisk)) {
           seen.add(name);
-          targets.push({ name, dirPath: onDisk });
+          let matchesLibrary = false;
+          if (found) {
+            try {
+              const [diskHash, libHash] = await Promise.all([
+                computeDirHash(onDisk),
+                computeDirHash(found.dirPath),
+              ]);
+              matchesLibrary = diskHash === libHash;
+            } catch {
+              matchesLibrary = false;
+            }
+          }
+          targets.push({
+            name,
+            dirPath: onDisk,
+            allowIgnore: matchesLibrary,
+          });
           return;
         }
       }
-      const found = skillByName.get(name);
       if (found) {
         seen.add(name);
-        targets.push({ name: found.name, dirPath: found.dirPath });
+        targets.push({ name: found.name, dirPath: found.dirPath, allowIgnore: true });
       }
     };
 
@@ -364,12 +393,12 @@ export async function runAuditCommand(
     for (const u of unmanaged) {
       if (!seen.has(u.name)) {
         seen.add(u.name);
-        targets.push({ name: u.name, dirPath: u.sourcePath });
+        targets.push({ name: u.name, dirPath: u.sourcePath, allowIgnore: false });
       }
     }
   } else {
     for (const s of librarySkills) {
-      targets.push({ name: s.name, dirPath: s.dirPath });
+      targets.push({ name: s.name, dirPath: s.dirPath, allowIgnore: true });
     }
   }
 
@@ -378,9 +407,10 @@ export async function runAuditCommand(
   const results: SkillAuditResult[] = [];
   for (const target of targets) {
     const raw = await auditSkillDir(target.dirPath, target.name);
-    const applied = useAllowlist
-      ? applyAuditIgnore(raw, index.skills[target.name]?.auditIgnore)
-      : raw;
+    const applied =
+      useAllowlist && target.allowIgnore
+        ? applyAuditIgnore(raw, index.skills[target.name]?.auditIgnore)
+        : raw;
     results.push(applied);
   }
 
@@ -515,8 +545,9 @@ export async function runAuditCommand(
     >();
     for (const res of results) {
       if (!skillByName.has(res.skill)) continue;
+      const alreadyIgnored = new Set(index.skills[res.skill]?.auditIgnore ?? []);
       for (const f of res.findings) {
-        if (!isValidAuditRuleCode(f.code)) continue;
+        if (!isValidAuditRuleCode(f.code) || alreadyIgnored.has(f.code)) continue;
         const key = `${res.skill}\0${f.code}`;
         const prev = pairMap.get(key);
         if (!prev) {
@@ -548,6 +579,7 @@ export async function runAuditCommand(
       console.log(
         `\n  ${pc.dim("No suppressible library findings to add to auditIgnore.")}\n`,
       );
+      if (failed) process.exitCode = 1;
       return;
     }
 
@@ -575,6 +607,7 @@ export async function runAuditCommand(
 
     if (p.isCancel(chosen)) {
       p.cancel("Cancelled.");
+      if (failed) process.exitCode = 1;
       return;
     }
 

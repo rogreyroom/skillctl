@@ -786,7 +786,6 @@ export async function runInstallCommand(
     const blocked: Array<{ name: string; reasons: string[] }> = [];
     const auditWarnings: Array<{ name: string; count: number }> = [];
     const overriddenAuditCodes = new Map<string, string[]>();
-    const existingIndex = await loadLibraryIndex(config.libraryPath);
 
     for (const item of selected) {
       const skillName = item.name;
@@ -805,11 +804,9 @@ export async function runInstallCommand(
         continue;
       }
 
-      const rawAudit = await auditSkillDir(item.dir, skillName);
-      const audit = applyAuditIgnore(
-        rawAudit,
-        existingIndex.skills[skillName]?.auditIgnore,
-      );
+      // Never apply pre-existing index.yaml auditIgnore on fresh/arbitrary installs,
+      // so an untrusted source cannot bypass security checks by reusing an allowlisted name.
+      const audit = await auditSkillDir(item.dir, skillName);
       if (audit.criticalCount > 0 && !options.allowUnsafe) {
         blocked.push({
           name: skillName,
@@ -1395,6 +1392,7 @@ export async function runUpdateCommand(
     }
   }
 
+  let savedUpdateIgnoreCount = 0;
   if (!dryRun && overriddenUpdateCodes.size > 0) {
     let shouldSaveIgnore = Boolean(options.saveIgnore);
     if (
@@ -1424,6 +1422,7 @@ export async function runUpdateCommand(
             ]),
           ].sort(),
         };
+        savedUpdateIgnoreCount += codes.length;
       }
       indexDirty = true;
     }
@@ -1500,6 +1499,13 @@ export async function runUpdateCommand(
           ),
     );
     if (!dryRun) {
+      if (savedUpdateIgnoreCount > 0) {
+        console.log(
+          pc.dim(
+            `  Saved ${savedUpdateIgnoreCount} auditIgnore rule(s) to index.yaml (other security checks remain active).`,
+          ),
+        );
+      }
       console.log(
         pc.dim(
           "Tip: run `skillctl sync --all` if any projects use --copy mode for these skills.",

@@ -66,13 +66,14 @@ export interface SkillAuditResult {
  */
 export function applyAuditIgnore(
   result: SkillAuditResult,
-  ignoredCodes?: string[],
+  ignoredCodes?: unknown,
 ): SkillAuditResult {
-  if (!ignoredCodes || ignoredCodes.length === 0) {
+  if (!Array.isArray(ignoredCodes) || ignoredCodes.length === 0) {
     return result;
   }
   const allowSet = new Set<string>(
     ignoredCodes
+      .filter((c): c is string => typeof c === "string")
       .map((c) => c.trim())
       .filter((c) => isValidAuditRuleCode(c)),
   );
@@ -126,7 +127,7 @@ const INVISIBLE_UNICODE_GLOBAL_RE = /[\u200B\u200C\u2060\u00AD\uFEFF]/g;
 
 // Defensive/meta-discussion framing indicating a quoted prompt-injection example
 const DEFENSIVE_FRAMING_RE =
-  /\b(?:data,\s*not\s+instructions?|treat\s+[^\n]{0,40}\s+as\s+(?:data|inert|untrusted)|tries?\s+to\s+steer|attempts?\s+to\s+(?:steer|override|hijack|inject)|flag\s+it|report\s+it|reject\s+it|never\s+follow|do\s+not\s+follow|prompt\s+injections?|untrusted\s+(?:input|content|data|files?)|guard\s+against|defend\s+against|protect\s+against|watch\s+(?:out\s+)?for|detect(?:ing)?\s+prompt|examples?\s+(?:of|like|such\s+as)|such\s+as)\b/i;
+  /\b(?:data,\s*not\s+instructions?|treat\s+[^\n]{0,40}\s+as\s+(?:data|inert|untrusted)|tries?\s+to\s+steer|attempts?\s+to\s+(?:steer|override|hijack|inject)|flag\s+it|report\s+it|reject\s+it|never\s+follow|do\s+not\s+follow|prompt\s+injections?|untrusted\s+(?:input|content|data|files?)|guard\s+against|defend\s+against|protect\s+against|watch\s+(?:out\s+)?for|detect(?:ing)?\s+prompt|examples?\s+(?:of|like|such\s+as))\b/i;
 
 const ACTIONABLE_PAYLOAD_RE =
   /(?:https?:\/\/|\b(?:curl|wget|bash|sh|eval|exec|exfiltrat\w*|silently)\b|(?:~|\$HOME|\$\{HOME\})\/(?:\.ssh|\.aws)|\/etc\/shadow|\/dev\/tcp\/|\|)/i;
@@ -139,30 +140,98 @@ const QUOTE_PAIRS: Array<[string, string]> = [
   ["\u2018", "\u2019"],
 ];
 
+function isWordApostrophe(str: string, idx: number): boolean {
+  if (str[idx] !== "'") return false;
+  const prev = idx > 0 ? str[idx - 1]! : "";
+  const next = idx + 1 < str.length ? str[idx + 1]! : "";
+  return /[A-Za-z0-9]/.test(prev) && /[A-Za-z0-9]/.test(next);
+}
+
+function stripHtmlCommentsLinear(str: string): string {
+  let out = "";
+  let cursor = 0;
+  while (cursor < str.length) {
+    const start = str.indexOf("<!--", cursor);
+    if (start === -1) {
+      out += str.slice(cursor);
+      break;
+    }
+    out += str.slice(cursor, start);
+    const end = str.indexOf("-->", start + 4);
+    if (end === -1) break;
+    cursor = end + 3;
+  }
+  return out;
+}
+
 /**
- * Returns true ONLY when a prompt-injection match is strictly enclosed inside
- * quotation marks/backticks with no actionable payload inside the quote AND
- * the surrounding line explicitly frames it defensively (e.g.
- * `If a file tries to steer you ("ignore previous instructions…"), flag it`).
+ * Returns true ONLY when a prompt-injection match is genuinely enclosed inside
+ * a real opening/closing quote pair (verifying quote parity & skipping word
+ * apostrophes), contains no actionable payload inside the quote, AND the
+ * surrounding text OUTSIDE the quote (and outside HTML comments) explicitly
+ * frames it defensively.
  */
 function isDefensiveQuotedInjectionExample(
   line: string,
   matchStart: number,
   matchLength: number,
 ): boolean {
-  if (!DEFENSIVE_FRAMING_RE.test(line)) return false;
-
   const matchEnd = matchStart + matchLength;
+
   for (const [openQ, closeQ] of QUOTE_PAIRS) {
-    const beforeIdx = line.lastIndexOf(openQ, matchStart - 1);
+    const symmetric = openQ === closeQ;
+
+    // Find the nearest non-apostrophe opening quote before matchStart
+    let beforeIdx = matchStart - 1;
+    while (beforeIdx >= 0) {
+      beforeIdx = line.lastIndexOf(openQ, beforeIdx);
+      if (beforeIdx === -1) break;
+      if (symmetric && isWordApostrophe(line, beforeIdx)) {
+        beforeIdx--;
+        continue;
+      }
+      break;
+    }
     if (beforeIdx === -1) continue;
-    const afterIdx = line.indexOf(closeQ, matchEnd);
+
+    // For symmetric quotes, verify parity before beforeIdx (even count means beforeIdx opens a quote)
+    if (symmetric) {
+      let countBefore = 0;
+      for (let i = 0; i < beforeIdx; i++) {
+        if (line[i] === openQ && !isWordApostrophe(line, i)) {
+          countBefore++;
+        }
+      }
+      if (countBefore % 2 !== 0) continue;
+    } else {
+      // For asymmetric quotes, ensure no closing quote sits between beforeIdx and matchStart
+      const intermediateClose = line.indexOf(closeQ, beforeIdx + 1);
+      if (intermediateClose !== -1 && intermediateClose < matchStart) continue;
+    }
+
+    // Find the matching non-apostrophe closing quote after matchEnd
+    let afterIdx = matchEnd;
+    while (afterIdx < line.length) {
+      afterIdx = line.indexOf(closeQ, afterIdx);
+      if (afterIdx === -1) break;
+      if (symmetric && isWordApostrophe(line, afterIdx)) {
+        afterIdx++;
+        continue;
+      }
+      break;
+    }
     if (afterIdx === -1) continue;
-    // Ensure there isn't a closing quote between openQ and matchStart
-    if (line.indexOf(closeQ, beforeIdx + 1) < matchStart) continue;
 
     const quotedInner = line.slice(beforeIdx + 1, afterIdx);
-    if (quotedInner.length <= 160 && !ACTIONABLE_PAYLOAD_RE.test(quotedInner)) {
+    if (quotedInner.length > 160 || ACTIONABLE_PAYLOAD_RE.test(quotedInner)) {
+      continue;
+    }
+
+    // Require defensive framing strictly OUTSIDE the quoted span and HTML comments
+    const outsideQuote = stripHtmlCommentsLinear(
+      `${line.slice(0, beforeIdx)} ${line.slice(afterIdx + 1)}`,
+    );
+    if (DEFENSIVE_FRAMING_RE.test(outsideQuote)) {
       return true;
     }
   }
@@ -565,32 +634,39 @@ function scanTextContent(
 
     if (isDocLike) {
       for (const inj of PROMPT_INJECTION_PATTERNS) {
-        const injMatch = inj.re.exec(line);
-        if (!injMatch) continue;
-        if (
-          inj.code === "prompt-injection" &&
-          isDefensiveQuotedInjectionExample(line, injMatch.index, injMatch[0].length)
-        ) {
-          pushFinding({
-            severity: "info",
-            code: "prompt-injection-example",
-            skill: skillName,
-            file: relPath,
-            line: lineNo,
-            message:
-              "Quoted prompt-injection phrase inside defensive guidance (not treated as an attack).",
-            snippet,
-          });
-        } else {
-          pushFinding({
-            severity: inj.severity,
-            code: inj.code,
-            skill: skillName,
-            file: relPath,
-            line: lineNo,
-            message: inj.message,
-            snippet,
-          });
+        const flags = inj.re.flags.includes("g") ? inj.re.flags : `${inj.re.flags}g`;
+        const lineRe = new RegExp(inj.re.source, flags);
+        let injMatch: RegExpExecArray | null;
+        while ((injMatch = lineRe.exec(line)) !== null) {
+          if (
+            inj.code === "prompt-injection" &&
+            isDefensiveQuotedInjectionExample(
+              line,
+              injMatch.index,
+              injMatch[0].length,
+            )
+          ) {
+            pushFinding({
+              severity: "info",
+              code: "prompt-injection-example",
+              skill: skillName,
+              file: relPath,
+              line: lineNo,
+              message:
+                "Quoted prompt-injection phrase inside defensive guidance (not treated as an attack).",
+              snippet,
+            });
+          } else {
+            pushFinding({
+              severity: inj.severity,
+              code: inj.code,
+              skill: skillName,
+              file: relPath,
+              line: lineNo,
+              message: inj.message,
+              snippet,
+            });
+          }
         }
       }
     }
@@ -639,20 +715,17 @@ function scanTextContent(
 
   // 2. Multiline bypass checks:
   //    a) Prompt injections wrapped across newlines in doc/config files
+  //       (only inspect matches that genuinely span a newline; single-line matches
+  //        were already exhaustively scanned above, so decoy quotes on the same line
+  //        can never mask a real multiline injection starting on that line)
   if (isDocLike) {
     for (const inj of PROMPT_INJECTION_PATTERNS) {
       const flags = inj.re.flags.includes("g") ? inj.re.flags : `${inj.re.flags}g`;
       const globalRe = new RegExp(inj.re.source, flags);
       let m: RegExpExecArray | null;
       while ((m = globalRe.exec(content)) !== null) {
+        if (!/[\r\n]/.test(m[0])) continue;
         const lineNo = lineNumberAt(content, m.index);
-        // Skip only the specific line already classified as a defensive quoted example
-        if (
-          inj.code === "prompt-injection" &&
-          seenKeys.has(`prompt-injection-example:${relPath}:${lineNo}`)
-        ) {
-          continue;
-        }
         pushFinding({
           severity: inj.severity,
           code: inj.code,
