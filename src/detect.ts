@@ -336,6 +336,83 @@ async function scanSingleDirFacts(
       // ignore
     }
   }
+
+  // go.mod (Go module dependencies)
+  if (localFiles.has("go.mod")) {
+    try {
+      const raw = await fs.readFile(path.join(dir, "go.mod"), "utf8");
+      let inRequireBlock = false;
+      for (const line of raw.split(/\r?\n/)) {
+        const trimmed = line.replace(/\/\/.*$/, "").trim();
+        if (!trimmed) continue;
+        if (/^require\s*\($/.test(trimmed)) {
+          inRequireBlock = true;
+          continue;
+        }
+        if (inRequireBlock && trimmed === ")") {
+          inRequireBlock = false;
+          continue;
+        }
+        if (inRequireBlock) {
+          const mod = trimmed.split(/\s+/)[0];
+          if (mod) deps.add(mod);
+        } else if (trimmed.startsWith("require ")) {
+          const mod = trimmed.slice("require ".length).trim().split(/\s+/)[0];
+          if (mod && mod !== "(") deps.add(mod);
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  // Gemfile (Ruby / Rails gems)
+  if (localFiles.has("Gemfile")) {
+    try {
+      const raw = await fs.readFile(path.join(dir, "Gemfile"), "utf8");
+      const matches = raw.matchAll(/^\s*gem\s+["']([a-zA-Z0-9_.-]+)["']/gm);
+      for (const m of matches) {
+        if (m[1]) deps.add(m[1]);
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  // pubspec.yaml (Flutter / Dart packages)
+  if (localFiles.has("pubspec.yaml")) {
+    try {
+      const raw = await fs.readFile(path.join(dir, "pubspec.yaml"), "utf8");
+      const parsed = YAML.parse(raw) as Record<string, unknown> | null;
+      if (parsed && typeof parsed === "object") {
+        for (const field of ["dependencies", "dev_dependencies"]) {
+          const group = parsed[field];
+          if (group && typeof group === "object" && !Array.isArray(group)) {
+            for (const dep of Object.keys(group as Record<string, unknown>)) {
+              deps.add(dep);
+            }
+          }
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  // Package.swift (Swift Package Manager dependencies)
+  if (localFiles.has("Package.swift")) {
+    try {
+      const raw = await fs.readFile(path.join(dir, "Package.swift"), "utf8");
+      const urlMatches = raw.matchAll(
+        /\.package\s*\([^)]*url:\s*"[^"]*\/([A-Za-z0-9_.-]+?)(?:\.git)?"/g,
+      );
+      for (const m of urlMatches) {
+        if (m[1]) deps.add(m[1]);
+      }
+    } catch {
+      // ignore
+    }
+  }
 }
 
 export async function scanProjectFacts(

@@ -127,6 +127,12 @@ skills:
   rust:
     match:
       files: [Cargo.toml]
+  go:
+    match:
+      files: [go.mod]
+  docker:
+    match:
+      files: [Dockerfile, docker-compose.yml, compose.yml]
   python:
     match:
       files: [pyproject.toml, requirements.txt]

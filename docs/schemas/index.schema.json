@@ -43,7 +43,7 @@
               "properties": {
                 "deps": {
                   "type": "array",
-                  "description": "Dependency names matched against package.json, composer.json, pyproject.toml, or Cargo.toml.",
+                  "description": "Dependency names matched against package.json, composer.json, pyproject.toml, Cargo.toml, go.mod, Gemfile, pubspec.yaml, or Package.swift.",
                   "items": {
                     "type": "string"
                   }

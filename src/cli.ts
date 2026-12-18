@@ -143,6 +143,19 @@ program
   .description("Show details, rules, and tracked project usage for a skill")
   .action(lazy(() => import("./commands/library.js").then((m) => m.runInfoCommand)));
 
+program
+  .command("stats")
+  .description("Show library usage analytics, unused skills, and global promote/demote recommendations")
+  .option("--unused", "Show only unused library skills")
+  .option("--json", "Output machine-readable JSON")
+  .action(lazy(() => import("./commands/stats.js").then((m) => m.runStatsCommand)));
+
+program
+  .command("unused")
+  .description("List library skills not active globally, pinned in Raycast, or used in any tracked project")
+  .option("--json", "Output machine-readable JSON")
+  .action(lazy(() => import("./commands/stats.js").then((m) => m.runUnusedCommand)));
+
 const groupCmd = program
   .command("group")
   .description("Manage @group skill bundles in index.yaml");
