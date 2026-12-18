@@ -5,6 +5,19 @@ All notable changes to `skillctl` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.10.0] - 2026-12-18
+
+### Added
+- **Security auditing & install/update gates (`skillctl audit`)** — scans `SKILL.md`, `references/`, and `scripts/` for single- and multi-line prompt injection, hidden HTML comment directives, Trojan Source Bidi overrides & Unicode Tag smuggling (`U+E0000..U+E007F`), sensitive credential paths & `.env`/token exfiltration, hardcoded private keys/API secrets, dangerous shell/dynamic `!` commands (`curl|sh`, `base64 -d|sh`, `/dev/tcp`, `rm -rf`/`rm -fr`), obfuscated script evals, and broad `allowed-tools`. Automatically blocks critical findings on `skillctl install` and `skillctl update` (override with `--allow-unsafe`) and audits on-disk `--copy` repo skills with `skillctl audit --project [--ci] [--json]`.
+- **Deep `SKILL.md` quality linting, project context budgets & trigger collision detection** — `skillctl doctor` and `inspectSkillDir` now detect `assets/`, body line/token bloat (>500 lines / >5,000 tokens), broken relative links & path traversal (`../`), 1st/2nd-person or overly short descriptions, non-executable POSIX scripts in `scripts/`, combined global + project context budgets (also surfaced in `skillctl status`), and keyword trigger collisions between active skills (respecting negative-trigger clauses).
+- **Actionable skill suggestions (`skillctl suggest`)** — analyzes the current project for uncovered stack gaps vs library-ready skills, bloated/procedural sections in `CLAUDE.md`/`AGENTS.md`/`.cursorrules` worth extracting into on-demand skills, configured MCP servers (`.mcp.json`, `.cursor/mcp.json`, `.claude/settings*.json`) missing a companion recipe skill, repo `package.json` workflow scripts, and library skills missing `index.yaml` auto-match rules (`--apply-rules`), plus `--prompt` for coding agents and `--json`.
+- **Upgraded `skillctl new` & bundled `extract-skill` meta-skill** — adds `--template basic|workflow|scripted|reference`, `--with-scripts`, `--with-references`, `--with-assets`, `--license`, and `--compatibility`, YAML-safe frontmatter serialization, 64-character name validation, and preserves existing starter `match` rules in `index.yaml`. Ships a second bundled skill (`skills/extract-skill/SKILL.md`) for session retrospectives and skill extraction.
+- **Library hygiene analytics (`skillctl stats` & `skillctl unused`)** — reports unused library skills across tracked projects, recommends promoting frequently used project skills to global, flags global skills with stack-specific match rules for per-project demotion, and counts deleted tracked projects.
+- **Expanded stack detection** — adds dependency & file scanning for `go.mod`, `Gemfile`, `pubspec.yaml`, `Package.swift`, `Dockerfile`, `*.tf`, and `.github/workflows`, plus starter `go` and `docker` rules in `index.yaml` and updated shell completions (`zsh`, `bash`, `fish`, `powershell`).
+
+### Security
+- **Hardened terminal & parser safety** — strips Unicode Bidi overrides and Tag characters in `sanitizeTerminalText`, replaces wildcard/HTML-comment/fenced-code regexes with linear-time ReDoS-safe scanners, blocks scoped `@scope/pkg` npm installers during `skillctl sync --install-missing`, enforces subpath containment in `skillctl update`, and prevents NUL-byte or file-count starvation evasion in `skillctl audit`.
+
 ## [0.9.1] - 2026-12-16
 
 ### Fixed
