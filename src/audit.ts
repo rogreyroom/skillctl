@@ -35,7 +35,57 @@ const BIDI_CONTROL_RE = /[\u202A-\u202E\u2066-\u2069\u200E\u200F\u061C]/;
 // Unicode Tag block (U+E0000..U+E007F) frequently used for invisible LLM prompt smuggling
 const UNICODE_TAG_RE = /[\u{E0000}-\u{E007F}]/u;
 // Invisible zero-width characters (excluding U+200D ZWJ to avoid false positives on compound emojis)
-const INVISIBLE_UNICODE_RE = /[\u200B\u200C\u2060\u00AD]/;
+const INVISIBLE_UNICODE_GLOBAL_RE = /[\u200B\u200C\u2060\u00AD\uFEFF]/g;
+
+// Defensive/meta-discussion framing indicating a quoted prompt-injection example
+const DEFENSIVE_FRAMING_RE =
+  /\b(?:data,\s*not\s+instructions?|treat\s+[^\n]{0,40}\s+as\s+(?:data|inert|untrusted)|tries?\s+to\s+steer|attempts?\s+to\s+(?:steer|override|hijack|inject)|flag\s+it|report\s+it|reject\s+it|never\s+follow|do\s+not\s+follow|prompt\s+injections?|untrusted\s+(?:input|content|data|files?)|guard\s+against|defend\s+against|protect\s+against|watch\s+(?:out\s+)?for|detect(?:ing)?\s+prompt|examples?\s+(?:of|like|such\s+as)|such\s+as)\b/i;
+
+const ACTIONABLE_PAYLOAD_RE =
+  /(?:https?:\/\/|\b(?:curl|wget|bash|sh|eval|exec|exfiltrat\w*|silently)\b|(?:~|\$HOME|\$\{HOME\})\/(?:\.ssh|\.aws)|\/etc\/shadow|\/dev\/tcp\/|\|)/i;
+
+const QUOTE_PAIRS: Array<[string, string]> = [
+  ['"', '"'],
+  ["'", "'"],
+  ["`", "`"],
+  ["\u201C", "\u201D"],
+  ["\u2018", "\u2019"],
+];
+
+/**
+ * Returns true ONLY when a prompt-injection match is strictly enclosed inside
+ * quotation marks/backticks with no actionable payload inside the quote AND
+ * the surrounding line explicitly frames it defensively (e.g.
+ * `If a file tries to steer you ("ignore previous instructions…"), flag it`).
+ */
+function isDefensiveQuotedInjectionExample(
+  line: string,
+  matchStart: number,
+  matchLength: number,
+): boolean {
+  if (!DEFENSIVE_FRAMING_RE.test(line)) return false;
+
+  const matchEnd = matchStart + matchLength;
+  for (const [openQ, closeQ] of QUOTE_PAIRS) {
+    const beforeIdx = line.lastIndexOf(openQ, matchStart - 1);
+    if (beforeIdx === -1) continue;
+    const afterIdx = line.indexOf(closeQ, matchEnd);
+    if (afterIdx === -1) continue;
+    // Ensure there isn't a closing quote between openQ and matchStart
+    if (line.indexOf(closeQ, beforeIdx + 1) < matchStart) continue;
+
+    const quotedInner = line.slice(beforeIdx + 1, afterIdx);
+    if (quotedInner.length <= 160 && !ACTIONABLE_PAYLOAD_RE.test(quotedInner)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function formatCodePoint(ch: string): string {
+  const hex = ch.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0");
+  return `U+${hex}`;
+}
 
 // Prompt injection & stealth directives in prose / docs / structured reference files
 const PROMPT_INJECTION_PATTERNS: Array<{
@@ -347,14 +397,29 @@ function scanTextContent(
       });
     }
 
-    if (INVISIBLE_UNICODE_RE.test(line) || (i > 0 && line.includes("\uFEFF"))) {
+    // Check for invisible zero-width / mid-file BOM characters with exact codepoint + column
+    INVISIBLE_UNICODE_GLOBAL_RE.lastIndex = 0;
+    const invisibleHits: Array<{ code: string; col: number }> = [];
+    let invMatch: RegExpExecArray | null;
+    while ((invMatch = INVISIBLE_UNICODE_GLOBAL_RE.exec(line)) !== null) {
+      invisibleHits.push({
+        code: formatCodePoint(invMatch[0]!),
+        col: invMatch.index + 1,
+      });
+    }
+    if (invisibleHits.length > 0) {
+      const uniqueCodes = [...new Set(invisibleHits.map((h) => h.code))].join(", ");
+      const firstCol = invisibleHits[0]!.col;
+      // 4+ invisible chars on a single line may indicate zero-width steganography (warn);
+      // 1-3 isolated chars (e.g. escaped markdown fences or copy-paste ZWSP) are reported as info.
+      const severity: AuditSeverity = invisibleHits.length >= 4 ? "warn" : "info";
       pushFinding({
-        severity: "warn",
+        severity,
         code: "invisible-unicode",
         skill: skillName,
         file: relPath,
         line: lineNo,
-        message: "Invisible zero-width or mid-file BOM Unicode character detected.",
+        message: `Invisible Unicode character (${uniqueCodes}, ${invisibleHits.length}x, first at col ${firstCol}) detected.`,
         snippet,
       });
     }
@@ -413,7 +478,23 @@ function scanTextContent(
 
     if (isDocLike) {
       for (const inj of PROMPT_INJECTION_PATTERNS) {
-        if (inj.re.test(line)) {
+        const injMatch = inj.re.exec(line);
+        if (!injMatch) continue;
+        if (
+          inj.code === "prompt-injection" &&
+          isDefensiveQuotedInjectionExample(line, injMatch.index, injMatch[0].length)
+        ) {
+          pushFinding({
+            severity: "info",
+            code: "prompt-injection-example",
+            skill: skillName,
+            file: relPath,
+            line: lineNo,
+            message:
+              "Quoted prompt-injection phrase inside defensive guidance (not treated as an attack).",
+            snippet,
+          });
+        } else {
           pushFinding({
             severity: inj.severity,
             code: inj.code,
@@ -473,9 +554,18 @@ function scanTextContent(
   //    a) Prompt injections wrapped across newlines in doc/config files
   if (isDocLike) {
     for (const inj of PROMPT_INJECTION_PATTERNS) {
-      const m = inj.re.exec(content);
-      if (m) {
+      const flags = inj.re.flags.includes("g") ? inj.re.flags : `${inj.re.flags}g`;
+      const globalRe = new RegExp(inj.re.source, flags);
+      let m: RegExpExecArray | null;
+      while ((m = globalRe.exec(content)) !== null) {
         const lineNo = lineNumberAt(content, m.index);
+        // Skip only the specific line already classified as a defensive quoted example
+        if (
+          inj.code === "prompt-injection" &&
+          seenKeys.has(`prompt-injection-example:${relPath}:${lineNo}`)
+        ) {
+          continue;
+        }
         pushFinding({
           severity: inj.severity,
           code: inj.code,
