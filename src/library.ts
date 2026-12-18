@@ -22,9 +22,17 @@ import type {
 
 export const KEBAB_CASE_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 export const MAX_SKILL_NAME_LENGTH = 64;
+export const MIN_SKILL_DESCRIPTION_LENGTH = 12;
 export const MAX_SKILL_DESCRIPTION_LENGTH = 1024;
 export const RECOMMENDED_MAX_GLOBAL_SKILLS = 10;
 export const RECOMMENDED_MAX_GLOBAL_DESC_CHARS = 4000;
+export const RECOMMENDED_MAX_PROJECT_SKILLS = 20;
+export const RECOMMENDED_MAX_PROJECT_DESC_CHARS = 8000;
+export const RECOMMENDED_MAX_SKILL_BODY_LINES = 500;
+export const RECOMMENDED_MAX_SKILL_BODY_TOKENS = 5000;
+
+const FIRST_OR_SECOND_PERSON_RE =
+  /^(?:I|We|You)\s+(?:can|will|help|assist|should|must|handle|manage|provide|am|are)\b|\bI\s+(?:can|will)\s+help\s+you\b/i;
 
 export function estimateTokens(chars: number): number {
   return Math.ceil(chars / 4);
@@ -226,7 +234,9 @@ export interface ParsedFrontmatter {
   compatibility?: string;
   allowedTools?: string;
   metadata?: Record<string, string>;
+  body?: string;
   bodyChars?: number;
+  bodyLines?: number;
   error?: string;
   errorCode?: "invalid-frontmatter" | "duplicate-frontmatter-key";
 }
@@ -283,7 +293,9 @@ export function parseSkillFrontmatter(content: string): ParsedFrontmatter {
   }
 
   const yamlBlock = content.slice(bodyStart, closingStart);
-  const bodyChars = content.slice(afterClosing).trim().length;
+  const body = content.slice(afterClosing).trim();
+  const bodyChars = body.length;
+  const bodyLines = body.length > 0 ? body.split(/\r?\n/).length : 0;
 
   try {
     const doc = YAML.parseDocument(yamlBlock, {
@@ -346,7 +358,9 @@ export function parseSkillFrontmatter(content: string): ParsedFrontmatter {
           : undefined,
       allowedTools: allowedTools || undefined,
       metadata,
+      body,
       bodyChars,
+      bodyLines,
     };
   } catch (err) {
     return {
@@ -361,6 +375,75 @@ async function dirExists(p: string): Promise<boolean> {
     return (await fs.stat(p)).isDirectory();
   } catch {
     return false;
+  }
+}
+
+function stripFencedCodeBlocks(markdown: string): string {
+  return markdown.replace(/```[\s\S]*?```|~~~[\s\S]*?~~~/g, "");
+}
+
+function extractRelativeMarkdownLinks(body: string): string[] {
+  const cleaned = stripFencedCodeBlocks(body);
+  const links: string[] = [];
+  const seen = new Set<string>();
+  const linkRe = /!?\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g;
+  let match: RegExpExecArray | null;
+  while ((match = linkRe.exec(cleaned)) !== null) {
+    const rawTarget = (match[1] ?? "").replace(/^<|>$/g, "").trim();
+    if (!rawTarget) continue;
+    if (
+      rawTarget.startsWith("#") ||
+      rawTarget.startsWith("/") ||
+      /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(rawTarget)
+    ) {
+      continue;
+    }
+    const withoutQuery = rawTarget.split(/[?#]/, 1)[0]?.trim() ?? "";
+    if (!withoutQuery || seen.has(withoutQuery)) continue;
+    seen.add(withoutQuery);
+    links.push(withoutQuery);
+  }
+  return links;
+}
+
+async function checkScriptPermissions(
+  scriptsDir: string,
+  issues: SkillValidationIssue[],
+): Promise<void> {
+  if (process.platform === "win32") return;
+  let entries;
+  try {
+    entries = await fs.readdir(scriptsDir, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  for (const entry of entries) {
+    if (!entry.isFile()) continue;
+    const fullPath = path.join(scriptsDir, entry.name);
+    try {
+      const stat = await fs.stat(fullPath);
+      if ((stat.mode & 0o111) !== 0) continue;
+      const isShellExt = /\.(?:sh|bash|zsh)$/i.test(entry.name);
+      let hasShebang = false;
+      if (!isShellExt) {
+        const fh = await fs.open(fullPath, "r");
+        try {
+          const buf = Buffer.alloc(4);
+          const { bytesRead } = await fh.read(buf, 0, 4, 0);
+          hasShebang = bytesRead >= 2 && buf.toString("utf8", 0, 2) === "#!";
+        } finally {
+          await fh.close();
+        }
+      }
+      if (isShellExt || hasShebang) {
+        issues.push({
+          code: "script-not-executable",
+          message: `Script "scripts/${entry.name}" is not executable (run \`chmod +x scripts/${entry.name}\`).`,
+        });
+      }
+    } catch {
+      // ignore unreadable script
+    }
   }
 }
 
@@ -384,9 +467,10 @@ export async function inspectSkillDir(
     });
   }
 
-  const [hasScripts, hasReferences] = await Promise.all([
+  const [hasScripts, hasReferences, hasAssets] = await Promise.all([
     dirExists(path.join(skillDir, "scripts")),
     dirExists(path.join(skillDir, "references")),
+    dirExists(path.join(skillDir, "assets")),
   ]);
 
   let content: string;
@@ -403,6 +487,7 @@ export async function inspectSkillDir(
       skillMdPath,
       hasScripts,
       hasReferences,
+      hasAssets,
       issues,
     };
   }
@@ -445,16 +530,73 @@ export async function inspectSkillDir(
         code: "missing-description",
         message: "SKILL.md frontmatter is missing a `description` field.",
       });
-    } else if (parsed.description.length > MAX_SKILL_DESCRIPTION_LENGTH) {
+    } else {
+      if (parsed.description.length > MAX_SKILL_DESCRIPTION_LENGTH) {
+        issues.push({
+          code: "description-too-long",
+          message: `Frontmatter description exceeds the agentskills.io limit of ${MAX_SKILL_DESCRIPTION_LENGTH} characters (${parsed.description.length}).`,
+        });
+      } else if (parsed.description.length < MIN_SKILL_DESCRIPTION_LENGTH) {
+        issues.push({
+          code: "description-too-short",
+          message: `Frontmatter description is too short (${parsed.description.length} chars; aim for specific triggers and keywords).`,
+        });
+      }
+      if (FIRST_OR_SECOND_PERSON_RE.test(parsed.description)) {
+        issues.push({
+          code: "description-person-style",
+          message: `Frontmatter description uses 1st/2nd person ("I"/"You"). Write in third person (e.g. "Generates ... Use when ...").`,
+        });
+      }
+    }
+
+    // Progressive disclosure: warn on bloated SKILL.md bodies
+    const bLines = parsed.bodyLines ?? 0;
+    const bTokens = estimateTokens(parsed.bodyChars ?? 0);
+    if (
+      bLines > RECOMMENDED_MAX_SKILL_BODY_LINES ||
+      bTokens > RECOMMENDED_MAX_SKILL_BODY_TOKENS
+    ) {
       issues.push({
-        code: "description-too-long",
-        message: `Frontmatter description exceeds the agentskills.io limit of ${MAX_SKILL_DESCRIPTION_LENGTH} characters (${parsed.description.length}).`,
+        code: "skill-body-too-large",
+        message: `SKILL.md body is heavy (${bLines} lines, ~${bTokens} tokens; recommended <= ${RECOMMENDED_MAX_SKILL_BODY_LINES} lines / ${RECOMMENDED_MAX_SKILL_BODY_TOKENS} tokens). Offload deep docs to references/.`,
       });
     }
+
+    // Validate relative links in markdown body
+    if (parsed.body) {
+      const resolvedSkillDir = path.resolve(skillDir);
+      for (const relTarget of extractRelativeMarkdownLinks(parsed.body)) {
+        const resolvedTarget = path.resolve(resolvedSkillDir, relTarget);
+        if (
+          resolvedTarget !== resolvedSkillDir &&
+          !resolvedTarget.startsWith(resolvedSkillDir + path.sep)
+        ) {
+          issues.push({
+            code: "path-traversal-link",
+            message: `Relative link "${relTarget}" escapes the skill directory.`,
+          });
+          continue;
+        }
+        try {
+          await fs.access(resolvedTarget);
+        } catch {
+          issues.push({
+            code: "broken-reference-link",
+            message: `Broken relative link in SKILL.md: "${relTarget}" does not exist.`,
+          });
+        }
+      }
+    }
+  }
+
+  if (hasScripts) {
+    await checkScriptPermissions(path.join(skillDir, "scripts"), issues);
   }
 
   const descriptionChars = parsed.description?.length ?? 0;
   const bodyChars = parsed.bodyChars ?? 0;
+  const bodyLines = parsed.bodyLines ?? 0;
 
   return {
     name: folderName,
@@ -468,9 +610,11 @@ export async function inspectSkillDir(
     metadata: parsed.metadata,
     descriptionChars,
     bodyChars,
+    bodyLines,
     estimatedTokens: estimateTokens(content.length),
     hasScripts,
     hasReferences,
+    hasAssets,
     issues,
   };
 }

@@ -1,5 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
+import { detectTriggerCollisions } from "./collisions.js";
 import {
   loadMergedProjectManifest,
   normalizeProjectTargetPath,
@@ -10,11 +11,14 @@ import {
 } from "./config.js";
 import {
   computeDirHash,
+  discoverProjectUnmanagedSkills,
   estimateTokens,
   listLibrarySkills,
   loadLibraryIndex,
   RECOMMENDED_MAX_GLOBAL_DESC_CHARS,
   RECOMMENDED_MAX_GLOBAL_SKILLS,
+  RECOMMENDED_MAX_PROJECT_DESC_CHARS,
+  RECOMMENDED_MAX_PROJECT_SKILLS,
 } from "./library.js";
 import {
   copySkillDir,
@@ -44,7 +48,23 @@ import {
   isSafeSkillSegment,
   resolveSafeChildPath,
 } from "./paths.js";
-import type { AppConfig, DoctorIssue, LibraryIndex } from "./types.js";
+import type {
+  AppConfig,
+  DoctorIssue,
+  LibraryIndex,
+  SkillInfo,
+  SkillValidationIssue,
+} from "./types.js";
+
+const VALIDATION_WARN_CODES = new Set<SkillValidationIssue["code"]>([
+  "missing-description",
+  "description-too-long",
+  "description-too-short",
+  "description-person-style",
+  "skill-body-too-large",
+  "broken-reference-link",
+  "script-not-executable",
+]);
 
 async function checkBrokenSymlinks(
   dirPath: string,
@@ -122,6 +142,8 @@ async function checkProjectDoctorIssues(
   availableNames: Set<string>,
   privateNames: Set<string>,
   globalSet: Set<string>,
+  skillByName: Map<string, SkillInfo>,
+  globalCollisionPairs: Set<string>,
   issues: DoctorIssue[],
   includeProjectLabel: boolean,
 ): Promise<void> {
@@ -168,6 +190,80 @@ async function checkProjectDoctorIssues(
   }
 
   const { merged: manifest } = await loadMergedProjectManifest(projectDir);
+  const unmanaged = await discoverProjectUnmanagedSkills(
+    projectDir,
+    config.libraryPath,
+    getPrivateLibraryPath(config),
+  );
+
+  // Combined project + global context budget & trigger collision checks
+  const activeSkillsMap = new Map<string, { name: string; description?: string; descriptionChars: number }>();
+  for (const gName of index.global) {
+    const info = skillByName.get(gName);
+    if (info) {
+      activeSkillsMap.set(gName, {
+        name: gName,
+        description: info.description,
+        descriptionChars: info.descriptionChars ?? 0,
+      });
+    }
+  }
+  for (const skillName of Object.keys(manifest?.skills ?? {})) {
+    const info = skillByName.get(skillName);
+    if (info && !activeSkillsMap.has(skillName)) {
+      activeSkillsMap.set(skillName, {
+        name: skillName,
+        description: info.description,
+        descriptionChars: info.descriptionChars ?? 0,
+      });
+    }
+  }
+  for (const u of unmanaged) {
+    if (!activeSkillsMap.has(u.name)) {
+      activeSkillsMap.set(u.name, {
+        name: u.name,
+        description: u.info.description,
+        descriptionChars: u.info.descriptionChars ?? 0,
+      });
+    }
+  }
+
+  const hasProjectSkills =
+    Object.keys(manifest?.skills ?? {}).length > 0 || unmanaged.length > 0;
+  if (hasProjectSkills) {
+    const activeList = [...activeSkillsMap.values()];
+    const totalDescChars = activeList.reduce(
+      (sum, s) => sum + s.descriptionChars,
+      0,
+    );
+    if (
+      activeList.length > RECOMMENDED_MAX_PROJECT_SKILLS ||
+      totalDescChars > RECOMMENDED_MAX_PROJECT_DESC_CHARS
+    ) {
+      issues.push({
+        severity: "warn",
+        scope: "project",
+        code: "project-context-budget",
+        message: `${prefix}Active project context is heavy: ${activeList.length} combined skills (global + project, ~${estimateTokens(totalDescChars)} description tokens). Consider pruning unused skills.`,
+        projectDir,
+        fixable: false,
+      });
+    }
+
+    for (const col of detectTriggerCollisions(activeList)) {
+      const pairKey = `${col.skillA}\0${col.skillB}`;
+      if (globalCollisionPairs.has(pairKey)) continue;
+      issues.push({
+        severity: "warn",
+        scope: "project",
+        code: "trigger-collision",
+        message: `${prefix}Possible trigger collision between "${col.skillA}" and "${col.skillB}" (${Math.round(col.similarity * 100)}% overlap on: ${col.sharedKeywords.slice(0, 6).join(", ")}). Clarify descriptions or add negative triggers.`,
+        projectDir,
+        fixable: false,
+      });
+    }
+  }
+
   if (!manifest) return;
 
   const useClaude = manifest.claude ?? config.agents.claude;
@@ -427,11 +523,7 @@ async function runCoreDoctor(
   for (const skill of librarySkills) {
     for (const valIssue of skill.issues) {
       issues.push({
-        severity:
-          valIssue.code === "missing-description" ||
-          valIssue.code === "description-too-long"
-            ? "warn"
-            : "error",
+        severity: VALIDATION_WARN_CODES.has(valIssue.code) ? "warn" : "error",
         scope: "library",
         code: valIssue.code,
         message: `[${skill.name}] ${valIssue.message}`,
@@ -466,6 +558,22 @@ async function runCoreDoctor(
       scope: "global",
       code: "global-context-budget",
       message: `Global skills are heavy: ${index.global.length} always-on skills (~${estimateTokens(globalDescChars)} description tokens). Consider moving stack-specific skills to per-project manifests.`,
+      fixable: false,
+    });
+  }
+
+  // Trigger collisions among global skills
+  const globalCollisionPairs = new Set<string>();
+  const globalSkillInfos = index.global
+    .map((n) => skillByName.get(n))
+    .filter((s): s is SkillInfo => Boolean(s));
+  for (const col of detectTriggerCollisions(globalSkillInfos)) {
+    globalCollisionPairs.add(`${col.skillA}\0${col.skillB}`);
+    issues.push({
+      severity: "warn",
+      scope: "global",
+      code: "trigger-collision",
+      message: `Possible trigger collision between global skills "${col.skillA}" and "${col.skillB}" (${Math.round(col.similarity * 100)}% overlap on: ${col.sharedKeywords.slice(0, 6).join(", ")}). Clarify descriptions or add negative triggers.`,
       fixable: false,
     });
   }
@@ -596,6 +704,8 @@ async function runCoreDoctor(
       availableNames,
       privateNames,
       globalSet,
+      skillByName,
+      globalCollisionPairs,
       issues,
       includeProjectLabel,
     );

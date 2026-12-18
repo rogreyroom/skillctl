@@ -67,7 +67,13 @@ export interface SkillValidationIssue {
     | "name-too-long"
     | "name-mismatch"
     | "missing-description"
-    | "description-too-long";
+    | "description-too-long"
+    | "description-too-short"
+    | "description-person-style"
+    | "skill-body-too-large"
+    | "broken-reference-link"
+    | "path-traversal-link"
+    | "script-not-executable";
   message: string;
 }
 
@@ -84,9 +90,11 @@ export interface SkillInfo {
   metadata?: Record<string, string>;
   descriptionChars?: number;
   bodyChars?: number;
+  bodyLines?: number;
   estimatedTokens?: number;
   hasScripts?: boolean;
   hasReferences?: boolean;
+  hasAssets?: boolean;
   issues: SkillValidationIssue[];
 }
 

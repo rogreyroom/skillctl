@@ -8,6 +8,8 @@ import {
   loadLibraryIndex,
   RECOMMENDED_MAX_GLOBAL_DESC_CHARS,
   RECOMMENDED_MAX_GLOBAL_SKILLS,
+  RECOMMENDED_MAX_PROJECT_DESC_CHARS,
+  RECOMMENDED_MAX_PROJECT_SKILLS,
 } from "../library.js";
 import { resolveGitInfo } from "../linker.js";
 import { getPrivateLibraryPath, resolveProjectDir } from "../paths.js";
@@ -47,6 +49,36 @@ export async function runStatusCommand(options: {
     index.global.length > RECOMMENDED_MAX_GLOBAL_SKILLS ||
     globalDescChars > RECOMMENDED_MAX_GLOBAL_DESC_CHARS;
 
+  // Combined project active context budget (global + repo + local + unmanaged)
+  const combinedDescCharsBySkill = new Map<string, number>();
+  for (const name of index.global) {
+    combinedDescCharsBySkill.set(name, skillMap.get(name)?.descriptionChars ?? 0);
+  }
+  for (const name of Object.keys(existing.shared?.skills ?? {})) {
+    if (!combinedDescCharsBySkill.has(name)) {
+      combinedDescCharsBySkill.set(name, skillMap.get(name)?.descriptionChars ?? 0);
+    }
+  }
+  for (const name of Object.keys(existing.local?.skills ?? {})) {
+    if (!combinedDescCharsBySkill.has(name)) {
+      combinedDescCharsBySkill.set(name, skillMap.get(name)?.descriptionChars ?? 0);
+    }
+  }
+  for (const u of unmanaged) {
+    if (!combinedDescCharsBySkill.has(u.name)) {
+      combinedDescCharsBySkill.set(u.name, u.info.descriptionChars ?? 0);
+    }
+  }
+  const projectActiveCount = combinedDescCharsBySkill.size;
+  const projectDescChars = [...combinedDescCharsBySkill.values()].reduce(
+    (sum, n) => sum + n,
+    0,
+  );
+  const projectPromptTokens = estimateTokens(projectDescChars);
+  const projectBudgetHeavy =
+    projectActiveCount > RECOMMENDED_MAX_PROJECT_SKILLS ||
+    projectDescChars > RECOMMENDED_MAX_PROJECT_DESC_CHARS;
+
   if (options.json) {
     const payload = {
       libraryPath: config.libraryPath,
@@ -74,6 +106,12 @@ export async function runStatusCommand(options: {
         repoCount,
         localCount,
         unmanagedCount: unmanaged.length,
+        contextBudget: {
+          activeSkillCount: projectActiveCount,
+          descriptionChars: projectDescChars,
+          estimatedDescriptionTokens: projectPromptTokens,
+          heavy: projectBudgetHeavy,
+        },
       },
       raycast: config.raycast,
     };
@@ -111,6 +149,11 @@ export async function runStatusCommand(options: {
       ? `${globalBudgetHeavy ? pc.yellow(`~${globalPromptTokens} desc tokens`) : pc.green(`~${globalPromptTokens} desc tokens`)} ${pc.dim(`(${index.global.length} always-on)`)}`
       : pc.dim("~0 tokens");
 
+  const projectBudgetValue =
+    projectActiveCount > 0
+      ? `${projectBudgetHeavy ? pc.yellow(`~${projectPromptTokens} desc tokens`) : pc.green(`~${projectPromptTokens} desc tokens`)} ${pc.dim(`(${projectActiveCount} active total)`)}`
+      : pc.dim("~0 tokens");
+
   const libraryCounts =
     privateCount > 0
       ? `${librarySkills.length} skills · ${privateCount} private`
@@ -142,6 +185,7 @@ export async function runStatusCommand(options: {
     ["Global budget", globalBudgetValue],
     ["Project", projectValue],
     ["Project skills", projectCounts],
+    ["Project budget", projectBudgetValue],
     ["Raycast", raycastValue],
   ];
 
