@@ -1,11 +1,20 @@
 import path from "node:path";
+import * as p from "@clack/prompts";
 import pc from "picocolors";
-import { auditSkillDir, type SkillAuditResult } from "../audit.js";
+import {
+  applyAuditIgnore,
+  AUDIT_RULE_CODES,
+  auditSkillDir,
+  isValidAuditRuleCode,
+  type AuditSeverity,
+  type SkillAuditResult,
+} from "../audit.js";
 import { loadConfig, loadMergedProjectManifest } from "../config.js";
 import {
   discoverProjectUnmanagedSkills,
   listLibrarySkills,
   loadLibraryIndex,
+  saveLibraryIndex,
 } from "../library.js";
 import { pathExists } from "../linker.js";
 import {
@@ -23,25 +32,279 @@ export interface AuditCommandOptions {
   ci?: boolean;
   dir?: string;
   json?: boolean;
+  verbose?: boolean;
+  allowlist?: boolean;
+  ignore?: boolean | string;
+  unignore?: boolean | string;
+}
+
+const SEVERITY_RANK: Record<AuditSeverity, number> = {
+  critical: 0,
+  warn: 1,
+  info: 2,
+};
+
+function parseExplicitRuleCodes(raw: string): {
+  valid: string[];
+  invalid: string[];
+} {
+  const parts = raw
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const valid: string[] = [];
+  const invalid: string[] = [];
+  const seen = new Set<string>();
+  for (const code of parts) {
+    if (seen.has(code)) continue;
+    seen.add(code);
+    if (isValidAuditRuleCode(code)) {
+      valid.push(code);
+    } else {
+      invalid.push(code);
+    }
+  }
+  return { valid, invalid };
 }
 
 export async function runAuditCommand(
   skillNames: string[],
   options: AuditCommandOptions = {},
 ): Promise<void> {
+  if (options.ignore !== undefined && options.unignore !== undefined) {
+    console.error(
+      pc.red("Cannot combine --ignore and --unignore in the same command."),
+    );
+    process.exitCode = 1;
+    return;
+  }
+
   const config = await loadConfig();
   const privateLibraryPath = getPrivateLibraryPath(config);
+  const index = await loadLibraryIndex(config.libraryPath);
   const librarySkills = await listLibrarySkills(
     config.libraryPath,
     privateLibraryPath,
   );
   const skillByName = new Map(librarySkills.map((s) => [s.name, s]));
   const isStrict = Boolean(options.strict || options.ci);
+  const useAllowlist = options.allowlist !== false;
 
+  // Handle ergonomic invocation `skillctl audit --ignore my-skill` where Commander
+  // consumes a single skill name as the optional argument to --ignore / --unignore.
+  let effectiveSkillNames = [...skillNames];
+  let ignoreOpt = options.ignore;
+  let unignoreOpt = options.unignore;
+
+  if (
+    typeof ignoreOpt === "string" &&
+    effectiveSkillNames.length === 0 &&
+    !ignoreOpt.includes(",") &&
+    !isValidAuditRuleCode(ignoreOpt) &&
+    skillByName.has(ignoreOpt)
+  ) {
+    effectiveSkillNames = [ignoreOpt];
+    ignoreOpt = true;
+  }
+  if (
+    typeof unignoreOpt === "string" &&
+    effectiveSkillNames.length === 0 &&
+    !unignoreOpt.includes(",") &&
+    !isValidAuditRuleCode(unignoreOpt) &&
+    skillByName.has(unignoreOpt)
+  ) {
+    effectiveSkillNames = [unignoreOpt];
+    unignoreOpt = true;
+  }
+
+  // Non-interactive `--ignore <rule1,rule2>`
+  if (typeof ignoreOpt === "string") {
+    const { valid, invalid } = parseExplicitRuleCodes(ignoreOpt);
+    if (invalid.length > 0 || valid.length === 0) {
+      console.error(
+        pc.red(
+          `Invalid audit rule code(s): ${invalid.join(", ") || "(empty)"}. Wildcards are not allowed.`,
+        ),
+      );
+      console.error(
+        pc.dim(`Valid rule codes: ${AUDIT_RULE_CODES.join(", ")}`),
+      );
+      process.exitCode = 1;
+      return;
+    }
+    if (effectiveSkillNames.length === 0) {
+      console.error(
+        pc.red(
+          "Specify target skill name(s) when passing explicit rule codes (e.g. `skillctl audit <skill> --ignore broad-allowed-tools`), or run `skillctl audit --ignore` interactively.",
+        ),
+      );
+      process.exitCode = 1;
+      return;
+    }
+
+    const unknownSkills = effectiveSkillNames.filter((n) => !skillByName.has(n));
+    if (unknownSkills.length > 0) {
+      console.error(
+        pc.red(`Skill(s) not found in library: ${unknownSkills.join(", ")}`),
+      );
+      process.exitCode = 1;
+      return;
+    }
+
+    const updated: Array<{ skill: string; added: string[] }> = [];
+    for (const name of effectiveSkillNames) {
+      const existing = index.skills[name]?.auditIgnore ?? [];
+      const existingSet = new Set(existing);
+      const added = valid.filter((c) => !existingSet.has(c));
+      const merged = [...new Set([...existing, ...valid])].sort();
+      index.skills[name] = {
+        ...(index.skills[name] ?? {}),
+        auditIgnore: merged,
+      };
+      updated.push({ skill: name, added });
+    }
+    await saveLibraryIndex(config.libraryPath, index);
+
+    if (options.json) {
+      console.log(JSON.stringify({ action: "ignore", updated }, null, 2));
+      return;
+    }
+    for (const item of updated) {
+      console.log(
+        `${icons.ok} ${pc.green(`Updated auditIgnore for "${sanitizeTerminalText(item.skill)}" in index.yaml`)} ${pc.dim(`(${(index.skills[item.skill]?.auditIgnore ?? []).join(", ")})`)}`,
+      );
+    }
+    return;
+  }
+
+  // `--unignore` (explicit or interactive)
+  if (unignoreOpt !== undefined) {
+    if (typeof unignoreOpt === "string") {
+      const { valid, invalid } = parseExplicitRuleCodes(unignoreOpt);
+      if (invalid.length > 0 || valid.length === 0) {
+        console.error(
+          pc.red(`Invalid audit rule code(s): ${invalid.join(", ") || "(empty)"}.`),
+        );
+        process.exitCode = 1;
+        return;
+      }
+      if (effectiveSkillNames.length === 0) {
+        console.error(
+          pc.red(
+            "Specify target skill name(s) when passing explicit rule codes (e.g. `skillctl audit <skill> --unignore broad-allowed-tools`), or run `skillctl audit --unignore` interactively.",
+          ),
+        );
+        process.exitCode = 1;
+        return;
+      }
+
+      const removeSet = new Set(valid);
+      const updated: Array<{ skill: string; removed: string[] }> = [];
+      for (const name of effectiveSkillNames) {
+        const entry = index.skills[name];
+        const existing = entry?.auditIgnore ?? [];
+        const removed = existing.filter((c) => removeSet.has(c));
+        const remaining = existing.filter((c) => !removeSet.has(c));
+        if (entry) {
+          if (remaining.length > 0) {
+            entry.auditIgnore = remaining;
+          } else {
+            delete entry.auditIgnore;
+          }
+        }
+        updated.push({ skill: name, removed });
+      }
+      await saveLibraryIndex(config.libraryPath, index);
+
+      if (options.json) {
+        console.log(JSON.stringify({ action: "unignore", updated }, null, 2));
+        return;
+      }
+      for (const item of updated) {
+        if (item.removed.length > 0) {
+          console.log(
+            `${icons.ok} ${pc.green(`Removed ${item.removed.join(", ")} from auditIgnore for "${sanitizeTerminalText(item.skill)}".`)}`,
+          );
+        } else {
+          console.log(
+            pc.dim(`No matching auditIgnore rules found for "${sanitizeTerminalText(item.skill)}".`),
+          );
+        }
+      }
+      return;
+    }
+
+    // Interactive `--unignore`
+    const filterSet =
+      effectiveSkillNames.length > 0 ? new Set(effectiveSkillNames) : null;
+    const configuredPairs: Array<{ skill: string; code: string }> = [];
+    for (const [skillName, entry] of Object.entries(index.skills).sort(([a], [b]) =>
+      a.localeCompare(b),
+    )) {
+      if (filterSet && !filterSet.has(skillName)) continue;
+      for (const code of entry.auditIgnore ?? []) {
+        configuredPairs.push({ skill: skillName, code });
+      }
+    }
+
+    if (configuredPairs.length === 0) {
+      console.log(pc.dim("No auditIgnore rules configured in index.yaml."));
+      return;
+    }
+
+    if (!process.stdout.isTTY || !process.stdin.isTTY) {
+      console.error(
+        pc.red(
+          "Interactive --unignore requires a TTY. Pass explicit rule codes: `skillctl audit <skill> --unignore <rule>`.",
+        ),
+      );
+      process.exitCode = 1;
+      return;
+    }
+
+    const chosen = await p.multiselect({
+      message: "Select auditIgnore rules to remove from index.yaml:",
+      options: configuredPairs.map((pair) => ({
+        value: `${pair.skill}\0${pair.code}`,
+        label: `${sanitizeTerminalText(pair.skill)} · [${pair.code}]`,
+      })),
+      required: false,
+    });
+
+    if (p.isCancel(chosen)) {
+      p.cancel("Cancelled.");
+      return;
+    }
+
+    const selectedKeys = chosen as string[];
+    if (selectedKeys.length === 0) {
+      console.log(pc.dim("No rules removed."));
+      return;
+    }
+
+    for (const key of selectedKeys) {
+      const [skillName, code] = key.split("\0") as [string, string];
+      const entry = index.skills[skillName];
+      if (!entry?.auditIgnore) continue;
+      const remaining = entry.auditIgnore.filter((c) => c !== code);
+      if (remaining.length > 0) {
+        entry.auditIgnore = remaining;
+      } else {
+        delete entry.auditIgnore;
+      }
+    }
+    await saveLibraryIndex(config.libraryPath, index);
+    console.log(
+      `${icons.ok} ${pc.green(`Removed ${selectedKeys.length} auditIgnore rule(s) from index.yaml.`)}`,
+    );
+    return;
+  }
+
+  // Standard scan target resolution
   const targets: Array<{ name: string; dirPath: string }> = [];
   const missing: string[] = [];
   const scope: "selected" | "project" | "library" =
-    skillNames.length > 0
+    effectiveSkillNames.length > 0
       ? "selected"
       : options.project
         ? "project"
@@ -49,7 +312,7 @@ export async function runAuditCommand(
   let resolvedProjectDir: string | undefined;
 
   if (scope === "selected") {
-    for (const name of skillNames) {
+    for (const name of effectiveSkillNames) {
       const found = skillByName.get(name);
       if (found) {
         targets.push({ name: found.name, dirPath: found.dirPath });
@@ -59,7 +322,6 @@ export async function runAuditCommand(
     }
   } else if (scope === "project") {
     resolvedProjectDir = await resolveProjectDir(options.dir);
-    const index = await loadLibraryIndex(config.libraryPath);
     const existing = await loadMergedProjectManifest(resolvedProjectDir);
     const unmanaged = await discoverProjectUnmanagedSkills(
       resolvedProjectDir,
@@ -70,8 +332,6 @@ export async function runAuditCommand(
     const seen = new Set<string>();
     const projectAgentsDir = getProjectAgentsSkillsDir(resolvedProjectDir);
 
-    // For project manifest skills, prefer auditing the actual on-disk project copy
-    // (critical for --copy mode so tampered repo copies are caught instead of the clean library)
     const addProjectSkill = async (
       name: string,
       mode?: "link" | "copy",
@@ -117,12 +377,17 @@ export async function runAuditCommand(
 
   const results: SkillAuditResult[] = [];
   for (const target of targets) {
-    results.push(await auditSkillDir(target.dirPath, target.name));
+    const raw = await auditSkillDir(target.dirPath, target.name);
+    const applied = useAllowlist
+      ? applyAuditIgnore(raw, index.skills[target.name]?.auditIgnore)
+      : raw;
+    results.push(applied);
   }
 
   const totalCritical = results.reduce((sum, r) => sum + r.criticalCount, 0);
   const totalWarn = results.reduce((sum, r) => sum + r.warnCount, 0);
   const totalInfo = results.reduce((sum, r) => sum + r.infoCount, 0);
+  const totalIgnored = results.reduce((sum, r) => sum + r.ignoredCount, 0);
   const totalFiles = results.reduce((sum, r) => sum + r.filesScanned, 0);
   const failed =
     missing.length > 0 ||
@@ -135,6 +400,7 @@ export async function runAuditCommand(
         {
           passed: !failed,
           strict: isStrict,
+          allowlistApplied: useAllowlist,
           scope,
           skillsScanned: results.length,
           filesScanned: totalFiles,
@@ -142,7 +408,9 @@ export async function runAuditCommand(
           criticalCount: totalCritical,
           warnCount: totalWarn,
           infoCount: totalInfo,
+          ignoredCount: totalIgnored,
           findings: results.flatMap((r) => r.findings),
+          ignored: results.flatMap((r) => r.ignoredFindings),
         },
         null,
         2,
@@ -158,7 +426,9 @@ export async function runAuditCommand(
       : scope === "selected"
         ? `${targets.length} selected`
         : `${targets.length} library skill(s)`;
-  console.log(sectionHeader("skillctl audit", `${scopeLabel} · ${totalFiles} file(s)`));
+  console.log(
+    sectionHeader("skillctl audit", `${scopeLabel} · ${totalFiles} file(s)`),
+  );
 
   if (missing.length > 0) {
     console.log(
@@ -166,17 +436,29 @@ export async function runAuditCommand(
     );
   }
 
-  const flagged = results.filter((r) => r.findings.length > 0);
+  const showVerbose = Boolean(options.verbose);
+  const visibleForSkill = (r: SkillAuditResult) =>
+    showVerbose
+      ? r.findings
+      : r.findings.filter((f) => f.severity !== "info");
+
+  const flagged = results.filter(
+    (r) =>
+      visibleForSkill(r).length > 0 ||
+      (showVerbose && r.ignoredFindings.length > 0),
+  );
+
   if (flagged.length === 0 && missing.length === 0) {
-    console.log(
-      `  ${icons.ok} ${pc.green(`No security findings across ${results.length} skill(s).`)}\n`,
-    );
-    return;
+    const cleanMsg =
+      totalInfo > 0
+        ? `No critical or warning security findings across ${results.length} skill(s).`
+        : `No security findings across ${results.length} skill(s).`;
+    console.log(`  ${icons.ok} ${pc.green(cleanMsg)}`);
   }
 
   for (const res of flagged) {
     console.log(`\n  ${pc.bold(sanitizeTerminalText(res.skill))}`);
-    for (const f of res.findings) {
+    for (const f of visibleForSkill(res)) {
       const sevBadge =
         f.severity === "critical"
           ? badge("CRITICAL", "red")
@@ -191,6 +473,14 @@ export async function runAuditCommand(
         console.log(`      ${pc.dim(sanitizeTerminalText(f.snippet))}`);
       }
     }
+    if (showVerbose && res.ignoredFindings.length > 0) {
+      for (const f of res.ignoredFindings) {
+        const loc = f.line ? `${f.file}:${f.line}` : f.file;
+        console.log(
+          `    ${badge("IGNORED", "dim")} ${pc.dim(`[${f.code}] ${sanitizeTerminalText(loc)} — ${sanitizeTerminalText(f.message)}`)}`,
+        );
+      }
+    }
   }
 
   console.log("");
@@ -199,9 +489,123 @@ export async function runAuditCommand(
       ? pc.red(`${totalCritical} critical`)
       : pc.dim("0 critical"),
     totalWarn > 0 ? pc.yellow(`${totalWarn} warning(s)`) : pc.dim("0 warnings"),
-    totalInfo > 0 ? pc.cyan(`${totalInfo} info`) : pc.dim("0 info"),
+    totalInfo > 0
+      ? `${pc.cyan(`${totalInfo} info`)}${showVerbose ? "" : pc.dim(" (use --verbose to inspect)")}`
+      : pc.dim("0 info"),
   ];
-  console.log(`  ${summaryParts.join(pc.dim(" · "))}\n`);
+  if (totalIgnored > 0) {
+    summaryParts.push(
+      pc.dim(`${totalIgnored} ignored (use --no-allowlist to scan all)`),
+    );
+  }
+  console.log(`  ${summaryParts.join(pc.dim(" · "))}`);
+
+  // Interactive `--ignore` picker (adds verified false positives to index.yaml)
+  if (ignoreOpt === true) {
+    const pairMap = new Map<
+      string,
+      {
+        skill: string;
+        code: string;
+        severity: AuditSeverity;
+        count: number;
+        sampleLoc: string;
+        sampleMsg: string;
+      }
+    >();
+    for (const res of results) {
+      if (!skillByName.has(res.skill)) continue;
+      for (const f of res.findings) {
+        if (!isValidAuditRuleCode(f.code)) continue;
+        const key = `${res.skill}\0${f.code}`;
+        const prev = pairMap.get(key);
+        if (!prev) {
+          pairMap.set(key, {
+            skill: res.skill,
+            code: f.code,
+            severity: f.severity,
+            count: 1,
+            sampleLoc: f.line ? `${f.file}:${f.line}` : f.file,
+            sampleMsg: f.message,
+          });
+        } else {
+          prev.count++;
+          if (SEVERITY_RANK[f.severity] < SEVERITY_RANK[prev.severity]) {
+            prev.severity = f.severity;
+          }
+        }
+      }
+    }
+
+    const candidates = [...pairMap.values()].sort(
+      (a, b) =>
+        SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity] ||
+        a.skill.localeCompare(b.skill) ||
+        a.code.localeCompare(b.code),
+    );
+
+    if (candidates.length === 0) {
+      console.log(
+        `\n  ${pc.dim("No suppressible library findings to add to auditIgnore.")}\n`,
+      );
+      return;
+    }
+
+    if (!process.stdout.isTTY || !process.stdin.isTTY) {
+      console.error(
+        pc.red(
+          "\nInteractive --ignore requires a TTY. Pass explicit rule codes: `skillctl audit <skill> --ignore <rule>`.",
+        ),
+      );
+      process.exitCode = 1;
+      return;
+    }
+
+    console.log("");
+    const chosen = await p.multiselect({
+      message:
+        "Select verified false positives to suppress in index.yaml (auditIgnore):",
+      options: candidates.map((c) => ({
+        value: `${c.skill}\0${c.code}`,
+        label: `[${c.severity.toUpperCase()}] ${sanitizeTerminalText(c.skill)} · ${c.code}${c.count > 1 ? ` (${c.count}x)` : ""}`,
+        hint: `${sanitizeTerminalText(c.sampleLoc)} — ${sanitizeTerminalText(c.sampleMsg)}`,
+      })),
+      required: false,
+    });
+
+    if (p.isCancel(chosen)) {
+      p.cancel("Cancelled.");
+      return;
+    }
+
+    const selectedKeys = chosen as string[];
+    if (selectedKeys.length === 0) {
+      console.log(pc.dim("No auditIgnore rules added.\n"));
+      if (failed) process.exitCode = 1;
+      return;
+    }
+
+    for (const key of selectedKeys) {
+      const [skillName, code] = key.split("\0") as [string, string];
+      const existing = index.skills[skillName]?.auditIgnore ?? [];
+      index.skills[skillName] = {
+        ...(index.skills[skillName] ?? {}),
+        auditIgnore: [...new Set([...existing, code])].sort(),
+      };
+    }
+    await saveLibraryIndex(config.libraryPath, index);
+    console.log(
+      `${icons.ok} ${pc.green(`Saved ${selectedKeys.length} rule(s) to auditIgnore in index.yaml.`)}\n`,
+    );
+    return;
+  }
+
+  if (totalCritical > 0 || totalWarn > 0) {
+    console.log(
+      `  ${pc.dim("Tip: run `skillctl audit --ignore` to suppress verified false positives in index.yaml.")}`,
+    );
+  }
+  console.log("");
 
   if (failed) {
     process.exitCode = 1;

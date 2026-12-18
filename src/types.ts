@@ -34,6 +34,7 @@ export interface SkillIndexEntry {
   private?: boolean;
   commit?: string;
   updatedAt?: string;
+  auditIgnore?: string[];
 }
 
 export interface LibraryIndex {

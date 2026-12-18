@@ -299,6 +299,7 @@ program
   .option("--private", "Install into git-ignored private-skills/ (never copied to repos or exported)")
   .option("--token <token>", "Access token passed to npm CLI installers (never stored; implies --private; or set SKILLCTL_INSTALL_TOKEN)")
   .option("--allow-unsafe", "Install even if security audit reports critical findings")
+  .option("--save-ignore", "With --allow-unsafe, save overridden audit rule codes into auditIgnore in index.yaml")
   .option(
     "-s, --skill <name>",
     "Install only specific skill name(s) (repeatable or comma-separated)",
@@ -361,6 +362,7 @@ program
   .option("--dry-run", "Preview upstream changes without overwriting local library files")
   .option("--token <token>", "Access token for updating private npm CLI installer sources (or set SKILLCTL_INSTALL_TOKEN)")
   .option("--allow-unsafe", "Allow updating even if security audit reports critical findings")
+  .option("--save-ignore", "With --allow-unsafe, save overridden audit rule codes into auditIgnore in index.yaml")
   .option("--json", "Output machine-readable JSON summary")
   .action(lazy(() => import("./commands/install.js").then((m) => m.runUpdateCommand)));
 
@@ -374,6 +376,10 @@ program
   .command("audit [skills...]")
   .description("Scan skills for prompt injection, hidden Unicode, credential exfiltration, and dangerous shell patterns")
   .option("-p, --project", "Audit skills active in the current project (repo, local, global, unmanaged)")
+  .option("-v, --verbose", "Show info-level and ignored findings in addition to critical/warnings")
+  .option("--ignore [rules]", "Suppress verified false-positive rule(s) in index.yaml (omit value for interactive picker, or pass comma-separated rule codes)")
+  .option("--unignore [rules]", "Remove suppressed audit rule(s) from index.yaml (omit value for interactive picker, or pass comma-separated rule codes)")
+  .option("--no-allowlist", "Bypass auditIgnore suppressions in index.yaml and report all findings")
   .option("--strict", "Exit with code 1 on warnings as well as critical findings")
   .option("--ci", "Alias for --strict (recommended for CI pipelines)")
   .option("--dir <path>", "Target project directory (with --project)")

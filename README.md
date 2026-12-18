@@ -186,11 +186,11 @@ Run `skillctl --help` or `skillctl <command> --help` for all flags.
 | `skillctl global list\|add\|rm\|sync` | Manage global skills in `~/.agents/skills` (plus `~/.claude/skills`, `~/.gemini/config/skills`, and any `extraTargets.global`) |
 | `skillctl raycast use\|clear\|add\|rm\|status\|hook` | Switch active project, pin skills in `~/.config/raycast/skills`, or print a `chpwd` auto-switch hook (`zsh\|bash\|fish`) |
 | `skillctl hook install\|uninstall\|status` | Install/manage fenced git `post-checkout` and `post-merge` hooks that auto-run `skillctl sync` |
-| `skillctl install <source>` | Import skill(s) from GitHub (`owner/repo`, tree URL, git URL), npm CLI installer (`@scope/pkg@latest --token=...`), or local folder with automatic security scanning (`--list`, `--plugin`, `--group`, `--private`, `--skill`, `--exclude`, `--select`, `--all`, `--allow-unsafe`) |
+| `skillctl install <source>` | Import skill(s) from GitHub (`owner/repo`, tree URL, git URL), npm CLI installer (`@scope/pkg@latest --token=...`), or local folder with automatic security scanning (`--list`, `--plugin`, `--group`, `--private`, `--skill`, `--exclude`, `--select`, `--all`, `--allow-unsafe`, `--save-ignore`) |
 | `skillctl private list\|add\|rm` | Manage private/licensed skills stored in git-ignored `~/dotfiles/private-skills/` |
-| `skillctl update [skills...]` | Re-pull installed skill(s) from upstream with file-level diff, security scan, & commit tracking (`--dry-run`, `--token`, `--allow-unsafe`, `--json`) |
+| `skillctl update [skills...]` | Re-pull installed skill(s) from upstream with file-level diff, security scan, & commit tracking (`--dry-run`, `--token`, `--allow-unsafe`, `--save-ignore`, `--json`) |
 | `skillctl migrate` | Import existing skills from `~/.agents/skills`, `~/.claude/skills`, `~/.cursor/skills`, `~/.codegpt/skills` |
-| `skillctl audit [skills...]` | Scan library or current project (`-p`) skills for prompt injection, hidden Unicode, credential exfiltration, and dangerous shell patterns (`--strict\|--ci`, `--json`) |
+| `skillctl audit [skills...]` | Scan library or current project (`-p`) skills for prompt injection, hidden Unicode, credential exfiltration, and dangerous shell patterns (`--ignore`, `--unignore`, `--no-allowlist`, `--verbose`, `--strict\|--ci`, `--json`) |
 | `skillctl doctor [--all] [--fix] [--strict\|--ci] [--json]` | Audit current or all tracked projects for broken symlinks, duplicates, copy drift, quality lints, combined context budgets, and trigger collisions |
 | `skillctl upgrade [--check] [--manager npm\|pnpm\|bun]` | Check for and install the latest version of `skillctl` itself from npm |
 | `skillctl completion <zsh\|bash\|fish\|powershell>` | Print dynamic shell autocompletion script for subcommands, skills, and `@groups` |

@@ -4,6 +4,40 @@ import { parseSkillFrontmatter } from "./library.js";
 
 export type AuditSeverity = "critical" | "warn" | "info";
 
+export const AUDIT_RULE_CODES = [
+  "hidden-unicode-bidi",
+  "hidden-unicode-tags",
+  "invisible-unicode",
+  "prompt-injection",
+  "prompt-injection-example",
+  "stealth-exfiltration-directive",
+  "sensitive-credential-access",
+  "potential-credential-exfiltration",
+  "pipe-to-shell",
+  "encoded-shell-exec",
+  "reverse-shell",
+  "destructive-root-rm",
+  "dangerous-dynamic-shell",
+  "dynamic-shell-command",
+  "hardcoded-secret",
+  "obfuscated-script-exec",
+  "hidden-html-directive",
+  "broad-allowed-tools",
+  "symlink-in-skill",
+  "large-file-truncated",
+  "nul-byte-in-text-file",
+  "binary-in-scripts",
+  "scan-file-limit-exceeded",
+] as const;
+
+export type AuditRuleCode = (typeof AUDIT_RULE_CODES)[number];
+
+const AUDIT_RULE_CODE_SET = new Set<string>(AUDIT_RULE_CODES);
+
+export function isValidAuditRuleCode(code: string): code is AuditRuleCode {
+  return AUDIT_RULE_CODE_SET.has(code);
+}
+
 export interface AuditFinding {
   severity: AuditSeverity;
   code: string;
@@ -19,9 +53,62 @@ export interface SkillAuditResult {
   dirPath: string;
   filesScanned: number;
   findings: AuditFinding[];
+  ignoredFindings: AuditFinding[];
   criticalCount: number;
   warnCount: number;
   infoCount: number;
+  ignoredCount: number;
+}
+
+/**
+ * Filter a SkillAuditResult using a skill's trusted `auditIgnore` rule list.
+ * Only exact, known AUDIT_RULE_CODES are honored (wildcards like `*` are ignored).
+ */
+export function applyAuditIgnore(
+  result: SkillAuditResult,
+  ignoredCodes?: string[],
+): SkillAuditResult {
+  if (!ignoredCodes || ignoredCodes.length === 0) {
+    return result;
+  }
+  const allowSet = new Set<string>(
+    ignoredCodes
+      .map((c) => c.trim())
+      .filter((c) => isValidAuditRuleCode(c)),
+  );
+  if (allowSet.size === 0) {
+    return result;
+  }
+
+  const active: AuditFinding[] = [];
+  const ignored: AuditFinding[] = [...result.ignoredFindings];
+
+  for (const f of result.findings) {
+    if (allowSet.has(f.code)) {
+      ignored.push(f);
+    } else {
+      active.push(f);
+    }
+  }
+
+  let criticalCount = 0;
+  let warnCount = 0;
+  let infoCount = 0;
+  for (const f of active) {
+    if (f.severity === "critical") criticalCount++;
+    else if (f.severity === "warn") warnCount++;
+    else infoCount++;
+  }
+
+  return {
+    ...result,
+    findings: active,
+    ignoredFindings: ignored,
+    criticalCount,
+    warnCount,
+    infoCount,
+    ignoredCount: ignored.length,
+  };
 }
 
 const MAX_SCAN_DEPTH = 6;
@@ -687,9 +774,11 @@ export async function auditSkillDir(
       dirPath: resolvedRoot,
       filesScanned: 0,
       findings: [],
+      ignoredFindings: [],
       criticalCount: 0,
       warnCount: 0,
       infoCount: 0,
+      ignoredCount: 0,
     };
   }
 
@@ -832,8 +921,10 @@ export async function auditSkillDir(
     dirPath: resolvedRoot,
     filesScanned,
     findings,
+    ignoredFindings: [],
     criticalCount,
     warnCount,
     infoCount,
+    ignoredCount: 0,
   };
 }

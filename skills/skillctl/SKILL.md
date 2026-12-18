@@ -51,6 +51,10 @@ skillctl doctor --strict --json      # CI mode: fail on warnings & copy drift
 # Security scan for prompt injection, hidden Unicode, credential exfiltration, and unsafe shell patterns
 skillctl audit --json
 skillctl audit --project --ci
+skillctl audit --ignore              # interactively suppress verified false positives in index.yaml
+skillctl audit <skill> --ignore <rule>
+skillctl audit --verbose             # also display info-level and ignored findings
+skillctl audit --no-allowlist        # bypass auditIgnore in index.yaml for a full scan
 
 # Suggest skills to create/enable (uncovered stack, bloated CLAUDE.md/AGENTS.md, MCP recipes, match rules)
 skillctl suggest --json

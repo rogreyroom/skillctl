@@ -5,7 +5,11 @@ import path from "node:path";
 import { promisify } from "node:util";
 import * as p from "@clack/prompts";
 import pc from "picocolors";
-import { auditSkillDir } from "../audit.js";
+import {
+  applyAuditIgnore,
+  auditSkillDir,
+  isValidAuditRuleCode,
+} from "../audit.js";
 import { loadConfig } from "../config.js";
 import {
   computeDirHash,
@@ -448,6 +452,7 @@ export interface InstallOptions {
   private?: boolean;
   token?: string;
   allowUnsafe?: boolean;
+  saveIgnore?: boolean;
   json?: boolean;
   // Injectable hook for tests
   npmInstallerRunner?: NpmInstallerRunner;
@@ -780,6 +785,8 @@ export async function runInstallCommand(
     const skipped: string[] = [];
     const blocked: Array<{ name: string; reasons: string[] }> = [];
     const auditWarnings: Array<{ name: string; count: number }> = [];
+    const overriddenAuditCodes = new Map<string, string[]>();
+    const existingIndex = await loadLibraryIndex(config.libraryPath);
 
     for (const item of selected) {
       const skillName = item.name;
@@ -798,7 +805,11 @@ export async function runInstallCommand(
         continue;
       }
 
-      const audit = await auditSkillDir(item.dir, skillName);
+      const rawAudit = await auditSkillDir(item.dir, skillName);
+      const audit = applyAuditIgnore(
+        rawAudit,
+        existingIndex.skills[skillName]?.auditIgnore,
+      );
       if (audit.criticalCount > 0 && !options.allowUnsafe) {
         blocked.push({
           name: skillName,
@@ -807,6 +818,18 @@ export async function runInstallCommand(
             .map((f) => `[${f.code}] ${f.file}${f.line ? `:${f.line}` : ""}: ${f.message}`),
         });
         continue;
+      }
+      if (audit.criticalCount > 0 && options.allowUnsafe) {
+        const critCodes = [
+          ...new Set(
+            audit.findings
+              .filter((f) => f.severity === "critical" && isValidAuditRuleCode(f.code))
+              .map((f) => f.code),
+          ),
+        ].sort();
+        if (critCodes.length > 0) {
+          overriddenAuditCodes.set(skillName, critCodes);
+        }
       }
       if (audit.warnCount > 0) {
         auditWarnings.push({ name: skillName, count: audit.warnCount });
@@ -859,6 +882,31 @@ export async function runInstallCommand(
       }
     }
 
+    // Optionally persist overridden critical rule codes into index.yaml auditIgnore
+    let savedIgnoreRulesCount = 0;
+    if (overriddenAuditCodes.size > 0) {
+      let shouldSaveIgnore = Boolean(options.saveIgnore);
+      if (
+        !shouldSaveIgnore &&
+        !options.json &&
+        Boolean(process.stdout.isTTY && process.stdin.isTTY)
+      ) {
+        const previewList = [...overriddenAuditCodes.entries()]
+          .map(([s, codes]) => `${sanitizeTerminalText(s)} (${codes.join(", ")})`)
+          .join("; ");
+        const answer = await p.confirm({
+          message: `Save overridden audit rule(s) to auditIgnore in index.yaml for ${previewList}? (New rule types will still be blocked.)`,
+          initialValue: false,
+        });
+        if (!p.isCancel(answer)) {
+          shouldSaveIgnore = Boolean(answer);
+        }
+      }
+      if (!shouldSaveIgnore) {
+        overriddenAuditCodes.clear();
+      }
+    }
+
     if (installed.length > 0 || (groupName && allowedSelected.length > 0)) {
       const index = await loadLibraryIndex(config.libraryPath);
       const recordedSource = npmPkgSpec
@@ -867,12 +915,27 @@ export async function runInstallCommand(
           ? path.resolve(source)
           : source;
       for (const skillName of installed) {
+        const extraIgnores = overriddenAuditCodes.get(skillName);
+        const mergedAuditIgnore = extraIgnores
+          ? [
+              ...new Set([
+                ...(index.skills[skillName]?.auditIgnore ?? []),
+                ...extraIgnores,
+              ]),
+            ].sort()
+          : index.skills[skillName]?.auditIgnore;
+        if (extraIgnores) {
+          savedIgnoreRulesCount += extraIgnores.length;
+        }
         index.skills[skillName] = {
           ...(index.skills[skillName] ?? {}),
           source: recordedSource,
           ...(isPrivateInstall ? { private: true } : {}),
           ...(headSha ? { commit: headSha } : {}),
           updatedAt: nowIso,
+          ...(mergedAuditIgnore && mergedAuditIgnore.length > 0
+            ? { auditIgnore: mergedAuditIgnore }
+            : {}),
         };
       }
       if (groupName && allowedSelected.length > 0) {
@@ -941,6 +1004,13 @@ export async function runInstallCommand(
       console.log(
         pc.yellow(
           `Security audit warning(s) for: ${auditWarnings.map((w) => `${sanitizeTerminalText(w.name)} (${w.count})`).join(", ")}. Run \`skillctl audit\` for details.`,
+        ),
+      );
+    }
+    if (savedIgnoreRulesCount > 0) {
+      console.log(
+        pc.dim(
+          `  Saved ${savedIgnoreRulesCount} auditIgnore rule(s) to index.yaml (other security checks remain active).`,
         ),
       );
     }
@@ -1040,6 +1110,7 @@ export interface UpdateCommandOptions {
   json?: boolean;
   token?: string;
   allowUnsafe?: boolean;
+  saveIgnore?: boolean;
   npmInstallerRunner?: NpmInstallerRunner;
 }
 
@@ -1103,6 +1174,7 @@ export async function runUpdateCommand(
   const updated: string[] = [];
   const unchanged: string[] = [];
   const blocked: string[] = [];
+  const overriddenUpdateCodes = new Map<string, string[]>();
   const details: Array<{
     name: string;
     source: string;
@@ -1257,7 +1329,8 @@ export async function runUpdateCommand(
           ? await diffSkillDirs(destDir, dir)
           : { added: ["SKILL.md"], modified: [], removed: [] };
 
-        const audit = await auditSkillDir(dir, name);
+        const rawAudit = await auditSkillDir(dir, name);
+        const audit = applyAuditIgnore(rawAudit, index.skills[name]?.auditIgnore);
         if (audit.criticalCount > 0 && !options.allowUnsafe) {
           const reasons = audit.findings
             .filter((f) => f.severity === "critical")
@@ -1276,6 +1349,18 @@ export async function runUpdateCommand(
             auditBlockedReasons: reasons,
           });
           continue;
+        }
+        if (!dryRun && audit.criticalCount > 0 && options.allowUnsafe) {
+          const critCodes = [
+            ...new Set(
+              audit.findings
+                .filter((f) => f.severity === "critical" && isValidAuditRuleCode(f.code))
+                .map((f) => f.code),
+            ),
+          ].sort();
+          if (critCodes.length > 0) {
+            overriddenUpdateCodes.set(name, critCodes);
+          }
         }
 
         if (!dryRun) {
@@ -1307,6 +1392,40 @@ export async function runUpdateCommand(
       if (tempDir) {
         await fs.rm(tempDir, { recursive: true, force: true });
       }
+    }
+  }
+
+  if (!dryRun && overriddenUpdateCodes.size > 0) {
+    let shouldSaveIgnore = Boolean(options.saveIgnore);
+    if (
+      !shouldSaveIgnore &&
+      !options.json &&
+      Boolean(process.stdout.isTTY && process.stdin.isTTY)
+    ) {
+      const previewList = [...overriddenUpdateCodes.entries()]
+        .map(([s, codes]) => `${sanitizeTerminalText(s)} (${codes.join(", ")})`)
+        .join("; ");
+      const answer = await p.confirm({
+        message: `Save overridden audit rule(s) to auditIgnore in index.yaml for ${previewList}? (New rule types will still be blocked.)`,
+        initialValue: false,
+      });
+      if (!p.isCancel(answer)) {
+        shouldSaveIgnore = Boolean(answer);
+      }
+    }
+    if (shouldSaveIgnore) {
+      for (const [skillName, codes] of overriddenUpdateCodes) {
+        index.skills[skillName] = {
+          ...(index.skills[skillName] ?? {}),
+          auditIgnore: [
+            ...new Set([
+              ...(index.skills[skillName]?.auditIgnore ?? []),
+              ...codes,
+            ]),
+          ].sort(),
+        };
+      }
+      indexDirty = true;
     }
   }
 
