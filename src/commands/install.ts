@@ -5,6 +5,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import * as p from "@clack/prompts";
 import pc from "picocolors";
+import { auditSkillDir } from "../audit.js";
 import { loadConfig } from "../config.js";
 import {
   computeDirHash,
@@ -417,6 +418,7 @@ export interface InstallOptions {
   includeDeprecated?: boolean;
   private?: boolean;
   token?: string;
+  allowUnsafe?: boolean;
   json?: boolean;
   // Injectable hook for tests
   npmInstallerRunner?: NpmInstallerRunner;
@@ -634,6 +636,13 @@ export async function runInstallCommand(
 
     // Preview mode (--list / --dry-run)
     if (isPreviewOnly) {
+      const audits = new Map(
+        await Promise.all(
+          selected.map(
+            async (s) => [s.name, await auditSkillDir(s.dir, s.name)] as const,
+          ),
+        ),
+      );
       if (options.json) {
         console.log(
           JSON.stringify(
@@ -645,12 +654,22 @@ export async function runInstallCommand(
                 description: pl.description ?? null,
                 count: pl.skillDirs.length,
               })),
-              skills: selected.map((s) => ({
-                name: s.name,
-                description: s.description ?? null,
-                estimatedTokens: s.estimatedTokens ?? 0,
-                plugins: s.plugins,
-              })),
+              skills: selected.map((s) => {
+                const audit = audits.get(s.name);
+                return {
+                  name: s.name,
+                  description: s.description ?? null,
+                  estimatedTokens: s.estimatedTokens ?? 0,
+                  plugins: s.plugins,
+                  audit: audit
+                    ? {
+                        criticalCount: audit.criticalCount,
+                        warnCount: audit.warnCount,
+                        infoCount: audit.infoCount,
+                      }
+                    : null,
+                };
+              }),
             },
             null,
             2,
@@ -676,6 +695,12 @@ export async function runInstallCommand(
       for (const item of selected) {
         const badges = item.plugins.map((pl) => badge(pl, "magenta"));
         if (isPrivateInstall) badges.unshift(badge("private", "yellow"));
+        const audit = audits.get(item.name);
+        if (audit && audit.criticalCount > 0) {
+          badges.push(badge("UNSAFE", "red"));
+        } else if (audit && audit.warnCount > 0) {
+          badges.push(badge("WARN", "yellow"));
+        }
         console.log(
           formatSkillRow({
             name: item.name,
@@ -724,6 +749,8 @@ export async function runInstallCommand(
 
     const installed: string[] = [];
     const skipped: string[] = [];
+    const blocked: Array<{ name: string; reasons: string[] }> = [];
+    const auditWarnings: Array<{ name: string; count: number }> = [];
 
     for (const item of selected) {
       const skillName = item.name;
@@ -742,9 +769,26 @@ export async function runInstallCommand(
         continue;
       }
 
+      const audit = await auditSkillDir(item.dir, skillName);
+      if (audit.criticalCount > 0 && !options.allowUnsafe) {
+        blocked.push({
+          name: skillName,
+          reasons: audit.findings
+            .filter((f) => f.severity === "critical")
+            .map((f) => `[${f.code}] ${f.file}${f.line ? `:${f.line}` : ""}: ${f.message}`),
+        });
+        continue;
+      }
+      if (audit.warnCount > 0) {
+        auditWarnings.push({ name: skillName, count: audit.warnCount });
+      }
+
       await copySkillDir(item.dir, destDir);
       installed.push(skillName);
     }
+
+    const blockedSet = new Set(blocked.map((b) => b.name));
+    const allowedSelected = selected.filter((s) => !blockedSet.has(s.name));
 
     const headSha = npmPkgSpec ? undefined : await getGitHeadSha(repoRootForGit);
     const nowIso = new Date().toISOString();
@@ -786,7 +830,7 @@ export async function runInstallCommand(
       }
     }
 
-    if (installed.length > 0 || (groupName && selected.length > 0)) {
+    if (installed.length > 0 || (groupName && allowedSelected.length > 0)) {
       const index = await loadLibraryIndex(config.libraryPath);
       const recordedSource = npmPkgSpec
         ? `npm:${npmPkgSpec}`
@@ -802,8 +846,8 @@ export async function runInstallCommand(
           updatedAt: nowIso,
         };
       }
-      if (groupName) {
-        const groupMembers = selected.map((s) => s.name);
+      if (groupName && allowedSelected.length > 0) {
+        const groupMembers = allowedSelected.map((s) => s.name);
         const existingGroup = index.groups?.[groupName] ?? [];
         index.groups = {
           ...(index.groups ?? {}),
@@ -857,12 +901,35 @@ export async function runInstallCommand(
         );
       }
     }
-    if (groupName && selected.length > 0) {
+    if (groupName && allowedSelected.length > 0) {
       console.log(
         pc.cyan(
-          `Registered ${selected.length} skill(s) under group @${groupName} in index.yaml.`,
+          `Registered ${allowedSelected.length} skill(s) under group @${groupName} in index.yaml.`,
         ),
       );
+    }
+    if (auditWarnings.length > 0) {
+      console.log(
+        pc.yellow(
+          `Security audit warning(s) for: ${auditWarnings.map((w) => `${w.name} (${w.count})`).join(", ")}. Run \`skillctl audit\` for details.`,
+        ),
+      );
+    }
+    if (blocked.length > 0) {
+      for (const b of blocked) {
+        console.error(
+          `${badge("BLOCKED", "red")} ${pc.red(`Security audit blocked "${sanitizeTerminalText(b.name)}":`)}`,
+        );
+        for (const r of b.reasons) {
+          console.error(`  ${pc.red("•")} ${sanitizeTerminalText(r)}`);
+        }
+      }
+      console.error(
+        pc.dim(
+          "  Review the source before installing, or pass --allow-unsafe to override.",
+        ),
+      );
+      process.exitCode = 1;
     }
     if (skipped.length > 0) {
       console.log(
@@ -943,6 +1010,7 @@ export interface UpdateCommandOptions {
   dryRun?: boolean;
   json?: boolean;
   token?: string;
+  allowUnsafe?: boolean;
   npmInstallerRunner?: NpmInstallerRunner;
 }
 
@@ -1005,15 +1073,17 @@ export async function runUpdateCommand(
   const privateLibraryDir = getPrivateLibraryPath(config);
   const updated: string[] = [];
   const unchanged: string[] = [];
+  const blocked: string[] = [];
   const details: Array<{
     name: string;
     source: string;
-    status: "updated" | "would-update" | "unchanged";
+    status: "updated" | "would-update" | "unchanged" | "blocked";
     previousCommit?: string;
     upstreamCommit?: string;
     added: string[];
     modified: string[];
     removed: string[];
+    auditBlockedReasons?: string[];
   }> = [];
   let indexDirty = false;
   const nowIso = new Date().toISOString();
@@ -1145,6 +1215,27 @@ export async function runUpdateCommand(
           ? await diffSkillDirs(destDir, dir)
           : { added: ["SKILL.md"], modified: [], removed: [] };
 
+        const audit = await auditSkillDir(dir, name);
+        if (audit.criticalCount > 0 && !options.allowUnsafe) {
+          const reasons = audit.findings
+            .filter((f) => f.severity === "critical")
+            .map(
+              (f) =>
+                `[${f.code}] ${f.file}${f.line ? `:${f.line}` : ""}: ${f.message}`,
+            );
+          blocked.push(name);
+          details.push({
+            name,
+            source,
+            status: "blocked",
+            previousCommit: prevCommit,
+            upstreamCommit: upstreamSha,
+            ...diff,
+            auditBlockedReasons: reasons,
+          });
+          continue;
+        }
+
         if (!dryRun) {
           if (isPrivate) {
             await fs.mkdir(privateLibraryDir, { recursive: true });
@@ -1188,17 +1279,30 @@ export async function runUpdateCommand(
           dryRun,
           updated: updated.sort(),
           unchanged: unchanged.sort(),
+          blocked: blocked.sort(),
           details,
         },
         null,
         2,
       ),
     );
+    if (blocked.length > 0) {
+      process.exitCode = 1;
+    }
     return;
   }
 
   for (const item of details) {
     if (item.status === "unchanged") continue;
+    if (item.status === "blocked") {
+      console.error(
+        `  ${badge("BLOCKED", "red")} ${pc.bold(sanitizeTerminalText(item.name))} ${pc.red("upstream update failed security audit:")}`,
+      );
+      for (const r of item.auditBlockedReasons ?? []) {
+        console.error(`    ${pc.red("•")} ${sanitizeTerminalText(r)}`);
+      }
+      continue;
+    }
     const parts: string[] = [];
     if (item.added.length > 0) parts.push(pc.green(`+${item.added.length} added`));
     if (item.modified.length > 0) parts.push(pc.yellow(`~${item.modified.length} modified`));
@@ -1213,6 +1317,15 @@ export async function runUpdateCommand(
     console.log(
       `  ${tag} ${pc.bold(item.name)}${shaNote}${parts.length > 0 ? ` ${pc.dim("·")} ${parts.join(", ")}` : ""}`,
     );
+  }
+
+  if (blocked.length > 0) {
+    console.error(
+      pc.red(
+        `Blocked ${blocked.length} unsafe upstream update(s): ${blocked.sort().join(", ")} (pass --allow-unsafe to override).`,
+      ),
+    );
+    process.exitCode = 1;
   }
 
   if (updated.length > 0) {

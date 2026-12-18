@@ -270,6 +270,7 @@ program
   .option("--include-deprecated", "Include skills inside deprecated/, in-progress/, or template/ folders")
   .option("--private", "Install into git-ignored private-skills/ (never copied to repos or exported)")
   .option("--token <token>", "Access token passed to npm CLI installers (never stored; implies --private; or set SKILLCTL_INSTALL_TOKEN)")
+  .option("--allow-unsafe", "Install even if security audit reports critical findings")
   .option(
     "-s, --skill <name>",
     "Install only specific skill name(s) (repeatable or comma-separated)",
@@ -331,6 +332,7 @@ program
   .description("Re-pull installed skill(s) from their recorded upstream source in index.yaml")
   .option("--dry-run", "Preview upstream changes without overwriting local library files")
   .option("--token <token>", "Access token for updating private npm CLI installer sources (or set SKILLCTL_INSTALL_TOKEN)")
+  .option("--allow-unsafe", "Allow updating even if security audit reports critical findings")
   .option("--json", "Output machine-readable JSON summary")
   .action(lazy(() => import("./commands/install.js").then((m) => m.runUpdateCommand)));
 
@@ -339,6 +341,16 @@ program
   .description("Import existing skills from ~/.agents, ~/.claude, ~/.cursor, and ~/.codegpt into library")
   .option("--overwrite", "Overwrite existing skills with the same name")
   .action(lazy(() => import("./commands/install.js").then((m) => m.runMigrateCommand)));
+
+program
+  .command("audit [skills...]")
+  .description("Scan skills for prompt injection, hidden Unicode, credential exfiltration, and dangerous shell patterns")
+  .option("-p, --project", "Audit skills active in the current project (repo, local, global, unmanaged)")
+  .option("--strict", "Exit with code 1 on warnings as well as critical findings")
+  .option("--ci", "Alias for --strict (recommended for CI pipelines)")
+  .option("--dir <path>", "Target project directory (with --project)")
+  .option("--json", "Output machine-readable JSON")
+  .action(lazy(() => import("./commands/audit.js").then((m) => m.runAuditCommand)));
 
 program
   .command("doctor")
