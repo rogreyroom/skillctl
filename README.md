@@ -15,7 +15,7 @@
 
 Works across **VS Code (Copilot)**, **Cursor**, **Raycast**, **Antigravity**, **T3 Code (Codex + Claude Code)**, **Windsurf**, **OpenCode**, and **Gemini CLI**.
 
-[Website & Docs](https://rogreyroom.github.io/skillctl/) · [npm Package](https://www.npmjs.com/package/@rogreyroom/skillctl) · [Changelog](./CHANGELOG.md)
+[Interactive Docs & Config Builder](https://rogreyroom.github.io/skillctl/) · [npm Package](https://www.npmjs.com/package/@rogreyroom/skillctl) · [Changelog](./CHANGELOG.md)
 
 </div>
 
@@ -66,12 +66,24 @@ flowchart LR
 Full support for all agents and commands, including the Raycast bridge (`~/.config/raycast/skills`).
 
 ### Linux
-Full support for VS Code, Cursor, Codex, and Claude Code (`~/.agents/skills`, `~/.claude/skills`, `.agents/skills`, `.claude/skills`). Raycast is not available on Linux, so `skillctl raycast` subcommands are simply unused.
+Full support for VS Code, Cursor, Antigravity, Codex, Claude Code, Windsurf, OpenCode, and Gemini CLI (`~/.agents/skills`, `~/.claude/skills`, `~/.gemini/config/skills`, and `extraTargets`). Raycast is not available on Linux, so `skillctl raycast` subcommands are simply unused.
 
 ### Windows (Native & WSL)
 - **Native Windows (PowerShell / cmd):** Full native support using NTFS directory junctions (`"junction"`), which work **without Administrator privileges or Developer Mode**. Includes PowerShell tab completion (`skillctl completion powershell | Out-String | Invoke-Expression`).
 - **WSL:** Works out of the box inside the WSL Linux filesystem (`~/projects/...`), where POSIX symlinks work natively and fast.
 - As on Linux, `skillctl raycast` subcommands are macOS-only and simply unused on Windows/WSL.
+
+### Supported Agent Targets
+
+| Agent | Global target | Project target | Setup |
+|---|---|---|---|
+| **VS Code (Copilot), Cursor, Codex, T3 Code** | `~/.agents/skills` | `.agents/skills` | Built-in default |
+| **Claude Code / T3 Code (Claude)** | `~/.claude/skills` | `.claude/skills` | Auto-detected in `setup` |
+| **Antigravity** | `~/.gemini/config/skills` | `.agents/skills` | Auto-detected in `setup` |
+| **Raycast (macOS)** | `~/.agents/skills` + `~/.config/raycast/skills` | `raycast use` / `raycast hook` | Built-in macOS bridge |
+| **Windsurf** | `~/.codeium/windsurf/skills` | `.windsurf/skills` | `extraTargets` (auto-detected) |
+| **OpenCode** | `~/.config/opencode/skills` | `.opencode/skills` | `extraTargets` (auto-detected) |
+| **Gemini CLI** | `~/.gemini/skills` | `.gemini/skills` | `extraTargets` (auto-detected) |
 
 ## Installation
 
@@ -219,34 +231,44 @@ Each skill folder must use **kebab-case** and match the `name` field in its `SKI
 Example `index.yaml`:
 
 ```yaml
+# yaml-language-server: $schema=https://rogreyroom.github.io/skillctl/schemas/index.schema.json
+
 global:
   - find-skills
 
 groups:
-  nuxt:
-    - nuxt-api-development
-    - nuxt-component-development
-    - drizzle-migration-review
+  backend:
+    - python-fastapi-service
+    - docker-best-practices
+  web:
+    - nextjs-app-router
+    - vitest
 
 skills:
+  python-fastapi-service:
+    match:
+      deps: [fastapi, pydantic]
+      files: [pyproject.toml, requirements.txt]
+    defaultMode: copy
+  docker-best-practices:
+    match:
+      files: [Dockerfile, docker-compose.yml, compose.yml]
+    auditIgnore:
+      - dynamic-shell-command
+  nextjs-app-router:
+    match:
+      deps: [next]
+      files: [next.config.*]
   vitest:
     match:
       deps: [vitest]
       files: [vitest.config.*]
-  nuxt-api-development:
-    match:
-      deps: [nuxt]
-      files: [nuxt.config.*]
-  drizzle-migration-review:
-    match:
-      deps: [drizzle-orm, drizzle-kit]
-      files: [drizzle.config.*]
   laravel-api:
     match:
       files: [composer.json, artisan]
 ```
 
-Use groups anywhere skills are accepted (e.g. `skillctl add @nuxt`, `skillctl rm @nuxt`, `skillctl raycast add @nuxt`).
+Use groups anywhere skills are accepted (e.g. `skillctl add @backend`, `skillctl rm @web`, `skillctl raycast add @web`). You can also generate a tailored `index.yaml`, `.skillctl.json`, `.skillctl.local.json`, and `SKILL.md` in the [interactive config builder](https://rogreyroom.github.io/skillctl/#config).
 
 ### Editor Autocomplete (JSON Schemas)
 
