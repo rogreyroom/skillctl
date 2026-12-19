@@ -8,12 +8,12 @@
   <title>skillctl — Central AI Agent Skill Manager</title>
   <meta
     name="description"
-    content="Manage global, per-project, and Raycast AI agent skills from one central dotfiles library. Works across VS Code, Cursor, Antigravity, T3 Code (Codex + Claude Code), and Raycast."
+    content="Manage global, per-project, and Raycast AI agent skills from one central dotfiles library. Works across VS Code, Cursor, Antigravity, T3 Code (Codex + Claude Code), Windsurf, OpenCode, Gemini CLI, and Raycast."
   />
   <meta property="og:title" content="skillctl — Central AI Agent Skill Manager" />
   <meta
     property="og:description"
-    content="One dotfiles library. Lean global skills. Auto-detected per-project symlinks or team copies. Plus Raycast bridge and Antigravity global sync."
+    content="One dotfiles library. Lean global skills. Auto-detected per-project symlinks or team copies. Security auditing, Raycast bridge, and cross-agent sync."
   />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://rogreyroom.github.io/skillctl/" />
@@ -25,7 +25,7 @@
   <meta name="twitter:title" content="skillctl — Central AI Agent Skill Manager" />
   <meta
     name="twitter:description"
-    content="One dotfiles library. Lean global skills. Auto-detected per-project symlinks or team copies. Plus Raycast bridge and Antigravity global sync."
+    content="One dotfiles library. Lean global skills. Auto-detected per-project symlinks or team copies. Security auditing, Raycast bridge, and cross-agent sync."
   />
   <meta name="twitter:image" content="https://rogreyroom.github.io/skillctl/og-image.png" />
   <link
@@ -41,62 +41,140 @@
   />
   <style>
     *, *::before, *::after { box-sizing: border-box; }
+
+    :root {
+      --bg: #111111;
+      --surface: #171717;
+      --surface-2: #0d0d0d;
+      --surface-3: #1e1e1e;
+      --ink: #ece6d8;
+      --ink-2: #c9c2b5;
+      --muted: #938e84;
+      --orange: #ff5500;
+      --orange-bright: #ff7733;
+      --orange-dim: rgba(255, 85, 0, 0.72);
+      --orange-soft: rgba(255, 85, 0, 0.13);
+      --orange-border: rgba(255, 85, 0, 0.44);
+      --ok: #6fd38d;
+      --warn: #f0b857;
+      --line: rgba(236, 230, 216, 0.13);
+      --line-strong: rgba(236, 230, 216, 0.26);
+      --ring: 0 0 0 1px rgba(255, 255, 255, 0.08);
+      --hairline: 1px;
+      --focus-ring: rgba(236, 230, 216, 0.88);
+      --scrollbar-thumb: rgba(255, 255, 255, 0.2);
+
+      --mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+      --sans: "Space Grotesk", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+
+      --weight-normal: 400;
+      --weight-medium: 500;
+      --weight-semibold: 600;
+      --weight-bold: 700;
+
+      --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+      --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+      --z-base: 1;
+      --z-tab: 2;
+      --z-sticky: 20;
+    }
+
+    @media (min-resolution: 2dppx) {
+      :root { --hairline: 0.5px; }
+    }
+
     html {
       scroll-behavior: smooth;
       -webkit-tap-highlight-color: transparent;
       -webkit-text-size-adjust: 100%;
+      font-synthesis: none;
     }
-    html, body { margin: 0; padding: 0; overflow-x: clip; }
 
-    :root {
-      --bg: #111111;
-      --surface: #181818;
-      --surface-2: #0c0c0c;
-      --ink: #ece6d8;
-      --muted: #8f8a80;
-      --orange: #ff5500;
-      --orange-soft: rgba(255, 85, 0, 0.14);
-      --line: rgba(236, 230, 216, 0.14);
-      --line-strong: rgba(236, 230, 216, 0.28);
-      --mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
-      --sans: "Space Grotesk", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-      --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+    html, body {
+      margin: 0;
+      padding: 0;
+      overflow-x: clip;
     }
 
     body {
       font-family: var(--sans);
+      font-weight: var(--weight-medium);
       -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
       text-rendering: optimizeLegibility;
       background-color: var(--bg);
       color: var(--ink);
-      background-image: radial-gradient(rgba(255, 255, 255, 0.032) 1px, transparent 0);
+      background-image: radial-gradient(rgba(255, 255, 255, 0.03) 1px, transparent 0);
       background-size: 20px 20px;
     }
 
-    @keyframes enterUp {
+    ::selection {
+      background: rgba(255, 85, 0, 0.3);
+      color: var(--ink);
+    }
+
+    [id] { scroll-margin-top: 24px; }
+
+    h1, h2, h3 {
+      text-wrap: balance;
+      margin: 0;
+    }
+    p { text-wrap: pretty; }
+    code { font-family: var(--mono); font-weight: var(--weight-normal); }
+    button { font-family: inherit; }
+
+    /* Non-uniform hero-only entrance choreography */
+    @keyframes leadEnter {
       from { opacity: 0; transform: translateY(10px); }
       to   { opacity: 1; transform: translateY(0); }
     }
-    .anim-enter { animation: enterUp 240ms var(--ease-out) both; }
-    .anim-d1 { animation-delay: 45ms; }
-    .anim-d2 { animation-delay: 90ms; }
-    .anim-d3 { animation-delay: 135ms; }
+    @keyframes fadeOnly {
+      from { opacity: 0; }
+      to   { opacity: 1; }
+    }
+    .anim-lead { animation: leadEnter 260ms var(--ease-out) both; }
+    .anim-support { animation: leadEnter 240ms var(--ease-out) 55ms both; }
+    .anim-chrome { animation: fadeOnly 200ms var(--ease-out) both; }
 
     @media (prefers-reduced-motion: reduce) {
       html { scroll-behavior: auto; }
-      .anim-enter { animation: none !important; }
-      *, *::before, *::after { transition-duration: 0.01ms !important; }
+      .anim-lead, .anim-support, .anim-chrome {
+        animation: fadeOnly 180ms ease both;
+      }
+      .tab-indicator { transition: none !important; }
+      .cta, .btn-ghost, .copy-sm, .cmd-tab, .seg-btn, .chip-toggle, .play-tab, .cmd-row-btn {
+        transition-property: color, background-color, border-color, opacity !important;
+      }
+      .cta:active, .btn-ghost:active, .copy-sm:active, .cmd-tab:active, .seg-btn:active, .chip-toggle:active {
+        transform: none !important;
+      }
     }
 
-    code { font-family: var(--mono); }
-    button { font-family: inherit; }
-
-    /* Native touch feel on controls (content stays selectable) */
+    /* Native touch feel on interactive controls; content remains selectable */
     button, a, [role="tab"] {
       touch-action: manipulation;
       user-select: none;
       -webkit-user-select: none;
       -webkit-touch-callout: none;
+    }
+
+    :is(a, button, input, [tabindex]):focus-visible {
+      outline: 2px solid var(--focus-ring);
+      outline-offset: 2px;
+    }
+
+    .tnum { font-variant-numeric: tabular-nums; }
+
+    /* Scoped thin scrollbars only inside code & horizontal strips */
+    .code-scroll {
+      scrollbar-width: thin;
+      scrollbar-color: var(--scrollbar-thumb) transparent;
+    }
+    @supports not (scrollbar-color: auto) {
+      .code-scroll::-webkit-scrollbar { width: 7px; height: 7px; }
+      .code-scroll::-webkit-scrollbar-thumb {
+        background: var(--scrollbar-thumb);
+      }
     }
 
     .wrap {
@@ -120,10 +198,10 @@
       background: var(--surface);
     }
     .logo {
-      display: flex;
+      display: inline-flex;
       align-items: center;
       gap: 10px;
-      font-weight: 700;
+      font-weight: var(--weight-bold);
       letter-spacing: 0.06em;
       text-transform: uppercase;
       color: var(--ink);
@@ -138,34 +216,40 @@
       display: grid;
       place-items: center;
       font-family: var(--mono);
-      font-weight: 700;
+      font-weight: var(--weight-semibold);
       font-size: 15px;
       flex-shrink: 0;
     }
     .nav-links {
       display: flex;
       align-items: center;
-      gap: 20px;
+      gap: 16px;
       font-family: var(--mono);
       font-size: 11px;
-      letter-spacing: 0.09em;
+      font-weight: var(--weight-medium);
+      letter-spacing: 0.08em;
       text-transform: uppercase;
       min-width: 0;
     }
     .nav-links a {
       color: var(--muted);
       text-decoration: none;
-      padding: 6px 0;
+      padding: 8px 2px;
       white-space: nowrap;
       transition: color 140ms var(--ease-out);
     }
     .nav-links .status-pill {
       color: var(--muted);
-      margin-left: auto;
+      margin-inline-start: auto;
       white-space: nowrap;
+      font-variant-numeric: tabular-nums;
     }
-    .nav-links .status-pill b { color: var(--orange); font-weight: 500; }
+    .nav-links .status-pill b {
+      color: var(--orange);
+      font-weight: var(--weight-medium);
+    }
 
+    /* Buttons */
     .cta {
       border: 1px solid var(--orange);
       background: repeating-linear-gradient(
@@ -178,9 +262,11 @@
       color: var(--orange);
       font-family: var(--mono);
       font-size: 12px;
-      letter-spacing: 0.08em;
+      font-weight: var(--weight-medium);
+      letter-spacing: 0.07em;
       text-transform: uppercase;
       padding: 10px 16px;
+      min-height: 40px;
       text-decoration: none;
       cursor: pointer;
       display: inline-flex;
@@ -188,10 +274,12 @@
       justify-content: center;
       gap: 8px;
       white-space: nowrap;
-      transition: background-color 140ms var(--ease-out), color 140ms var(--ease-out), transform 110ms var(--ease-out);
+      transition:
+        background-color 150ms var(--ease-out),
+        color 150ms var(--ease-out),
+        transform 150ms var(--ease-out);
     }
     .cta:active { transform: scale(0.97); }
-    .cta:focus-visible { outline: 2px solid var(--orange); outline-offset: 2px; }
     .cta[data-copied] { background: var(--orange); color: #111; }
 
     .btn-ghost {
@@ -200,7 +288,9 @@
       color: var(--ink);
       font-family: var(--mono);
       font-size: 12px;
+      font-weight: var(--weight-medium);
       padding: 10px 14px;
+      min-height: 40px;
       cursor: pointer;
       text-transform: uppercase;
       letter-spacing: 0.07em;
@@ -210,25 +300,59 @@
       justify-content: center;
       gap: 8px;
       white-space: nowrap;
-      transition: border-color 140ms var(--ease-out), color 140ms var(--ease-out), transform 110ms var(--ease-out);
+      transition:
+        border-color 150ms var(--ease-out),
+        color 150ms var(--ease-out),
+        transform 150ms var(--ease-out);
     }
     .btn-ghost:active { transform: scale(0.97); }
-    .btn-ghost:focus-visible { outline: 2px solid var(--orange); outline-offset: 2px; }
     .btn-ghost[data-copied] { border-color: var(--orange); color: var(--orange); }
+
+    .copy-sm {
+      position: relative;
+      border: 1px solid var(--line);
+      background: transparent;
+      color: var(--ink-2);
+      font-family: var(--mono);
+      font-size: 11px;
+      font-weight: var(--weight-medium);
+      padding: 6px 10px;
+      min-height: 28px;
+      cursor: pointer;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      white-space: nowrap;
+      flex-shrink: 0;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      transition:
+        border-color 140ms var(--ease-out),
+        color 140ms var(--ease-out),
+        transform 140ms var(--ease-out);
+    }
+    .copy-sm::before {
+      content: "";
+      position: absolute;
+      inset: -6px -3px;
+    }
+    .copy-sm:active { transform: scale(0.97); }
+    .copy-sm[data-copied] { border-color: var(--orange); color: var(--orange); }
 
     /* Agent Ticker */
     .ticker {
       display: flex;
       justify-content: space-between;
       align-items: center;
-      gap: 14px;
+      gap: 10px;
       padding: 11px 16px;
-      border-left: 1px solid var(--line);
-      border-right: 1px solid var(--line);
-      border-bottom: 1px dashed rgba(255, 85, 0, 0.48);
+      border-inline: 1px solid var(--line);
+      border-bottom: 1px dashed rgba(255, 85, 0, 0.45);
       font-family: var(--mono);
-      font-size: 11.5px;
-      letter-spacing: 0.09em;
+      font-size: 10.5px;
+      font-weight: var(--weight-medium);
+      letter-spacing: 0.06em;
       text-transform: uppercase;
       color: #bdb7aa;
       overflow-x: auto;
@@ -237,28 +361,117 @@
       white-space: nowrap;
     }
     .ticker::-webkit-scrollbar { display: none; }
-    .ticker .sep { color: rgba(255, 85, 0, 0.55); flex-shrink: 0; }
+    .ticker .sep {
+      color: rgba(255, 85, 0, 0.55);
+      flex-shrink: 0;
+      pointer-events: none;
+      user-select: none;
+    }
+
+    /* Framed Panel with Corner Brackets */
+    .framed {
+      border: 1px solid var(--line);
+      background: var(--surface-2);
+      box-shadow: var(--ring);
+      position: relative;
+      min-width: 0;
+      isolation: isolate;
+    }
+    .framed::before, .framed::after {
+      content: "";
+      position: absolute;
+      width: 11px;
+      height: 11px;
+      border-color: var(--orange);
+      border-style: solid;
+      pointer-events: none;
+      z-index: var(--z-tab);
+    }
+    .framed::before { top: -1px; left: -1px; border-width: 2px 0 0 2px; }
+    .framed::after  { bottom: -1px; right: -1px; border-width: 0 2px 2px 0; }
+
+    /* Sliding Tablist (GPU transform-only, constant font-weight) */
+    .tablist {
+      position: relative;
+      display: flex;
+      border-bottom: 1px solid var(--line);
+      overflow-x: auto;
+      overscroll-behavior-x: contain;
+      scrollbar-width: none;
+      isolation: isolate;
+    }
+    .tablist::-webkit-scrollbar { display: none; }
+
+    .tab-indicator {
+      position: absolute;
+      top: 0;
+      left: 0;
+      bottom: 0;
+      width: 1px;
+      background: var(--orange);
+      transform-origin: left center;
+      pointer-events: none;
+      user-select: none;
+      z-index: var(--z-base);
+    }
+    .tablist[data-ready] .tab-indicator {
+      transition: transform 200ms var(--ease-out);
+    }
+    .tablist[data-instant] .tab-indicator {
+      transition: none !important;
+    }
+
+    .cmd-tab {
+      position: relative;
+      z-index: var(--z-tab);
+      border: 0;
+      border-right: 1px solid var(--line);
+      background: transparent;
+      color: var(--muted);
+      font-family: var(--mono);
+      font-size: 12px;
+      font-weight: var(--weight-medium);
+      padding: 11px 14px;
+      min-height: 40px;
+      cursor: pointer;
+      white-space: nowrap;
+      flex-shrink: 0;
+      transition: color 140ms var(--ease-out), transform 140ms var(--ease-out);
+    }
+    .cmd-tab:active { transform: scale(0.97); }
+    .cmd-tab[data-active] { color: #111111; }
 
     /* Hero */
     .hero {
       display: grid;
-      grid-template-columns: minmax(0, 1fr) minmax(0, 1.12fr);
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1.14fr);
       gap: 36px;
-      padding: 44px 0 40px;
-      border-bottom: 1px solid var(--line);
+      align-items: start;
+      padding: 44px 0 42px;
+      border-bottom: var(--hairline) solid var(--line);
     }
     .hero > * { min-width: 0; }
+
     h1 {
-      margin: 0 0 18px;
-      font-size: clamp(36px, 5.4vw, 66px);
-      line-height: 0.96;
-      letter-spacing: -0.04em;
+      margin-bottom: 18px;
+      font-size: clamp(36px, 5.2vw, 64px);
+      font-weight: var(--weight-bold);
+      line-height: 0.98;
+      letter-spacing: -0.035em;
     }
-    .rule { height: 6px; background: var(--orange); width: 100%; margin: 18px 0; }
+    .rule {
+      height: 6px;
+      background: var(--orange);
+      width: 100%;
+      margin: 18px 0;
+      pointer-events: none;
+    }
     .hero-copy {
       font-size: 16px;
-      line-height: 1.6;
-      color: #bdb7aa;
+      font-weight: var(--weight-medium);
+      line-height: 1.58;
+      color: var(--ink-2);
+      max-width: 56ch;
       margin: 0;
     }
     .hero-copy code {
@@ -268,118 +481,85 @@
       padding: 1px 6px;
       font-size: 13px;
     }
+
     .ascii-box {
       font-family: var(--mono);
       font-size: 11.5px;
+      font-weight: var(--weight-normal);
       color: var(--muted);
-      line-height: 1.7;
+      line-height: 1.65;
       border-top: 1px dashed var(--line);
       border-bottom: 1px dashed var(--line);
       padding: 12px 0;
       margin: 20px 0;
       display: grid;
-      gap: 2px;
+      gap: 8px;
     }
     .ascii-row {
       display: flex;
       justify-content: space-between;
-      gap: 12px;
+      gap: 2px 12px;
       flex-wrap: wrap;
     }
-    .ascii-box b { color: var(--orange); font-weight: 500; }
+    .ascii-box b {
+      color: var(--orange);
+      font-weight: var(--weight-medium);
+    }
     .ascii-link {
       color: var(--orange);
-      font-weight: 500;
-      text-decoration: none;
-      transition: opacity 140ms var(--ease-out);
+      font-weight: var(--weight-medium);
+      text-decoration: underline;
+      text-decoration-thickness: 0.09em;
+      text-underline-offset: 0.2em;
+      text-decoration-color: rgba(255, 85, 0, 0.45);
+      transition: text-decoration-color 140ms var(--ease-out);
     }
+
     .hero-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+
     .hatch {
-      height: 28px;
+      height: 24px;
       margin-top: 22px;
+      pointer-events: none;
+      user-select: none;
       background: repeating-linear-gradient(
         -45deg,
-        rgba(236, 230, 216, 0.11),
-        rgba(236, 230, 216, 0.11) 6px,
+        rgba(236, 230, 216, 0.1),
+        rgba(236, 230, 216, 0.1) 6px,
         transparent 6px,
         transparent 14px
       );
     }
 
-    /* Interactive Console */
+    /* Interactive Hero Console */
     .console {
-      border: 1px solid var(--line);
-      background: var(--surface-2);
       display: flex;
       flex-direction: column;
-      position: relative;
-      min-width: 0;
     }
-    .console::before, .console::after {
-      content: "";
-      position: absolute;
-      width: 11px;
-      height: 11px;
-      border-color: var(--orange);
-      border-style: solid;
-      pointer-events: none;
+    #console-tabs .cmd-tab {
+      padding: 11px 11px;
+      font-size: 11.5px;
     }
-    .console::before { top: -1px; left: -1px; border-width: 2px 0 0 2px; }
-    .console::after  { bottom: -1px; right: -1px; border-width: 0 2px 2px 0; }
-
-    .console-tabs {
-      position: relative;
-      display: flex;
-      border-bottom: 1px solid var(--line);
-      overflow-x: auto;
-      overscroll-behavior-x: contain;
-      scrollbar-width: none;
-    }
-    .console-tabs::-webkit-scrollbar { display: none; }
-    .tab-indicator {
-      position: absolute;
-      top: 0;
-      left: 0;
-      bottom: 0;
-      background: var(--orange);
-      pointer-events: none;
-      will-change: transform;
-    }
-    .console-tabs[data-ready] .tab-indicator {
-      transition:
-        transform 200ms var(--ease-out),
-        width 200ms var(--ease-out);
-    }
-    .cmd-tab {
-      position: relative;
-      z-index: 1;
-      border: 0;
-      border-right: 1px solid var(--line);
-      background: transparent;
-      color: var(--muted);
-      font-family: var(--mono);
-      font-size: 12px;
-      padding: 11px 14px;
-      cursor: pointer;
-      white-space: nowrap;
-      flex-shrink: 0;
-      transition: color 140ms var(--ease-out), transform 110ms var(--ease-out);
-    }
-    .cmd-tab:active { transform: scale(0.97); }
-    .cmd-tab[data-active] { color: #111; font-weight: 600; }
     .console-body {
       padding: 18px;
       font-family: var(--mono);
-      font-size: 12.5px;
-      line-height: 1.65;
+      font-size: 12px;
+      font-weight: var(--weight-normal);
+      line-height: 1.68;
       flex: 1;
-      min-height: 270px;
+      min-height: 300px;
       white-space: pre;
       color: #dcd6ca;
       overflow-x: auto;
       overscroll-behavior-x: contain;
       -webkit-overflow-scrolling: touch;
     }
+    .tok-accent { color: var(--orange); }
+    .tok-ok { color: var(--ok); }
+    .tok-warn { color: var(--warn); }
+    .tok-muted { color: var(--muted); }
+    .tok-key { color: var(--ink); font-weight: var(--weight-medium); }
+
     .console-foot {
       display: flex;
       align-items: center;
@@ -396,87 +576,145 @@
       text-overflow: ellipsis;
       white-space: nowrap;
     }
-    .copy-sm {
-      border: 1px solid var(--line);
-      background: transparent;
-      color: var(--ink);
-      font-family: var(--mono);
-      font-size: 11px;
-      padding: 6px 10px;
-      cursor: pointer;
-      text-transform: uppercase;
-      letter-spacing: 0.06em;
-      white-space: nowrap;
-      flex-shrink: 0;
-      transition: border-color 140ms var(--ease-out), color 140ms var(--ease-out), transform 110ms var(--ease-out);
-    }
-    .copy-sm:active { transform: scale(0.97); }
-    .copy-sm[data-copied] { border-color: var(--orange); color: var(--orange); }
 
-    /* Section Header */
-    .section { padding: 44px 0; border-bottom: 1px solid var(--line); }
+    /* Sections */
+    .section {
+      padding: 48px 0;
+      border-bottom: var(--hairline) solid var(--line);
+    }
     .section-head {
       display: flex;
       align-items: baseline;
       justify-content: space-between;
       gap: 12px;
-      margin-bottom: 22px;
+      margin-bottom: 10px;
       flex-wrap: wrap;
     }
     .section-head h2 {
-      margin: 0;
       font-size: clamp(24px, 3vw, 32px);
-      letter-spacing: -0.03em;
+      font-weight: var(--weight-bold);
+      line-height: 1.15;
+      letter-spacing: -0.025em;
     }
     .section-kicker {
       font-family: var(--mono);
       font-size: 11px;
-      letter-spacing: 0.1em;
+      font-weight: var(--weight-medium);
+      letter-spacing: 0.09em;
       text-transform: uppercase;
       color: var(--orange);
     }
+    .section-lede {
+      margin: 0 0 24px;
+      max-width: 65ch;
+      font-size: 15px;
+      line-height: 1.58;
+      color: var(--muted);
+    }
+    .section-lede code {
+      color: var(--ink-2);
+      background: var(--surface);
+      border: 1px solid var(--line);
+      padding: 1px 5px;
+      font-size: 12.5px;
+    }
 
-    /* Feature Grid */
-    .grid-3 {
+    /* 01 // Interactive Sync Topology */
+    .topo-grid {
       display: grid;
       grid-template-columns: repeat(3, minmax(0, 1fr));
-      gap: 16px;
+      border-bottom: 1px solid var(--line);
     }
-    .card {
-      border: 1px solid var(--line);
-      background: var(--surface);
+    .topo-stage {
       padding: 20px;
+      border-right: 1px solid var(--line);
       min-width: 0;
-      transition: border-color 150ms var(--ease-out);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
     }
-    .card-num {
+    .topo-stage:last-child { border-right: 0; }
+    .topo-step-label {
       font-family: var(--mono);
       font-size: 11px;
+      letter-spacing: 0.09em;
+      text-transform: uppercase;
       color: var(--orange);
-      letter-spacing: 0.1em;
-      margin-bottom: 10px;
     }
-    .card h3 { margin: 0 0 8px; font-size: 18px; letter-spacing: -0.02em; }
-    .card p { margin: 0; font-size: 14px; line-height: 1.55; color: var(--muted); }
-    .card code { color: #d9d3c6; font-size: 12.5px; }
+    .topo-stage h3 {
+      font-size: 17px;
+      font-weight: var(--weight-semibold);
+      letter-spacing: -0.015em;
+    }
+    .topo-path {
+      font-family: var(--mono);
+      font-size: 12.5px;
+      color: var(--ink);
+      background: var(--surface);
+      border: 1px solid var(--line);
+      padding: 8px 10px;
+      overflow-wrap: anywhere;
+      line-height: 1.45;
+    }
+    .topo-desc {
+      margin: 0;
+      font-size: 14px;
+      line-height: 1.55;
+      color: var(--muted);
+    }
+    .topo-meta-bar {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      background: var(--surface);
+    }
+    .topo-meta-cell {
+      padding: 14px 20px;
+      border-right: 1px solid var(--line);
+      min-width: 0;
+    }
+    .topo-meta-cell:last-child { border-right: 0; }
+    .topo-meta-key {
+      font-family: var(--mono);
+      font-size: 10.5px;
+      letter-spacing: 0.09em;
+      text-transform: uppercase;
+      color: var(--muted);
+      margin-bottom: 5px;
+    }
+    .topo-meta-val {
+      font-family: var(--mono);
+      font-size: 12.5px;
+      color: var(--ink);
+      line-height: 1.45;
+    }
+    .topo-meta-val.is-orange { color: var(--orange); }
+    .topo-meta-val.is-ok { color: var(--ok); }
 
-    /* Quickstart Steps */
+    /* Quickstart Strip */
     .steps {
       display: grid;
       grid-template-columns: repeat(4, minmax(0, 1fr));
       border: 1px solid var(--line);
       background: var(--surface);
+      margin-top: 24px;
     }
     .step {
-      padding: 20px;
+      padding: 18px;
       border-right: 1px solid var(--line);
       display: flex;
       flex-direction: column;
       justify-content: space-between;
-      gap: 14px;
+      gap: 12px;
       min-width: 0;
     }
     .step:last-child { border-right: 0; }
+    .card-num {
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--orange);
+      letter-spacing: 0.09em;
+      text-transform: uppercase;
+    }
     .step-code {
       display: flex;
       align-items: center;
@@ -484,10 +722,10 @@
       gap: 8px;
       background: var(--surface-2);
       border: 1px solid var(--line);
-      padding: 9px 11px;
+      padding: 8px 10px;
       font-family: var(--mono);
       font-size: 12.5px;
-      color: var(--ink);
+      color: var(--orange);
       min-width: 0;
     }
     .step-code code {
@@ -496,16 +734,395 @@
       scrollbar-width: none;
     }
     .step-code code::-webkit-scrollbar { display: none; }
-    .step p { margin: 0; font-size: 13.5px; color: var(--muted); line-height: 1.5; }
+    .step p {
+      margin: 0;
+      font-size: 13.5px;
+      color: var(--muted);
+      line-height: 1.5;
+    }
+    .step p code { color: var(--ink-2); font-size: 12px; }
 
-    /* Command Reference Table */
-    .cmd-filter-bar {
+    /* 02 // Real-World Workflows & Playbooks */
+    .playbook-shell {
+      display: grid;
+      grid-template-columns: 270px minmax(0, 1fr);
+      border: 1px solid var(--line);
+      background: var(--surface-2);
+      box-shadow: var(--ring);
+      position: relative;
+      isolation: isolate;
+    }
+    .playbook-shell::before, .playbook-shell::after {
+      content: "";
+      position: absolute;
+      width: 11px;
+      height: 11px;
+      border-color: var(--orange);
+      border-style: solid;
+      pointer-events: none;
+      z-index: var(--z-tab);
+    }
+    .playbook-shell::before { top: -1px; left: -1px; border-width: 2px 0 0 2px; }
+    .playbook-shell::after  { bottom: -1px; right: -1px; border-width: 0 2px 2px 0; }
+
+    .playbook-nav {
+      border-right: 1px solid var(--line);
+      background: var(--surface);
+      display: flex;
+      flex-direction: column;
+    }
+    .play-tab {
+      appearance: none;
+      border: 0;
+      border-bottom: 1px solid var(--line);
+      border-left: 3px solid transparent;
+      background: transparent;
+      color: var(--muted);
+      text-align: start;
+      padding: 15px 16px;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      transition:
+        background-color 140ms var(--ease-out),
+        color 140ms var(--ease-out),
+        border-color 140ms var(--ease-out);
+    }
+    .play-tab:last-child { border-bottom: 0; }
+    .play-tab-idx {
+      font-family: var(--mono);
+      font-size: 10.5px;
+      letter-spacing: 0.09em;
+      color: var(--muted);
+      text-transform: uppercase;
+    }
+    .play-tab-title {
+      font-family: var(--sans);
+      font-size: 14.5px;
+      font-weight: var(--weight-semibold);
+      color: var(--ink-2);
+      line-height: 1.3;
+    }
+    .play-tab-tag {
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--muted);
+    }
+    .play-tab[data-active] {
+      background: var(--surface-2);
+      border-left-color: var(--orange);
+    }
+    .play-tab[data-active] .play-tab-idx { color: var(--orange); }
+    .play-tab[data-active] .play-tab-title { color: var(--ink); }
+
+    .playbook-detail {
+      padding: 24px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+      min-width: 0;
+    }
+    .playbook-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+    .playbook-head > div {
+      flex: 1 1 280px;
+      min-width: 0;
+    }
+    .playbook-head h3 {
+      font-size: 21px;
+      font-weight: var(--weight-bold);
+      letter-spacing: -0.02em;
+      margin-bottom: 6px;
+    }
+    .playbook-summary {
+      margin: 0;
+      font-size: 14.5px;
+      line-height: 1.55;
+      color: var(--ink-2);
+      max-width: 60ch;
+    }
+    .playbook-steps {
+      display: grid;
+      gap: 10px;
+    }
+    .play-cmd-row {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      align-items: center;
+      gap: 12px;
+      padding: 11px 14px;
+      background: var(--surface);
+      border: 1px solid var(--line);
+    }
+    .play-cmd-meta {
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .play-cmd-code {
+      font-family: var(--mono);
+      font-size: 13px;
+      color: var(--orange);
+      overflow-wrap: anywhere;
+      line-height: 1.45;
+    }
+    .play-cmd-code .prompt {
+      color: var(--muted);
+      margin-inline-end: 6px;
+      user-select: none;
+    }
+    .play-cmd-note {
+      font-size: 13px;
+      color: var(--muted);
+      line-height: 1.45;
+    }
+    .play-artifact {
+      border: 1px solid var(--line);
+      background: #090909;
+      min-width: 0;
+    }
+    .play-artifact-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 8px 12px;
+      border-bottom: 1px solid var(--line);
+      font-family: var(--mono);
+      font-size: 11px;
+      letter-spacing: 0.07em;
+      text-transform: uppercase;
+      color: var(--muted);
+      background: var(--surface);
+    }
+    .play-artifact-bar b {
+      color: var(--ink);
+      font-weight: var(--weight-medium);
+    }
+    .play-artifact pre {
+      margin: 0;
+      padding: 14px;
+      font-family: var(--mono);
+      font-size: 12px;
+      line-height: 1.62;
+      color: #dcd6ca;
+      overflow-x: auto;
+      overscroll-behavior-x: contain;
+    }
+
+    /* 03 // Interactive Config & Schema Builder */
+    .builder-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.18fr);
+      gap: 20px;
+      align-items: start;
+    }
+    .builder-controls {
+      border: 1px solid var(--line);
+      background: var(--surface);
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+    .ctrl-group-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-bottom: 12px;
+    }
+    .ctrl-group-label {
+      font-family: var(--mono);
+      font-size: 11px;
+      letter-spacing: 0.09em;
+      text-transform: uppercase;
+      color: var(--orange);
+      margin-bottom: 10px;
+    }
+    .ctrl-group-head .ctrl-group-label { margin-bottom: 0; }
+    .preset-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .preset-btn {
+      border: 1px solid var(--line);
+      background: transparent;
+      color: var(--muted);
+      font-family: var(--mono);
+      font-size: 10.5px;
+      font-weight: var(--weight-medium);
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      padding: 4px 8px;
+      min-height: 26px;
+      cursor: pointer;
+      transition:
+        border-color 140ms var(--ease-out),
+        color 140ms var(--ease-out),
+        transform 140ms var(--ease-out);
+    }
+    .preset-btn:active { transform: scale(0.97); }
+    .preset-btn[data-active] {
+      border-color: var(--orange);
+      color: var(--orange);
+    }
+    .stack-groups {
+      display: grid;
+      gap: 12px;
+    }
+    .stack-group {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .stack-domain {
+      font-family: var(--mono);
+      font-size: 10.5px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--muted);
+    }
+    .chip-grid {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .chip-toggle {
+      border: 1px solid var(--line-strong);
+      background: var(--surface-2);
+      color: var(--ink-2);
+      font-family: var(--mono);
+      font-size: 12px;
+      font-weight: var(--weight-medium);
+      padding: 6px 10px;
+      min-height: 34px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      transition:
+        border-color 140ms var(--ease-out),
+        background-color 140ms var(--ease-out),
+        color 140ms var(--ease-out),
+        transform 140ms var(--ease-out);
+    }
+    .chip-toggle:active { transform: scale(0.97); }
+    .chip-dot {
+      width: 7px;
+      height: 7px;
+      border: 1px solid var(--muted);
+      flex-shrink: 0;
+      transition: background-color 140ms var(--ease-out), border-color 140ms var(--ease-out);
+    }
+    .chip-toggle[aria-pressed="true"] {
+      border-color: var(--orange);
+      background: var(--orange-soft);
+      color: var(--ink);
+    }
+    .chip-toggle[aria-pressed="true"] .chip-dot {
+      background: var(--orange);
+      border-color: var(--orange);
+    }
+
+    .builder-options {
+      display: grid;
+      gap: 8px;
+    }
+    .opt-row {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 12px;
-      margin-bottom: 16px;
+      padding: 10px 12px;
+      border: 1px solid var(--line);
+      background: var(--surface-2);
+      cursor: pointer;
+      transition: border-color 140ms var(--ease-out);
+    }
+    .opt-row input {
+      accent-color: var(--orange);
+      width: 16px;
+      height: 16px;
+      margin: 0;
+      flex-shrink: 0;
+      cursor: pointer;
+    }
+    .opt-text {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-width: 0;
+    }
+    .opt-title {
+      font-family: var(--mono);
+      font-size: 12px;
+      color: var(--ink);
+    }
+    .opt-sub {
+      font-size: 12.5px;
+      color: var(--muted);
+      line-height: 1.4;
+    }
+
+    .schema-links {
+      display: flex;
       flex-wrap: wrap;
+      gap: 10px;
+      padding-top: 14px;
+      border-top: 1px dashed var(--line);
+      font-family: var(--mono);
+      font-size: 11.5px;
+    }
+    .schema-links a {
+      color: var(--orange);
+      text-decoration: underline;
+      text-decoration-thickness: 0.09em;
+      text-underline-offset: 0.2em;
+      text-decoration-color: rgba(255, 85, 0, 0.45);
+      transition: text-decoration-color 140ms var(--ease-out);
+    }
+
+    .builder-output pre {
+      margin: 0;
+      padding: 18px;
+      min-height: 460px;
+      font-family: var(--mono);
+      font-size: 12.5px;
+      line-height: 1.65;
+      color: #dcd6ca;
+      overflow-x: auto;
+      overscroll-behavior-x: contain;
+    }
+    @media (min-width: 961px) {
+      .builder-output {
+        position: sticky;
+        top: 20px;
+      }
+    }
+
+    /* 04 // Command Reference — Fixed Desktop Wrapping + Orange Commands + Expandable Examples */
+    .cmd-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 12px;
+      flex-wrap: wrap;
+    }
+    .search-wrap {
+      position: relative;
+      width: 380px;
+      max-width: 100%;
     }
     .search-input {
       background: var(--surface-2);
@@ -515,75 +1132,345 @@
       color: var(--ink);
       font-family: var(--mono);
       font-size: 14px;
-      padding: 10px 14px;
-      width: 340px;
-      max-width: 100%;
-    }
-    .search-input:focus { outline: 2px solid var(--orange); outline-offset: -1px; }
-
-    .cmd-table {
+      padding: 10px 44px 10px 14px;
       width: 100%;
-      border-collapse: collapse;
+      min-height: 42px;
+    }
+    .search-input::placeholder { color: var(--muted); }
+    .search-kbd {
+      position: absolute;
+      right: 10px;
+      top: 50%;
+      transform: translateY(-50%);
+      border: 1px solid var(--line-strong);
+      padding: 2px 6px;
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--muted);
+      pointer-events: none;
+      user-select: none;
+    }
+
+    .cmd-cats {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-bottom: 16px;
+    }
+    .seg-btn {
       border: 1px solid var(--line);
       background: var(--surface);
-      font-size: 14px;
+      color: var(--muted);
+      font-family: var(--mono);
+      font-size: 11.5px;
+      font-weight: var(--weight-medium);
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      padding: 7px 12px;
+      min-height: 34px;
+      cursor: pointer;
+      transition:
+        background-color 140ms var(--ease-out),
+        border-color 140ms var(--ease-out),
+        color 140ms var(--ease-out),
+        transform 140ms var(--ease-out);
     }
-    .cmd-table th {
-      text-align: left;
+    .seg-btn:active { transform: scale(0.97); }
+    .seg-btn[aria-pressed="true"] {
+      background: var(--orange);
+      border-color: var(--orange);
+      color: #111111;
+    }
+
+    .cmd-list {
+      border: 1px solid var(--line);
+      background: var(--surface);
+    }
+    .cmd-list-head {
+      display: grid;
+      grid-template-columns: minmax(250px, 38%) minmax(0, 1fr) 104px;
+      gap: 20px;
       padding: 12px 16px;
+      background: var(--surface-2);
+      border-bottom: 1px solid var(--line);
       font-family: var(--mono);
       font-size: 11px;
       letter-spacing: 0.1em;
       text-transform: uppercase;
       color: var(--orange);
-      border-bottom: 1px solid var(--line);
-      background: var(--surface-2);
     }
-    .cmd-table td {
-      padding: 12px 16px;
-      border-bottom: 1px solid var(--line);
-      vertical-align: top;
+    .cmd-list-head span:last-child { text-align: end; }
+
+    .cmd-item {
+      border-bottom: var(--hairline) solid var(--line);
     }
-    .cmd-table tr:last-child td { border-bottom: 0; }
-    .cmd-table td:first-child {
+    .cmd-item:last-child { border-bottom: 0; }
+
+    .cmd-row {
+      display: grid;
+      grid-template-columns: minmax(250px, 38%) minmax(0, 1fr) 104px;
+      gap: 20px;
+      padding: 15px 16px;
+      align-items: start;
+      cursor: pointer;
+      transition: background-color 140ms var(--ease-out);
+    }
+    .cmd-item[data-open] .cmd-row {
+      background: rgba(255, 85, 0, 0.04);
+    }
+
+    /* Orange command column with clean token-boundary wrapping on desktop & mobile */
+    .cmd-sig {
       font-family: var(--mono);
       font-size: 13px;
-      color: var(--ink);
-      white-space: nowrap;
+      line-height: 1.55;
+      min-width: 0;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      gap: 3px 6px;
     }
-    .cmd-table td:last-child { color: var(--muted); line-height: 1.5; }
+    .cmd-base {
+      color: var(--orange);
+      font-weight: var(--weight-medium);
+      overflow-wrap: anywhere;
+    }
+    .cmd-arg {
+      color: rgba(255, 136, 77, 0.88);
+      font-size: 12px;
+      white-space: nowrap;
+      max-width: 100%;
+      overflow-wrap: anywhere;
+    }
+    .cmd-desc-col {
+      min-width: 0;
+      max-width: 66ch;
+    }
+    .cmd-desc {
+      margin: 0;
+      font-size: 14px;
+      font-weight: var(--weight-medium);
+      line-height: 1.55;
+      color: var(--ink-2);
+    }
+    .cmd-desc code {
+      color: var(--ink);
+      background: var(--surface-2);
+      border: 1px solid var(--line);
+      padding: 0 4px;
+      font-size: 12px;
+    }
 
-    /* Platforms */
+    .cmd-actions {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 10px;
+    }
+    .cmd-expand-btn {
+      position: relative;
+      border: 1px solid var(--line);
+      background: transparent;
+      color: var(--muted);
+      font-family: var(--mono);
+      font-size: 11px;
+      font-weight: var(--weight-medium);
+      width: 28px;
+      height: 28px;
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+      transition:
+        border-color 140ms var(--ease-out),
+        color 140ms var(--ease-out),
+        transform 140ms var(--ease-out);
+    }
+    .cmd-expand-btn::before {
+      content: "";
+      position: absolute;
+      inset: -6px -4px;
+    }
+    .cmd-expand-btn:active { transform: scale(0.95); }
+    .cmd-item[data-open] .cmd-expand-btn {
+      border-color: var(--orange);
+      color: var(--orange);
+    }
+    .cmd-chev {
+      display: inline-block;
+      transition: transform 160ms var(--ease-out);
+    }
+    .cmd-item[data-open] .cmd-chev { transform: rotate(180deg); }
+
+    .cmd-drawer {
+      display: none;
+      padding: 0 16px 16px;
+      background: rgba(255, 85, 0, 0.04);
+      border-top: 1px dashed var(--line);
+    }
+    .cmd-item[data-open] .cmd-drawer { display: block; }
+    .cmd-drawer-inner {
+      padding-top: 12px;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      gap: 8px;
+    }
+    .cmd-ex-label {
+      font-family: var(--mono);
+      font-size: 10.5px;
+      letter-spacing: 0.09em;
+      text-transform: uppercase;
+      color: var(--muted);
+    }
+    .cmd-ex-list {
+      display: grid;
+      gap: 6px;
+    }
+    .cmd-ex-line {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      background: var(--surface-2);
+      border: 1px solid var(--line);
+      padding: 8px 12px;
+      font-family: var(--mono);
+      font-size: 12.5px;
+      color: var(--ink);
+    }
+    .cmd-ex-line code {
+      overflow-x: auto;
+      white-space: nowrap;
+      scrollbar-width: none;
+    }
+    .cmd-ex-line code::-webkit-scrollbar { display: none; }
+    .cmd-ex-line .ex-cmd { color: var(--orange); }
+    .cmd-ex-line .ex-comment { color: var(--muted); margin-inline-start: 10px; }
+
+    /* Empty State (teaches + offers recovery) */
+    .cmd-empty {
+      padding: 40px 20px;
+      text-align: center;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+    }
+    .cmd-empty h3 {
+      font-size: 17px;
+      font-weight: var(--weight-semibold);
+      color: var(--ink);
+    }
+    .cmd-empty p {
+      margin: 0 0 6px;
+      font-size: 14px;
+      color: var(--muted);
+      max-width: 44ch;
+    }
+
+    /* 05 // Platforms */
     .platforms {
       display: grid;
       grid-template-columns: repeat(3, minmax(0, 1fr));
       border: 1px solid var(--line);
       background: var(--surface);
     }
-    .plat { padding: 20px; border-right: 1px solid var(--line); min-width: 0; }
+    .plat {
+      padding: 20px;
+      border-right: 1px solid var(--line);
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 14px;
+    }
     .plat:last-child { border-right: 0; }
     .plat h3 {
-      margin: 0 0 8px;
+      margin-bottom: 8px;
       font-family: var(--mono);
       font-size: 12px;
+      font-weight: var(--weight-medium);
       color: var(--orange);
       text-transform: uppercase;
       letter-spacing: 0.1em;
     }
-    .plat p { margin: 0 0 12px; font-size: 14px; color: var(--muted); line-height: 1.55; }
-    .plat pre {
+    .plat p {
       margin: 0;
-      padding: 10px 12px;
+      font-size: 14px;
+      color: var(--muted);
+      line-height: 1.55;
+    }
+    .plat p code { color: var(--ink-2); font-size: 12.5px; }
+    .plat-cmd {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 9px 11px;
       background: var(--surface-2);
       border: 1px solid var(--line);
+      min-width: 0;
+    }
+    .plat-cmd code {
       font-family: var(--mono);
-      font-size: 12px;
+      font-size: 11.5px;
+      line-height: 1.45;
       color: #d9d3c6;
-      overflow-x: auto;
-      overscroll-behavior-x: contain;
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+    .plat-cmds {
+      display: grid;
+      gap: 8px;
     }
 
-    /* Downloads Telemetry */
+    .target-matrix {
+      margin-top: 20px;
+      border: 1px solid var(--line);
+      background: var(--surface);
+    }
+    .target-matrix-head,
+    .target-row {
+      display: grid;
+      grid-template-columns: minmax(175px, 1.15fr) minmax(0, 1.1fr) minmax(0, 0.95fr) minmax(115px, 0.7fr);
+      gap: 16px;
+      padding: 12px 16px;
+      align-items: baseline;
+    }
+    .target-matrix-head {
+      background: var(--surface-2);
+      border-bottom: 1px solid var(--line);
+      font-family: var(--mono);
+      font-size: 11px;
+      letter-spacing: 0.09em;
+      text-transform: uppercase;
+      color: var(--orange);
+    }
+    .target-row {
+      border-bottom: var(--hairline) solid var(--line);
+      font-size: 13.5px;
+    }
+    .target-row:last-child { border-bottom: 0; }
+    .target-agent {
+      font-weight: var(--weight-semibold);
+      color: var(--ink);
+    }
+    .target-path {
+      font-family: var(--mono);
+      font-size: 12px;
+      color: var(--ink-2);
+      overflow-wrap: anywhere;
+    }
+    .target-mode {
+      font-family: var(--mono);
+      font-size: 11px;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      color: var(--muted);
+    }
+    .target-mode.is-default { color: var(--ok); }
+    .target-mode.is-accent { color: var(--orange); }
+
+    /* 06 // Downloads Telemetry */
     .dl-stats {
       display: grid;
       grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -600,7 +1487,7 @@
     .dl-stat-label {
       font-family: var(--mono);
       font-size: 11px;
-      letter-spacing: 0.1em;
+      letter-spacing: 0.09em;
       text-transform: uppercase;
       color: var(--muted);
       margin-bottom: 6px;
@@ -608,7 +1495,8 @@
     .dl-stat-val {
       font-family: var(--mono);
       font-size: clamp(22px, 2.4vw, 30px);
-      font-weight: 600;
+      font-weight: var(--weight-semibold);
+      font-variant-numeric: tabular-nums;
       letter-spacing: -0.02em;
       color: var(--ink);
       line-height: 1.1;
@@ -625,24 +1513,6 @@
       text-overflow: ellipsis;
     }
 
-    .dl-panel {
-      border: 1px solid var(--line);
-      background: var(--surface-2);
-      position: relative;
-      min-width: 0;
-    }
-    .dl-panel::before, .dl-panel::after {
-      content: "";
-      position: absolute;
-      width: 11px;
-      height: 11px;
-      border-color: var(--orange);
-      border-style: solid;
-      pointer-events: none;
-    }
-    .dl-panel::before { top: -1px; left: -1px; border-width: 2px 0 0 2px; }
-    .dl-panel::after  { bottom: -1px; right: -1px; border-width: 0 2px 2px 0; }
-
     .dl-bar {
       display: flex;
       align-items: center;
@@ -651,23 +1521,12 @@
       border-bottom: 1px solid var(--line);
       min-width: 0;
     }
-    .dl-tabs {
-      position: relative;
-      display: flex;
-      overflow-x: auto;
-      overscroll-behavior-x: contain;
-      scrollbar-width: none;
-    }
-    .dl-tabs::-webkit-scrollbar { display: none; }
-    .dl-tabs[data-ready] .tab-indicator {
-      transition:
-        transform 200ms var(--ease-out),
-        width 200ms var(--ease-out);
-    }
+    .dl-bar .tablist { border-bottom: 0; }
     .dl-readout {
       padding: 0 16px;
       font-family: var(--mono);
       font-size: 11.5px;
+      font-variant-numeric: tabular-nums;
       letter-spacing: 0.06em;
       text-transform: uppercase;
       color: var(--muted);
@@ -675,7 +1534,10 @@
       overflow: hidden;
       text-overflow: ellipsis;
     }
-    .dl-readout b { color: var(--orange); font-weight: 600; }
+    .dl-readout b {
+      color: var(--orange);
+      font-weight: var(--weight-semibold);
+    }
 
     .dl-stage {
       padding: 18px 18px 12px;
@@ -691,11 +1553,12 @@
       overflow: visible;
     }
     .dl-grid { stroke: rgba(236, 230, 216, 0.1); stroke-dasharray: 3 4; }
-    .dl-axis { stroke: rgba(236, 230, 216, 0.2); }
+    .dl-axis { stroke: rgba(236, 230, 216, 0.22); }
     .dl-tick {
       fill: var(--muted);
       font-family: var(--mono);
       font-size: 10.5px;
+      font-variant-numeric: tabular-nums;
     }
     .dl-bar-rect {
       fill: rgba(255, 85, 0, 0.72);
@@ -707,10 +1570,11 @@
       fill: var(--muted);
       font-family: var(--mono);
       font-size: 10.5px;
+      font-variant-numeric: tabular-nums;
       pointer-events: none;
       transition: fill 120ms var(--ease-out);
     }
-    .dl-val-label.is-active { fill: var(--ink); font-weight: 600; }
+    .dl-val-label.is-active { fill: var(--ink); font-weight: var(--weight-semibold); }
     .dl-hit { fill: transparent; cursor: pointer; }
     .dl-line { fill: none; stroke: var(--orange); stroke-width: 2.2; stroke-linejoin: miter; }
     .dl-crosshair { stroke: rgba(255, 85, 0, 0.45); stroke-dasharray: 3 3; pointer-events: none; }
@@ -746,33 +1610,55 @@
       letter-spacing: 0.06em;
       text-transform: uppercase;
     }
-    .footer a { color: var(--ink); text-decoration: none; padding: 6px 0; }
-    .console-foot a.copy-sm { text-decoration: none; display: inline-flex; align-items: center; }
+    .footer a {
+      color: var(--ink);
+      text-decoration: none;
+      padding: 6px 0;
+      transition: color 140ms var(--ease-out);
+    }
 
-    /* Gate ALL hover effects behind pointer capability (mobile-native §1) */
+    /* Gate ALL hover effects behind pointer capability (interactive controls only) */
     @media (hover: hover) and (pointer: fine) {
       .nav-links a:hover { color: var(--orange); }
-      .ascii-link:hover { opacity: 0.8; }
-      .cta:hover { background: var(--orange); color: #111; }
+      .ascii-link:hover, .schema-links a:hover { text-decoration-color: var(--orange); }
+      .cta:hover { background: var(--orange); color: #111111; }
       .btn-ghost:hover { border-color: var(--orange); color: var(--orange); }
       .cmd-tab:hover { color: var(--ink); }
-      .cmd-tab[data-active]:hover { color: #111; }
+      .cmd-tab[data-active]:hover { color: #111111; }
       .copy-sm:hover { border-color: var(--orange); color: var(--orange); }
-      .card:hover { border-color: rgba(255, 85, 0, 0.45); }
+      .play-tab:hover { color: var(--ink); background: rgba(255, 255, 255, 0.025); }
+      .play-tab[data-active]:hover { background: var(--surface-2); }
+      .preset-btn:hover { border-color: var(--orange-border); color: var(--ink); }
+      .chip-toggle:hover { border-color: var(--orange-border); color: var(--ink); }
+      .opt-row:hover { border-color: var(--line-strong); }
+      .seg-btn:hover { border-color: var(--orange-border); color: var(--ink); }
+      .seg-btn[aria-pressed="true"]:hover { color: #111111; }
+      .cmd-row:hover { background: rgba(255, 255, 255, 0.02); }
+      .cmd-item[data-open] .cmd-row:hover { background: rgba(255, 85, 0, 0.055); }
+      .cmd-expand-btn:hover { border-color: var(--orange); color: var(--orange); }
       .dl-status-msg a:hover { text-decoration: underline; }
       .footer a:hover { color: var(--orange); }
     }
 
-    /* Touch comfort & iOS input zoom prevention (mobile-native §4 & §5) */
+    /* Touch comfort & iOS input zoom prevention */
     @media (pointer: coarse) {
       .search-input { font-size: 16px; min-height: 44px; }
+      .search-kbd { display: none; }
       .cta, .btn-ghost { min-height: 44px; }
       .cmd-tab { min-height: 44px; padding: 0 14px; }
+      .seg-btn, .chip-toggle { min-height: 40px; }
+      .preset-btn { min-height: 34px; padding: 6px 10px; }
       .copy-sm { min-height: 36px; padding: 0 12px; }
+      .cmd-expand-btn { width: 36px; height: 36px; }
     }
 
-    /* Mobile layout */
-    @media (max-width: 900px) {
+    /* Hide topbar status pill before nav gets cramped */
+    @media (max-width: 1140px) {
+      .nav-links .status-pill { display: none; }
+    }
+
+    /* Tablet & Mobile Layout */
+    @media (max-width: 960px) {
       .wrap {
         padding:
           calc(14px + env(safe-area-inset-top, 0px))
@@ -802,326 +1688,576 @@
       .nav-links::-webkit-scrollbar { display: none; }
       .nav-links .status-pill { display: none; }
 
-      .hero { grid-template-columns: 1fr; gap: 24px; padding: 28px 0 30px; }
+      .hero { grid-template-columns: 1fr; gap: 24px; padding: 28px 0 32px; }
       .hero-actions { flex-direction: column; }
       .hero-actions .cta, .hero-actions .btn-ghost { width: 100%; }
-      .console-body { font-size: 11.5px; padding: 14px; min-height: 220px; }
+      .console-body { font-size: 11.5px; padding: 14px; min-height: 230px; }
 
-      .section { padding: 34px 0; }
-      .grid-3, .steps, .platforms { grid-template-columns: 1fr; }
-      .step, .plat { border-right: 0; border-bottom: 1px solid var(--line); }
-      .step:last-child, .plat:last-child { border-bottom: 0; }
+      .section { padding: 36px 0; }
+      .topo-grid, .topo-meta-bar, .steps, .platforms, .builder-grid {
+        grid-template-columns: 1fr;
+      }
+      .topo-stage, .topo-meta-cell, .step, .plat {
+        border-right: 0;
+        border-bottom: 1px solid var(--line);
+      }
+      .topo-stage:last-child, .topo-meta-cell:last-child, .step:last-child, .plat:last-child {
+        border-bottom: 0;
+      }
+
+      .playbook-shell { grid-template-columns: 1fr; }
+      .playbook-nav {
+        border-right: 0;
+        border-bottom: 1px solid var(--line);
+        flex-direction: row;
+        overflow-x: auto;
+        overscroll-behavior-x: contain;
+        scrollbar-width: none;
+      }
+      .playbook-nav::-webkit-scrollbar { display: none; }
+      .play-tab {
+        border-bottom: 0;
+        border-right: 1px solid var(--line);
+        border-left: 0;
+        border-top: 3px solid transparent;
+        flex: 0 0 auto;
+        min-width: 195px;
+      }
+      .play-tab:last-child { border-right: 0; }
+      .play-tab[data-active] { border-top-color: var(--orange); }
+      .playbook-detail { padding: 18px; }
+
       .dl-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       .dl-stat { border-bottom: 1px solid var(--line); }
       .dl-stat:nth-child(2n) { border-right: 0; }
       .dl-stat:nth-last-child(-n+2) { border-bottom: 0; }
       .dl-bar { flex-direction: column; align-items: stretch; gap: 0; }
-      .dl-tabs { border-bottom: 1px solid var(--line); }
+      .dl-bar .tablist { border-bottom: 1px solid var(--line); }
       .dl-readout { padding: 9px 14px; }
       .dl-stage { padding: 14px 10px 10px; min-height: 190px; }
     }
 
-    /* Transform command table into clean stacked cards on phones */
-    @media (max-width: 680px) {
-      .search-input { width: 100%; }
-      .cmd-table, .cmd-table tbody, .cmd-table tr, .cmd-table td { display: block; width: 100%; }
-      .cmd-table thead { display: none; }
-      .cmd-table tr {
+    /* Stacked command rows on narrow screens */
+    @media (max-width: 720px) {
+      .search-wrap { width: 100%; }
+      .cmd-list-head { display: none; }
+      .cmd-row {
+        grid-template-columns: minmax(0, 1fr) auto;
+        gap: 8px 12px;
         padding: 14px;
-        border-bottom: 1px solid var(--line);
       }
-      .cmd-table tr:last-child { border-bottom: 0; }
-      .cmd-table td { padding: 0; border-bottom: 0; }
-      .cmd-table td:first-child {
-        white-space: normal;
-        word-break: break-word;
-        color: var(--orange);
-        margin-bottom: 6px;
-        font-size: 13px;
+      .cmd-sig { grid-column: 1 / 2; }
+      .cmd-actions { grid-column: 2 / 3; grid-row: 1 / 2; }
+      .cmd-desc-col { grid-column: 1 / -1; }
+      .play-cmd-row {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 8px;
       }
-      .cmd-table td:last-child { font-size: 13.5px; }
+      .play-cmd-row .copy-sm { justify-self: start; }
+      .target-matrix-head { display: none; }
+      .target-row {
+        grid-template-columns: 1fr;
+        gap: 6px;
+        padding: 14px;
+      }
+      .target-path::before,
+      .target-mode::before {
+        content: attr(data-label) ": ";
+        color: var(--muted);
+        text-transform: uppercase;
+        font-size: 10.5px;
+        letter-spacing: 0.07em;
+      }
     }
   </style>
 </head>
 <body>
   <div class="wrap">
-    <header class="topbar anim-enter">
+    <header class="topbar anim-chrome">
       <a class="logo" href="#">
-        <span class="logo-mark">◆</span>
-        <span>SKILLCTL</span>
+        <span class="logo-mark" aria-hidden="true">◆</span>
+        <span>skillctl</span>
       </a>
       <nav class="nav-links" aria-label="Primary">
-        <a href="#features">Capabilities</a>
-        <a href="#quickstart">Quickstart</a>
+        <a href="#topology">How it works</a>
+        <a href="#workflows">Workflows</a>
+        <a href="#config">Config</a>
         <a href="#commands">Commands</a>
         <a href="#platforms">Environments</a>
         <a href="#downloads">Downloads</a>
-        <span class="status-pill">STATUS: <b>MISSION READY</b> · v0.10.1</span>
+        <span class="status-pill">CLI <b>v0.10.1</b> · MIT</span>
       </nav>
       <a class="cta" href="https://github.com/rogreyroom/skillctl" target="_blank" rel="noreferrer">
-        GITHUB ↗
+        GitHub ↗
       </a>
     </header>
 
-    <div class="ticker anim-enter anim-d1" aria-label="Supported AI coding agents">
-      <span>VS CODE (COPILOT)</span><span class="sep">·</span>
-      <span>CURSOR</span><span class="sep">·</span>
-      <span>ANTIGRAVITY</span><span class="sep">·</span>
-      <span>T3 CODE</span><span class="sep">·</span>
-      <span>CODEX</span><span class="sep">·</span>
-      <span>CLAUDE CODE</span><span class="sep">·</span>
-      <span>WINDSURF</span><span class="sep">·</span>
-      <span>OPENCODE</span><span class="sep">·</span>
-      <span>GEMINI CLI</span><span class="sep">·</span>
-      <span>RAYCAST</span>
+    <div class="ticker anim-chrome" aria-label="Supported AI coding agents">
+      <span>VS Code (Copilot)</span><span class="sep">·</span>
+      <span>Cursor</span><span class="sep">·</span>
+      <span>Antigravity</span><span class="sep">·</span>
+      <span>T3 Code</span><span class="sep">·</span>
+      <span>Codex</span><span class="sep">·</span>
+      <span>Claude Code</span><span class="sep">·</span>
+      <span>Windsurf</span><span class="sep">·</span>
+      <span>OpenCode</span><span class="sep">·</span>
+      <span>Gemini CLI</span><span class="sep">·</span>
+      <span>Raycast</span>
     </div>
 
     <main>
-      <section class="hero anim-enter anim-d2">
-        <div>
+      <section class="hero">
+        <div class="anim-lead">
           <h1>Deploy the right<br />skills to every<br />repo.</h1>
-          <div class="rule"></div>
+          <div class="rule" aria-hidden="true"></div>
           <p class="hero-copy">
-            Centralize your <code>SKILL.md</code> library in dotfiles. Keep global skills lean,
-            auto-suggest project skills from your stack, mix personal git-excluded symlinks with
-            committed team copies, and switch Raycast context in one command.
+            Keep one central <code>SKILL.md</code> library in dotfiles. Stay lean globally,
+            auto-match project skills from your dependencies, mix personal git-excluded symlinks
+            with committed team copies, gate installs with security audits, and switch Raycast
+            context in one command.
           </p>
           <div class="ascii-box">
-            <div class="ascii-row"><span>SKILLCTL // CENTRAL SKILL OPS</span><b>v0.10.1 · MIT</b></div>
-            <div class="ascii-row"><span>TARGETS</span><span>.agents/ · .claude/ · .gemini/ · + extraTargets</span></div>
-            <div class="ascii-row"><span>SECURITY</span><b>PATH-SAFE · 0 VULNS</b></div>
-            <div class="ascii-row"><span>NPM DOWNLOADS</span><a class="ascii-link" id="hero-downloads" href="#downloads">LOADING…</a></div>
+            <div class="ascii-row"><span>RELEASE</span><b class="tnum">v0.10.1 · MIT · NODE 20+</b></div>
+            <div class="ascii-row"><span>TARGETS</span><span>~/.agents/ · ~/.claude/ · ~/.gemini/ · + extraTargets</span></div>
+            <div class="ascii-row"><span>SECURITY</span><b>AUDIT GATE · PRIVATE-SKILLS · AUDITIGNORE</b></div>
+            <div class="ascii-row"><span>NPM DOWNLOADS</span><a class="ascii-link tnum" id="hero-downloads" href="#downloads">LOADING…</a></div>
           </div>
           <div class="hero-actions">
-            <button
-              class="cta"
-              data-copy="npm install -g @rogreyroom/skillctl"
-            >
-              NPM INSTALL -G @ROGREYROOM/SKILLCTL
+            <button class="cta" type="button" data-copy="npm install -g @rogreyroom/skillctl">
+              npm install -g @rogreyroom/skillctl
             </button>
-            <button
-              class="btn-ghost"
-              data-copy="pnpm add -g @rogreyroom/skillctl"
-            >
-              PNPM ADD -G
+            <button class="btn-ghost" type="button" data-copy="pnpm add -g @rogreyroom/skillctl">
+              pnpm add -g
             </button>
-            <button
-              class="btn-ghost"
-              data-copy="npx @rogreyroom/skillctl --help"
-            >
-              TRY WITH NPX
+            <button class="btn-ghost" type="button" data-copy="npx @rogreyroom/skillctl --help">
+              Try with npx
             </button>
-            <a class="btn-ghost" href="#quickstart">QUICKSTART ↓</a>
+            <a class="btn-ghost" href="#workflows">Workflows ↓</a>
           </div>
           <div class="hatch" aria-hidden="true"></div>
         </div>
 
-        <div class="console" aria-label="Interactive CLI output preview">
-          <div class="console-tabs" role="tablist">
+        <div class="console framed anim-support" aria-label="Interactive CLI output preview">
+          <div class="tablist" id="console-tabs" role="tablist" aria-label="CLI output examples">
             <span class="tab-indicator" aria-hidden="true"></span>
-            <button class="cmd-tab" role="tab" data-demo="status" data-active>status</button>
-            <button class="cmd-tab" role="tab" data-demo="init">init</button>
-            <button class="cmd-tab" role="tab" data-demo="list">list -p</button>
-            <button class="cmd-tab" role="tab" data-demo="doctor">doctor --fix</button>
-            <button class="cmd-tab" role="tab" data-demo="raycast">raycast use</button>
+            <button class="cmd-tab" type="button" role="tab" data-demo="status" data-active aria-selected="true">status</button>
+            <button class="cmd-tab" type="button" role="tab" data-demo="init" aria-selected="false">init</button>
+            <button class="cmd-tab" type="button" role="tab" data-demo="audit" aria-selected="false">audit</button>
+            <button class="cmd-tab" type="button" role="tab" data-demo="suggest" aria-selected="false">suggest</button>
+            <button class="cmd-tab" type="button" role="tab" data-demo="list" aria-selected="false">list -p</button>
+            <button class="cmd-tab" type="button" role="tab" data-demo="doctor" aria-selected="false">doctor</button>
+            <button class="cmd-tab" type="button" role="tab" data-demo="raycast" aria-selected="false">raycast</button>
           </div>
-          <div class="console-body" id="console-out"></div>
+          <div class="console-body code-scroll" id="console-out" aria-live="polite"></div>
           <div class="console-foot">
             <span id="console-cmd">$ skillctl status</span>
-            <button class="copy-sm" id="console-copy" data-copy="skillctl status">COPY CMD</button>
+            <button class="copy-sm" type="button" id="console-copy" data-copy="skillctl status">Copy cmd</button>
           </div>
         </div>
       </section>
 
-      <section id="features" class="section anim-enter anim-d3">
+      <!-- 01 // Interactive Sync Topology + Quickstart -->
+      <section id="topology" class="section">
         <div class="section-head">
-          <h2>Built for multi-agent workflows</h2>
-          <span class="section-kicker">01 // CAPABILITIES</span>
+          <h2>How skills flow</h2>
+          <span class="section-kicker">01 // Interactive routing</span>
         </div>
-        <div class="grid-3">
-          <article class="card">
-            <div class="card-num">01 // AUTO-DETECT &amp; MONOREPOS</div>
-            <h3>Reads your project stack</h3>
-            <p>
-              Scans <code>package.json</code>, <code>composer.json</code>, <code>pyproject.toml</code>,
-              <code>Cargo.toml</code>, config globs, and monorepo workspaces (<code>pnpm-workspace.yaml</code>,
-              <code>workspaces</code>). Commands auto-resolve the project root from any subdirectory.
-            </p>
-          </article>
-          <article class="card">
-            <div class="card-num">02 // DUAL MANIFEST</div>
-            <h3>Personal + Team in one repo</h3>
-            <p>
-              Commit shared <code>--copy</code> skills in <code>.skillctl.json</code> while keeping personal
-              <code>--link</code> skills in <code>.skillctl.local.json</code> — auto-hidden via
-              <code>.git/info/exclude</code>.
-            </p>
-          </article>
-          <article class="card">
-            <div class="card-num">03 // RAYCAST BRIDGE</div>
-            <h3>Project skills inside Raycast</h3>
-            <p>
-              Uses <code>~/.config/raycast/skills</code> exclusively for Raycast so you can switch active
-              projects manually or automatically on <code>cd</code> via <code>skillctl raycast hook zsh|bash|fish</code>.
-            </p>
-          </article>
-          <article class="card">
-            <div class="card-num">04 // CAPTURE &amp; PRIVATE</div>
-            <h3>Safe repo &amp; paid skills</h3>
-            <p>
-              Captures unmanaged repo skills during <code>init</code>, isolates paid/tokenized npm installs in
-              git-ignored <code>private-skills/</code>, and lets licensed teammates opt in via <code>--private-ref</code>.
-            </p>
-          </article>
-          <article class="card">
-            <div class="card-num">05 // HOOKS &amp; GROUPS</div>
-            <h3>Built for daily speed</h3>
-            <p>
-              Bundle skills into <code>@group</code>s, auto-sync on <code>git checkout</code>/<code>merge</code> via
-              <code>skillctl hook install</code>, inherit local manifests in worktrees, and tab-complete in zsh, bash, fish, or PowerShell.
-            </p>
-          </article>
-          <article class="card">
-            <div class="card-num">06 // HARDENED CI</div>
-            <h3>Doctor, prune &amp; security</h3>
-            <p>
-              Audit all tracked repos with <code>doctor --all</code>, enforce zero-drift in CI with <code>--strict</code>,
-              clean deleted projects via <code>prune</code>, block path traversal, and prevent token or private-skill leaks.
-            </p>
-          </article>
-        </div>
-      </section>
+        <p class="section-lede">
+          Pick a scope below to trace where files live, which manifest tracks them, what git sees,
+          and which AI agents pick them up.
+        </p>
 
-      <section id="quickstart" class="section">
-        <div class="section-head">
-          <h2>Quickstart in four commands</h2>
-          <span class="section-kicker">02 // DEPLOYMENT</span>
+        <div class="framed" aria-label="Interactive skill routing explorer">
+          <div class="tablist" id="topo-tabs" role="tablist" aria-label="Skill deployment scopes">
+            <span class="tab-indicator" aria-hidden="true"></span>
+            <button class="cmd-tab" type="button" role="tab" data-topo="personal" data-active aria-selected="true">Personal (--link)</button>
+            <button class="cmd-tab" type="button" role="tab" data-topo="team" aria-selected="false">Team (--copy)</button>
+            <button class="cmd-tab" type="button" role="tab" data-topo="global" aria-selected="false">Global</button>
+            <button class="cmd-tab" type="button" role="tab" data-topo="private" aria-selected="false">Private / Paid</button>
+            <button class="cmd-tab" type="button" role="tab" data-topo="raycast" aria-selected="false">Raycast Bridge</button>
+          </div>
+
+          <div class="topo-grid" id="topo-stages"></div>
+          <div class="topo-meta-bar" id="topo-meta"></div>
+
+          <div class="console-foot">
+            <span id="topo-cmd">$ skillctl add vitest nuxt-api-development</span>
+            <button class="copy-sm" type="button" id="topo-copy" data-copy="skillctl add vitest nuxt-api-development">Copy cmd</button>
+          </div>
         </div>
-        <div class="steps">
+
+        <div id="quickstart" class="steps" aria-label="Quickstart in four commands">
           <div class="step">
-            <div class="card-num">STEP 01</div>
+            <div class="card-num">Step 01 · Setup</div>
             <div class="step-code">
               <code>skillctl setup</code>
-              <button class="copy-sm" data-copy="skillctl setup">COPY</button>
+              <button class="copy-sm" type="button" data-copy="skillctl setup">Copy</button>
             </div>
-            <p>Configure your dotfiles library path, auto-detect installed agents &amp; <code>extraTargets</code>, and migrate existing skills.</p>
+            <p>Set your dotfiles library path, detect installed agents &amp; <code>extraTargets</code>, and migrate existing skills.</p>
           </div>
           <div class="step">
-            <div class="card-num">STEP 02</div>
+            <div class="card-num">Step 02 · Global</div>
             <div class="step-code">
               <code>skillctl global add</code>
-              <button class="copy-sm" data-copy="skillctl global add">COPY</button>
+              <button class="copy-sm" type="button" data-copy="skillctl global add">Copy</button>
             </div>
-            <p>Pick your minimal always-on skills (e.g. <code>find-skills</code>, <code>grill-me</code>) linked globally.</p>
+            <p>Link only the skills you want everywhere (e.g. <code>find-skills</code>, <code>grill-me</code>) to keep global context lean.</p>
           </div>
           <div class="step">
-            <div class="card-num">STEP 03</div>
+            <div class="card-num">Step 03 · Project</div>
             <div class="step-code">
               <code>skillctl init</code>
-              <button class="copy-sm" data-copy="skillctl init">COPY</button>
+              <button class="copy-sm" type="button" data-copy="skillctl init">Copy</button>
             </div>
-            <p>Run inside any project to detect stack matches, capture local skills, and sync personal or team copies.</p>
+            <p>Scan dependencies, config files, and monorepo workspaces, capture local skills, and write manifests.</p>
           </div>
           <div class="step">
-            <div class="card-num">STEP 04</div>
+            <div class="card-num">Step 04 · Verify</div>
             <div class="step-code">
               <code>skillctl doctor --fix</code>
-              <button class="copy-sm" data-copy="skillctl doctor --fix">COPY</button>
+              <button class="copy-sm" type="button" data-copy="skillctl doctor --fix">Copy</button>
             </div>
-            <p>Verify frontmatter, repair broken links, clean legacy duplicates, and update drifted team copies.</p>
+            <p>Repair broken links, drop duplicate global/project copies, check context budgets, and sync drifted team files.</p>
           </div>
         </div>
       </section>
 
+      <!-- 02 // Real-World Workflows & Usage Examples -->
+      <section id="workflows" class="section">
+        <div class="section-head">
+          <h2>Workflows &amp; recipes</h2>
+          <span class="section-kicker">02 // Practical playbooks</span>
+        </div>
+        <p class="section-lede">
+          Real day-to-day setups that go beyond initial install: mixing personal and committed team skills,
+          isolating paid skill packs, gating CI with <code>audit</code> and <code>doctor --strict</code>,
+          and keeping laptops or git worktrees in sync.
+        </p>
+
+        <div class="playbook-shell">
+          <div class="playbook-nav" id="playbook-nav" role="tablist" aria-label="Workflow playbooks"></div>
+          <div class="playbook-detail" id="playbook-detail" aria-live="polite"></div>
+        </div>
+      </section>
+
+      <!-- 03 // Interactive Config & Manifest Builder -->
+      <section id="config" class="section">
+        <div class="section-head">
+          <h2>Interactive config builder</h2>
+          <span class="section-kicker">03 // index.yaml &amp; manifests</span>
+        </div>
+        <p class="section-lede">
+          Toggle your stack and team options to inspect schema-valid <code>index.yaml</code>,
+          <code>.skillctl.json</code>, <code>.skillctl.local.json</code>, and <code>SKILL.md</code>
+          files ready to drop into dotfiles or a repo.
+        </p>
+
+        <div class="builder-grid">
+          <div class="builder-controls">
+            <div>
+              <div class="ctrl-group-head">
+                <div class="ctrl-group-label">Stack presets</div>
+                <div class="preset-bar" id="builder-profiles" aria-label="Quick stack profiles">
+                  <button class="preset-btn" type="button" data-profile="python-infra" data-active>Python + CI</button>
+                  <button class="preset-btn" type="button" data-profile="rust-infra">Rust + Infra</button>
+                  <button class="preset-btn" type="button" data-profile="web-ts">Web / TS</button>
+                  <button class="preset-btn" type="button" data-profile="php-ruby">PHP / Ruby</button>
+                  <button class="preset-btn" type="button" data-profile="mobile">Mobile</button>
+                  <button class="preset-btn" type="button" data-profile="clear">Clear</button>
+                </div>
+              </div>
+              <div class="stack-groups" id="builder-stacks">
+                <div class="stack-group">
+                  <div class="stack-domain">Backend &amp; Systems</div>
+                  <div class="chip-grid">
+                    <button class="chip-toggle" type="button" data-stack="python" aria-pressed="true"><span class="chip-dot"></span>Python</button>
+                    <button class="chip-toggle" type="button" data-stack="rust" aria-pressed="false"><span class="chip-dot"></span>Rust</button>
+                    <button class="chip-toggle" type="button" data-stack="go" aria-pressed="false"><span class="chip-dot"></span>Go</button>
+                    <button class="chip-toggle" type="button" data-stack="laravel" aria-pressed="false"><span class="chip-dot"></span>Laravel</button>
+                    <button class="chip-toggle" type="button" data-stack="rails" aria-pressed="false"><span class="chip-dot"></span>Rails</button>
+                  </div>
+                </div>
+                <div class="stack-group">
+                  <div class="stack-domain">Infra &amp; CI</div>
+                  <div class="chip-grid">
+                    <button class="chip-toggle" type="button" data-stack="docker" aria-pressed="true"><span class="chip-dot"></span>Docker</button>
+                    <button class="chip-toggle" type="button" data-stack="terraform" aria-pressed="false"><span class="chip-dot"></span>Terraform</button>
+                    <button class="chip-toggle" type="button" data-stack="ghactions" aria-pressed="true"><span class="chip-dot"></span>GitHub Actions</button>
+                  </div>
+                </div>
+                <div class="stack-group">
+                  <div class="stack-domain">Web &amp; TypeScript</div>
+                  <div class="chip-grid">
+                    <button class="chip-toggle" type="button" data-stack="react" aria-pressed="false"><span class="chip-dot"></span>React</button>
+                    <button class="chip-toggle" type="button" data-stack="next" aria-pressed="false"><span class="chip-dot"></span>Next.js</button>
+                    <button class="chip-toggle" type="button" data-stack="nuxt" aria-pressed="false"><span class="chip-dot"></span>Vue / Nuxt</button>
+                    <button class="chip-toggle" type="button" data-stack="svelte" aria-pressed="false"><span class="chip-dot"></span>SvelteKit</button>
+                    <button class="chip-toggle" type="button" data-stack="angular" aria-pressed="false"><span class="chip-dot"></span>Angular</button>
+                    <button class="chip-toggle" type="button" data-stack="astro" aria-pressed="false"><span class="chip-dot"></span>Astro</button>
+                    <button class="chip-toggle" type="button" data-stack="tailwind" aria-pressed="false"><span class="chip-dot"></span>Tailwind CSS</button>
+                    <button class="chip-toggle" type="button" data-stack="nestjs" aria-pressed="false"><span class="chip-dot"></span>NestJS</button>
+                    <button class="chip-toggle" type="button" data-stack="prisma" aria-pressed="false"><span class="chip-dot"></span>Prisma</button>
+                    <button class="chip-toggle" type="button" data-stack="drizzle" aria-pressed="false"><span class="chip-dot"></span>Drizzle ORM</button>
+                    <button class="chip-toggle" type="button" data-stack="vitest" aria-pressed="false"><span class="chip-dot"></span>Vitest</button>
+                    <button class="chip-toggle" type="button" data-stack="playwright" aria-pressed="false"><span class="chip-dot"></span>Playwright</button>
+                  </div>
+                </div>
+                <div class="stack-group">
+                  <div class="stack-domain">Mobile</div>
+                  <div class="chip-grid">
+                    <button class="chip-toggle" type="button" data-stack="flutter" aria-pressed="false"><span class="chip-dot"></span>Flutter</button>
+                    <button class="chip-toggle" type="button" data-stack="swift" aria-pressed="false"><span class="chip-dot"></span>Swift</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div>
+              <div class="ctrl-group-label">Repo &amp; security options</div>
+              <div class="builder-options">
+                <label class="opt-row">
+                  <span class="opt-text">
+                    <span class="opt-title">Shared team copy (.skillctl.json)</span>
+                    <span class="opt-sub">Commit shared skills with SHA-256 drift hashes for CI and teammates.</span>
+                  </span>
+                  <input type="checkbox" id="opt-team-copy" checked />
+                </label>
+                <label class="opt-row">
+                  <span class="opt-text">
+                    <span class="opt-title">Licensed skill (--private-ref)</span>
+                    <span class="opt-sub">Reference a paid skill in private-skills/ without copying files or tokens.</span>
+                  </span>
+                  <input type="checkbox" id="opt-private-ref" checked />
+                </label>
+                <label class="opt-row">
+                  <span class="opt-text">
+                    <span class="opt-title">Scoped auditIgnore allowlist</span>
+                    <span class="opt-sub">Suppress one verified false-positive rule code per skill in index.yaml.</span>
+                  </span>
+                  <input type="checkbox" id="opt-audit-ignore" />
+                </label>
+                <label class="opt-row">
+                  <span class="opt-text">
+                    <span class="opt-title">Manage .gitignore instead of exclude</span>
+                    <span class="opt-sub">Write fenced ignore rules to .gitignore (and link node_modules skills on JS repos).</span>
+                  </span>
+                  <input type="checkbox" id="opt-gitignore" />
+                </label>
+              </div>
+            </div>
+
+            <div class="schema-links">
+              <a href="./schemas/index.schema.json" target="_blank" rel="noreferrer">index.schema.json ↗</a>
+              <a href="./schemas/manifest.schema.json" target="_blank" rel="noreferrer">manifest.schema.json ↗</a>
+            </div>
+          </div>
+
+          <div class="framed builder-output" aria-label="Generated configuration preview">
+            <div class="tablist" id="builder-tabs" role="tablist" aria-label="Generated config files">
+              <span class="tab-indicator" aria-hidden="true"></span>
+              <button class="cmd-tab" type="button" role="tab" data-file="index" data-active aria-selected="true">index.yaml</button>
+              <button class="cmd-tab" type="button" role="tab" data-file="repo" aria-selected="false">.skillctl.json</button>
+              <button class="cmd-tab" type="button" role="tab" data-file="local" aria-selected="false">.skillctl.local.json</button>
+              <button class="cmd-tab" type="button" role="tab" data-file="skill" aria-selected="false">SKILL.md</button>
+            </div>
+            <pre class="code-scroll" id="builder-code"></pre>
+            <div class="console-foot">
+              <span id="builder-path">~/dotfiles/agent-skills/index.yaml</span>
+              <button class="copy-sm" type="button" id="builder-copy" data-copy="">Copy file</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 04 // Command Reference -->
       <section id="commands" class="section">
         <div class="section-head">
-          <h2>Command Reference</h2>
-          <span class="section-kicker">03 // CLI SURFACE</span>
+          <h2>Command reference</h2>
+          <span class="section-kicker">04 // CLI surface</span>
         </div>
-        <div class="cmd-filter-bar">
-          <input
-            id="cmd-filter"
-            class="search-input"
-            type="search"
-            autocapitalize="none"
-            autocorrect="off"
-            enterkeyhint="search"
-            placeholder="Filter commands (e.g. raycast, group, doctor)..."
-            aria-label="Filter CLI commands"
-          />
-          <span class="section-kicker" id="cmd-count">23 COMMANDS</span>
+        <p class="section-lede">
+          Filter by category or keyword, click <code>▾</code> on any command to view real usage
+          examples, or copy a command directly. Press <code>/</code> to focus search.
+        </p>
+
+        <div class="cmd-toolbar">
+          <div class="search-wrap">
+            <input
+              id="cmd-filter"
+              class="search-input"
+              type="search"
+              autocapitalize="none"
+              autocorrect="off"
+              enterkeyhint="search"
+              placeholder="Filter commands, flags, or topics…"
+              aria-label="Filter CLI commands"
+            />
+            <span class="search-kbd" aria-hidden="true">/</span>
+          </div>
+          <span class="section-kicker tnum" id="cmd-count">28 COMMANDS</span>
         </div>
-        <table class="cmd-table">
-          <thead>
-            <tr>
-              <th>Command</th>
-              <th>Description</th>
-            </tr>
-          </thead>
-          <tbody id="cmd-tbody"></tbody>
-        </table>
+
+        <div class="cmd-cats" id="cmd-cats" role="group" aria-label="Filter commands by category">
+          <button class="seg-btn" type="button" data-cat="all" aria-pressed="true">All</button>
+          <button class="seg-btn" type="button" data-cat="project" aria-pressed="false">Project</button>
+          <button class="seg-btn" type="button" data-cat="library" aria-pressed="false">Library</button>
+          <button class="seg-btn" type="button" data-cat="security" aria-pressed="false">Security &amp; Health</button>
+          <button class="seg-btn" type="button" data-cat="integrations" aria-pressed="false">Raycast &amp; Hooks</button>
+          <button class="seg-btn" type="button" data-cat="setup" aria-pressed="false">Setup &amp; Meta</button>
+        </div>
+
+        <div class="cmd-list" aria-label="CLI command reference">
+          <div class="cmd-list-head" aria-hidden="true">
+            <span>Command &amp; flags</span>
+            <span>What it does</span>
+            <span>Actions</span>
+          </div>
+          <div id="cmd-rows"></div>
+        </div>
       </section>
 
+      <!-- 05 // Cross-Platform Environments -->
       <section id="platforms" class="section">
         <div class="section-head">
-          <h2>Cross-Platform Environments</h2>
-          <span class="section-kicker">04 // NODE 20+</span>
+          <h2>Cross-platform environments</h2>
+          <span class="section-kicker">05 // Node 20+</span>
         </div>
+        <p class="section-lede">
+          POSIX symlinks on macOS, Linux, and WSL; NTFS directory junctions on native Windows
+          (no Admin rights or Developer Mode needed). Dynamic tab completion reads live skill names
+          and <code>@groups</code> from your library.
+        </p>
         <div class="platforms">
           <div class="plat">
-            <h3>MACOS</h3>
-            <p>Full support for VS Code, Cursor, Antigravity, T3 Code (Codex + Claude Code), and the Raycast bridge.</p>
-            <pre>eval "$(skillctl completion zsh)"</pre>
+            <div>
+              <h3>macOS</h3>
+              <p>Full support for VS Code, Cursor, Antigravity, T3 Code (Codex + Claude Code), Windsurf, OpenCode, Gemini CLI, and the Raycast bridge.</p>
+            </div>
+            <div class="plat-cmd">
+              <code>eval "$(skillctl completion zsh)"</code>
+              <button class="copy-sm" type="button" data-copy='eval "$(skillctl completion zsh)"'>Copy</button>
+            </div>
           </div>
           <div class="plat">
-            <h3>LINUX</h3>
-            <p>Native symlinks across <code>~/.agents/skills</code>, <code>~/.gemini/config/skills</code>, and <code>~/.claude/skills</code>.</p>
-            <pre>eval "$(skillctl completion bash)"</pre>
+            <div>
+              <h3>Linux</h3>
+              <p>Native symlinks across <code>~/.agents/skills</code>, <code>~/.gemini/config/skills</code>, <code>~/.claude/skills</code>, and configured <code>extraTargets</code>. Supports bash, zsh, and fish.</p>
+            </div>
+            <div class="plat-cmds">
+              <div class="plat-cmd">
+                <code>eval "$(skillctl completion bash)"</code>
+                <button class="copy-sm" type="button" data-copy='eval "$(skillctl completion bash)"'>Copy</button>
+              </div>
+              <div class="plat-cmd">
+                <code>skillctl completion fish | source</code>
+                <button class="copy-sm" type="button" data-copy="skillctl completion fish | source">Copy</button>
+              </div>
+            </div>
           </div>
           <div class="plat">
-            <h3>WINDOWS &amp; WSL</h3>
-            <p>Native Windows support via NTFS directory junctions (no Admin/Developer Mode required), PowerShell completion, plus full WSL support.</p>
-            <pre>skillctl completion powershell | Out-String | Invoke-Expression</pre>
+            <div>
+              <h3>Windows &amp; WSL</h3>
+              <p>Native Windows NTFS junctions without Admin/Developer Mode, PowerShell completion, and full POSIX support inside WSL.</p>
+            </div>
+            <div class="plat-cmd">
+              <code>skillctl completion powershell | Out-String | Invoke-Expression</code>
+              <button class="copy-sm" type="button" data-copy="skillctl completion powershell | Out-String | Invoke-Expression">Copy</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="target-matrix" aria-label="Supported AI agent target directories">
+          <div class="target-matrix-head" aria-hidden="true">
+            <span>Agent</span>
+            <span>Global target</span>
+            <span>Project target</span>
+            <span>Setup</span>
+          </div>
+          <div class="target-row">
+            <span class="target-agent">VS Code (Copilot), Cursor, Codex, T3 Code</span>
+            <span class="target-path" data-label="Global">~/.agents/skills</span>
+            <span class="target-path" data-label="Project">.agents/skills</span>
+            <span class="target-mode is-default" data-label="Setup">Built-in default</span>
+          </div>
+          <div class="target-row">
+            <span class="target-agent">Claude Code / T3 Code (Claude)</span>
+            <span class="target-path" data-label="Global">~/.claude/skills</span>
+            <span class="target-path" data-label="Project">.claude/skills</span>
+            <span class="target-mode is-accent" data-label="Setup">Auto-detected</span>
+          </div>
+          <div class="target-row">
+            <span class="target-agent">Antigravity</span>
+            <span class="target-path" data-label="Global">~/.gemini/config/skills</span>
+            <span class="target-path" data-label="Project">.agents/skills</span>
+            <span class="target-mode is-accent" data-label="Setup">Auto-detected</span>
+          </div>
+          <div class="target-row">
+            <span class="target-agent">Raycast (macOS)</span>
+            <span class="target-path" data-label="Global">~/.agents/skills + ~/.config/raycast/skills</span>
+            <span class="target-path" data-label="Project">raycast use / hook</span>
+            <span class="target-mode is-default" data-label="Setup">Built-in bridge</span>
+          </div>
+          <div class="target-row">
+            <span class="target-agent">Windsurf</span>
+            <span class="target-path" data-label="Global">~/.codeium/windsurf/skills</span>
+            <span class="target-path" data-label="Project">.windsurf/skills</span>
+            <span class="target-mode" data-label="Setup">extraTargets</span>
+          </div>
+          <div class="target-row">
+            <span class="target-agent">OpenCode</span>
+            <span class="target-path" data-label="Global">~/.config/opencode/skills</span>
+            <span class="target-path" data-label="Project">.opencode/skills</span>
+            <span class="target-mode" data-label="Setup">extraTargets</span>
+          </div>
+          <div class="target-row">
+            <span class="target-agent">Gemini CLI</span>
+            <span class="target-path" data-label="Global">~/.gemini/skills</span>
+            <span class="target-path" data-label="Project">.gemini/skills</span>
+            <span class="target-mode" data-label="Setup">extraTargets</span>
           </div>
         </div>
       </section>
 
+      <!-- 06 // Live npm Download Telemetry -->
       <section id="downloads" class="section">
         <div class="section-head">
-          <h2>npm Download Telemetry</h2>
-          <span class="section-kicker">05 // LIVE NPM REGISTRY</span>
+          <h2>npm download telemetry</h2>
+          <span class="section-kicker">06 // Live npm registry</span>
         </div>
+        <p class="section-lede">
+          Queried directly from <code>api.npmjs.org</code> in your browser and cached per UTC day in session storage.
+        </p>
 
         <div class="dl-stats" aria-label="npm download summary">
           <div class="dl-stat">
-            <div class="dl-stat-label">Last 7 Days</div>
+            <div class="dl-stat-label">Last 7 days</div>
             <div class="dl-stat-val" id="dl-week">—</div>
             <div class="dl-stat-sub" id="dl-week-sub">LOADING…</div>
           </div>
           <div class="dl-stat">
-            <div class="dl-stat-label">Last 30 Days</div>
+            <div class="dl-stat-label">Last 30 days</div>
             <div class="dl-stat-val" id="dl-month">—</div>
             <div class="dl-stat-sub" id="dl-month-sub">ROLLING 30D</div>
           </div>
           <div class="dl-stat">
-            <div class="dl-stat-label">All-Time Total</div>
+            <div class="dl-stat-label">All-time total</div>
             <div class="dl-stat-val" id="dl-total">—</div>
             <div class="dl-stat-sub" id="dl-total-sub">SINCE LAUNCH</div>
           </div>
           <div class="dl-stat">
-            <div class="dl-stat-label">Daily Peak</div>
+            <div class="dl-stat-label">Daily peak</div>
             <div class="dl-stat-val" id="dl-peak">—</div>
             <div class="dl-stat-sub" id="dl-peak-sub">HIGHEST SINGLE DAY</div>
           </div>
         </div>
 
-        <div class="dl-panel" aria-label="Interactive npm downloads chart">
+        <div class="framed" aria-label="Interactive npm downloads chart">
           <div class="dl-bar">
-            <div class="dl-tabs" role="tablist" aria-label="Download chart view">
+            <div class="tablist" id="dl-tabs" role="tablist" aria-label="Download chart view">
               <span class="tab-indicator" aria-hidden="true"></span>
-              <button class="cmd-tab" role="tab" data-chart="weekly">weekly</button>
-              <button class="cmd-tab" role="tab" data-chart="daily">daily</button>
-              <button class="cmd-tab" role="tab" data-chart="cumulative" data-active>all-time</button>
+              <button class="cmd-tab" type="button" role="tab" data-chart="weekly" aria-selected="false">weekly</button>
+              <button class="cmd-tab" type="button" role="tab" data-chart="daily" aria-selected="false">daily</button>
+              <button class="cmd-tab" type="button" role="tab" data-chart="cumulative" data-active aria-selected="true">all-time</button>
             </div>
             <div class="dl-readout" id="dl-readout">FETCHING NPM TELEMETRY…</div>
           </div>
@@ -1136,7 +2272,7 @@
               target="_blank"
               rel="noreferrer"
             >
-              VIEW ON NPM ↗
+              View on npm ↗
             </a>
           </div>
         </div>
@@ -1144,182 +2280,1749 @@
     </main>
 
     <footer class="footer">
-      <span>◆ SKILLCTL · MIT LICENSE</span>
+      <span>◆ SKILLCTL · v0.10.1 · MIT LICENSE</span>
       <span>
-        <a href="https://github.com/rogreyroom/skillctl" target="_blank" rel="noreferrer">GITHUB</a>
+        <a href="https://github.com/rogreyroom/skillctl" target="_blank" rel="noreferrer">GitHub</a>
         &nbsp;·&nbsp;
-        <a href="https://www.npmjs.com/package/@rogreyroom/skillctl" target="_blank" rel="noreferrer">NPM</a>
+        <a href="https://www.npmjs.com/package/@rogreyroom/skillctl" target="_blank" rel="noreferrer">npm</a>
         &nbsp;·&nbsp;
-        <a href="https://github.com/rogreyroom/skillctl/blob/main/CHANGELOG.md" target="_blank" rel="noreferrer">CHANGELOG</a>
+        <a href="https://github.com/rogreyroom/skillctl/blob/main/CHANGELOG.md" target="_blank" rel="noreferrer">Changelog</a>
         &nbsp;·&nbsp;
-        <a href="https://github.com/rogreyroom/skillctl/issues" target="_blank" rel="noreferrer">ISSUES</a>
+        <a href="./schemas/manifest.schema.json" target="_blank" rel="noreferrer">Schemas</a>
+        &nbsp;·&nbsp;
+        <a href="https://github.com/rogreyroom/skillctl/issues" target="_blank" rel="noreferrer">Issues</a>
       </span>
     </footer>
   </div>
 
   <script>
+    const esc = (s) =>
+      String(s)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+
+    // Interruptible copy buttons (works for static + dynamically rendered buttons via delegation)
+    const copyTimers = new WeakMap();
+    document.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-copy]");
+      if (!btn) return;
+      const text = btn.getAttribute("data-copy");
+      if (!text) return;
+      if (!btn.dataset.origLabel) btn.dataset.origLabel = btn.textContent;
+      navigator.clipboard?.writeText(text).catch(() => {});
+      clearTimeout(copyTimers.get(btn));
+      btn.textContent = "Copied ✓";
+      btn.setAttribute("data-copied", "");
+      copyTimers.set(
+        btn,
+        setTimeout(() => {
+          btn.textContent = btn.dataset.origLabel;
+          btn.removeAttribute("data-copied");
+        }, 1400)
+      );
+    });
+
+    // Shared compositor-only sliding tab controller (transform translate3d + scaleX, zero width layout thrash,
+    // instant movement on keyboard arrows per interaction-details)
+    function initTablist(container, onSelect) {
+      const indicator = container.querySelector(".tab-indicator");
+      const tabs = [...container.querySelectorAll('[role="tab"]')];
+      let activeTab = tabs.find((t) => t.hasAttribute("data-active")) || tabs[0];
+
+      function sync(el, instant = false) {
+        if (!el || !indicator) return;
+        if (instant) container.setAttribute("data-instant", "");
+        else container.removeAttribute("data-instant");
+        const x = el.offsetLeft;
+        const w = el.offsetWidth;
+        indicator.style.transform = `translate3d(${x}px, 0, 0) scaleX(${w})`;
+      }
+
+      function activate(el, { instant = false, focus = false, scroll = false } = {}) {
+        activeTab = el;
+        tabs.forEach((t) => {
+          const on = t === el;
+          t.toggleAttribute("data-active", on);
+          t.setAttribute("aria-selected", String(on));
+          t.tabIndex = on ? 0 : -1;
+        });
+        sync(el, instant);
+        if (scroll) {
+          el.scrollIntoView({ behavior: instant ? "auto" : "smooth", block: "nearest", inline: "nearest" });
+        }
+        if (focus) el.focus({ preventScroll: true });
+        onSelect(el);
+      }
+
+      tabs.forEach((t, idx) => {
+        t.addEventListener("click", () => activate(t, { instant: false, scroll: true }));
+        t.addEventListener("keydown", (e) => {
+          let nextIdx = null;
+          if (e.key === "ArrowRight") nextIdx = (idx + 1) % tabs.length;
+          else if (e.key === "ArrowLeft") nextIdx = (idx - 1 + tabs.length) % tabs.length;
+          else if (e.key === "Home") nextIdx = 0;
+          else if (e.key === "End") nextIdx = tabs.length - 1;
+          if (nextIdx !== null) {
+            e.preventDefault();
+            activate(tabs[nextIdx], { instant: true, focus: true, scroll: true });
+          }
+        });
+      });
+
+      const ro = new ResizeObserver(() => sync(activeTab, true));
+      ro.observe(container);
+      document.fonts?.ready?.then(() => sync(activeTab, true));
+
+      activate(activeTab, { instant: true });
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() => container.setAttribute("data-ready", ""))
+      );
+
+      return {
+        selectBy(predicate, instant = false) {
+          const match = tabs.find(predicate);
+          if (match) activate(match, { instant });
+        },
+        sync: () => sync(activeTab, true)
+      };
+    }
+
+    // -------------------------------------------------------------------------
+    // Hero Interactive Console
+    // -------------------------------------------------------------------------
     const CONSOLE_DEMOS = {
       status: {
         cmd: "skillctl status",
-        out: `╭─ skillctl status ──────────────────────────────────────────╮
-│ Library         ~/dotfiles/agent-skills (23 skills)        │
-│ Targets         ~/.agents/skills, ~/.gemini/config/skills  │
-│ Global          find-skills, grill-me, planning-assistant  │
-│ Project         acme-app (~/code/personal/acme-app)        │
-│ Project skills  2 repo · 4 local · 0 unmanaged             │
-│ Raycast         active: acme-app · pinned: 1               │
-╰────────────────────────────────────────────────────────────╯`
+        html: `<span class="tok-accent">◆ skillctl status</span> <span class="tok-muted">— acme-app</span>
+<span class="tok-muted">│</span>
+<span class="tok-muted">├─</span> <span class="tok-key">Library</span>   ~/dotfiles/agent-skills
+<span class="tok-muted">│</span>            <span class="tok-muted">23 public · 2 private skills</span>
+<span class="tok-muted">├─</span> <span class="tok-key">Targets</span>   ~/.agents/skills, ~/.gemini/config/skills
+<span class="tok-muted">├─</span> <span class="tok-key">Global</span>    find-skills, grill-me <span class="tok-muted">(~410 tok)</span>
+<span class="tok-muted">├─</span> <span class="tok-key">Project</span>   2 repo · 4 local · 1 private-ref
+<span class="tok-muted">└─</span> <span class="tok-key">Raycast</span>   active: <span class="tok-accent">acme-app</span> · pinned: 1`
       },
       init: {
         cmd: "skillctl init",
-        out: `◆ skillctl init — acme-app
-│
-├─ Detected matching skills:
-│  • vitest               (dep "vitest")
-│  • nuxt-api-development (dep "nuxt", file "nuxt.config.ts")
-│  • drizzle-migration    (dep "drizzle-orm")
-│
-├─ Storage mode: Mixed (.skillctl.json + .skillctl.local.json)
-├─ Excluded personal links in .git/info/exclude
-└─ ✓ Synced project skills (2 personal linked, 1 repo copied)`
+        html: `<span class="tok-accent">◆ skillctl init</span> <span class="tok-muted">— acme-app (3 workspaces)</span>
+<span class="tok-muted">│</span>
+<span class="tok-muted">├─</span> Detected matching skills:
+<span class="tok-muted">│</span>  • <span class="tok-key">vitest</span>               <span class="tok-muted">(dep "vitest")</span>
+<span class="tok-muted">│</span>  • <span class="tok-key">nuxt-api-development</span> <span class="tok-muted">(file "nuxt.config.ts")</span>
+<span class="tok-muted">│</span>  • <span class="tok-key">drizzle-migration</span>    <span class="tok-muted">(dep "drizzle-orm")</span>
+<span class="tok-muted">│</span>
+<span class="tok-muted">├─</span> Mode: <span class="tok-key">Mixed</span> <span class="tok-muted">(.skillctl.json + .skillctl.local.json)</span>
+<span class="tok-muted">├─</span> Updated <span class="tok-key">.git/info/exclude</span> for personal links
+<span class="tok-muted">└─</span> <span class="tok-ok">✓ Synced (2 personal linked, 1 repo copied)</span>`
+      },
+      audit: {
+        cmd: "skillctl audit --project --ci",
+        html: `<span class="tok-accent">◆ skillctl audit</span> <span class="tok-muted">— acme-app (6 skills, 18 files)</span>
+<span class="tok-muted">│</span>
+<span class="tok-muted">├─</span> <span class="tok-ok">PASS</span>  drizzle-migration     <span class="tok-muted">0 critical · 0 warn</span>
+<span class="tok-muted">├─</span> <span class="tok-ok">PASS</span>  nuxt-api-development  <span class="tok-muted">0 critical · 0 warn</span>
+<span class="tok-muted">├─</span> <span class="tok-ok">PASS</span>  emil-choreograph      <span class="tok-muted">0 critical · 1 info</span>
+<span class="tok-muted">├─</span> <span class="tok-warn">IGNR</span>  deploy-helper         <span class="tok-muted">1 via auditIgnore</span>
+<span class="tok-muted">│</span>
+<span class="tok-muted">└─</span> <span class="tok-ok">✓ Audit passed</span> <span class="tok-muted">(0 critical · 0 warn · --verbose)</span>`
+      },
+      suggest: {
+        cmd: "skillctl suggest",
+        html: `<span class="tok-accent">◆ skillctl suggest</span> <span class="tok-muted">— acme-app</span>
+<span class="tok-muted">│</span>
+<span class="tok-muted">├─</span> <span class="tok-warn">STACK GAP</span>  Found <span class="tok-key">Dockerfile</span> &amp; <span class="tok-key">.github/workflows/</span>
+<span class="tok-muted">│</span>             Run <span class="tok-accent">skillctl add docker-best-practices</span>
+<span class="tok-muted">├─</span> <span class="tok-warn">CLAUDE.MD</span>  "Release checklist" is 142 lines
+<span class="tok-muted">│</span>             Extract → <span class="tok-key">skillctl new release-ops</span>
+<span class="tok-muted">├─</span> <span class="tok-warn">MCP</span>        Server <span class="tok-key">postgres</span> has no recipe skill
+<span class="tok-muted">└─</span> Tip: pass <span class="tok-key">--apply-rules</span> to update index.yaml`
       },
       list: {
         cmd: "skillctl list --project",
-        out: `◆ Project: acme-app ~/code/personal/acme-app
-  • drizzle-migration-review  repo:copy   Drizzle + SQLite…
-  • nuxt-api-development      local:link  Nuxt API handlers…
-  • vitest                    local:link  Vitest unit tests…
+        html: `<span class="tok-accent">◆ Project: acme-app</span> <span class="tok-muted">~/code/personal/acme-app</span>
+  • <span class="tok-key">drizzle-migration</span>    <span class="tok-ok">repo:copy</span>   <span class="tok-muted">SQL migrations…</span>
+  • <span class="tok-key">nuxt-api-development</span> <span class="tok-accent">local:link</span>  <span class="tok-muted">API handlers…</span>
+  • <span class="tok-key">emil-design-eng</span>      <span class="tok-warn">PRIVATE</span>     <span class="tok-muted">UI polish…</span>
 
-◆ Global skills also active in this project
-  • find-skills               global      Discover agent skills…
-  • grill-me                  global      Stress-test a plan…`
+<span class="tok-accent">◆ Global skills also active</span>
+  • <span class="tok-key">find-skills</span>          <span class="tok-muted">global      Discover skills…</span>
+  • <span class="tok-key">grill-me</span>             <span class="tok-muted">global      Stress-test plans…</span>`
       },
       doctor: {
         cmd: "skillctl doctor --fix",
-        out: `◆ skillctl doctor ~/code/personal/acme-app
-  FIXED  [global]  Legacy skill in ~/.cursor/skills/
-  FIXED  [project] Copied skill drifted (synced to library)
-  FIXED  [raycast] Removed duplicate (already global)
+        html: `<span class="tok-accent">◆ skillctl doctor</span> <span class="tok-muted">~/code/personal/acme-app</span>
+  <span class="tok-ok">FIXED</span>  <span class="tok-muted">[global]</span>   Legacy copy in ~/.cursor/skills/
+  <span class="tok-ok">FIXED</span>  <span class="tok-muted">[project]</span>  Synced drifted copy hash
+  <span class="tok-ok">FIXED</span>  <span class="tok-muted">[raycast]</span>  Removed global duplicate
+  <span class="tok-ok">CHECK</span>  <span class="tok-muted">[budget]</span>   1,420 / 4,000 combined tokens
 
-  ✓ Doctor finished: 3 fixed, 0 remaining.`
+  <span class="tok-ok">✓ Doctor finished: 3 fixed, 0 remaining.</span>`
       },
       raycast: {
         cmd: "skillctl raycast use",
-        out: `✓ Raycast active project set to acme-app
-  Linked in ~/.config/raycast/skills:
-    • drizzle-migration-review
-    • nuxt-api-development
-    • vitest
-  Skipped (already global): find-skills, grill-me`
+        html: `<span class="tok-ok">✓ Raycast active project set to acme-app</span>
+  Linked in <span class="tok-key">~/.config/raycast/skills</span>:
+    • <span class="tok-accent">drizzle-migration</span>
+    • <span class="tok-accent">nuxt-api-development</span>
+    • <span class="tok-accent">vitest</span>
+  <span class="tok-muted">Skipped (already global): find-skills, grill-me</span>`
       }
     };
 
-    const COMMANDS = [
-      ["skillctl setup", "Configure library path, auto-detect installed agents (Claude Code, Antigravity, Windsurf, OpenCode, Gemini CLI), set extraTargets, and migrate existing skills."],
-      ["skillctl status [--json]", "Show library path, enabled global & extra targets, project skill counts, worktree state, and Raycast bridge."],
-      ["skillctl init", "Detect project & monorepo workspace stack (pnpm-workspace.yaml, workspaces), capture unknown local skills, and sync personal, shared, or mixed skills."],
-      ["skillctl add [skills...|@group]", "Add skills or @group bundles to current project (--link personal, --copy shared, or --private-ref for licensed teammates)."],
-      ["skillctl rm [skills...|@group]", "Remove skills or @group bundles from current project."],
-      ["skillctl sync [--all] [--install-missing] [--from-packages]", "Rebuild symlinks/copies from any subdirectory, auto-install missing public skills from recorded sources, link node_modules skills, and manage git ignores."],
-      ["skillctl prune [--dry-run] [--json]", "Remove deleted project directories from trackedProjects and clear stale Raycast active project."],
-      ["skillctl diff / promote [skill]", "Compare copied (--copy) project skills against your library and push improvements back up."],
-      ["skillctl list [-p|--project] [--private] [--json]", "List library skills with status & PRIVATE badges, filter by --private, or pass -p to verify active project skills."],
-      ["skillctl new <name>", "Scaffold a new kebab-case skill with best-practice templates (--template basic|workflow|scripted|reference, --with-scripts/references/assets, --license, --compatibility)."],
-      ["skillctl suggest [--apply-rules] [--prompt] [--json]", "Analyze your project for uncovered stack gaps, bloated CLAUDE.md/AGENTS.md sections, MCP servers without recipe skills, and missing index.yaml match rules."],
-      ["skillctl stats / unused [--json]", "Show library usage analytics, unused skills across tracked projects, and global promote/demote recommendations."],
-      ["skillctl edit [skill]", "Open a skill's SKILL.md in $EDITOR and validate frontmatter immediately on close."],
-      ["skillctl search <query>", "Search library skills by keyword, description, @group, or match rules."],
-      ["skillctl info <skill>", "Inspect full metadata, body size, scripts/references/assets, upstream source, match rules, and tracked project usage."],
-      ["skillctl group list|add|rm", "Create and manage @group bundles in index.yaml."],
-      ["skillctl library sync|export-plugin", "Pull/push your git-backed library repo or export .claude-plugin/marketplace.json & plugin.json from your @groups."],
-      ["skillctl global list|add|rm|sync", "Manage global skills in ~/.agents/skills (+ ~/.gemini/config/skills, ~/.claude/skills, and configured extraTargets)."],
-      ["skillctl raycast use|clear|add|rm|status|hook", "Switch active project, pin skills in ~/.config/raycast/skills, or emit a zsh/bash/fish chpwd auto-switch hook (macOS)."],
-      ["skillctl hook install|uninstall|status", "Install fenced git post-checkout and post-merge hooks that auto-run skillctl sync while preserving existing hooks."],
-      ["skillctl install / update / migrate", "Import from GitHub, plugin repos, or tokenized npm installers (@scope/pkg --token=...) with automatic security auditing (--allow-unsafe, --save-ignore), preview with --list / update --dry-run, or migrate legacy folders."],
-      ["skillctl private list|add|rm", "Manage private/licensed skills in git-ignored ~/dotfiles/private-skills/ (never copied to repos or exported)."],
-      ["skillctl audit [skills...] [-p] [--ignore] [--unignore] [--no-allowlist] [--verbose] [--ci] [--json]", "Scan library or project skills for prompt injection, hidden Unicode, credential exfiltration, hardcoded secrets, and unsafe shell patterns, with per-skill auditIgnore suppressions in index.yaml."],
-      ["skillctl doctor [--all] [--fix] [--strict|--ci] [--json]", "Audit current or all tracked projects for broken links, duplicates, copy drift, quality lints, combined context budgets, and trigger collisions."],
-      ["skillctl upgrade [--check] [--manager]", "Check for and install the latest version of skillctl itself from npm (auto-detects npm, pnpm, or bun)."],
-      ["skillctl completion <zsh|bash|fish|powershell>", "Print dynamic shell autocompletion script for subcommands, live skills, and @groups."]
-    ];
+    const consoleOutEl = document.getElementById("console-out");
+    const consoleCmdEl = document.getElementById("console-cmd");
+    const consoleCopyEl = document.getElementById("console-copy");
 
-    // Interruptible copy buttons
-    const copyTimers = new WeakMap();
-    document.querySelectorAll("[data-copy]").forEach((btn) => {
-      const originalLabel = btn.textContent;
-      btn.addEventListener("click", () => {
-        const text = btn.getAttribute("data-copy");
-        navigator.clipboard?.writeText(text).catch(() => {});
-        clearTimeout(copyTimers.get(btn));
-        btn.textContent = "COPIED ✓";
-        btn.setAttribute("data-copied", "");
-        copyTimers.set(
-          btn,
-          setTimeout(() => {
-            btn.textContent = originalLabel;
-            btn.removeAttribute("data-copied");
-          }, 1400)
-        );
-      });
+    initTablist(document.getElementById("console-tabs"), (tab) => {
+      const d = CONSOLE_DEMOS[tab.dataset.demo];
+      consoleOutEl.innerHTML = d.html;
+      consoleCmdEl.textContent = "$ " + d.cmd;
+      consoleCopyEl.setAttribute("data-copy", d.cmd);
     });
 
-    // Interactive console tabs with sliding indicator (instant content swap)
-    const tabsContainer = document.querySelector(".console-tabs");
-    const indicator = tabsContainer.querySelector(".tab-indicator");
-    const outEl = document.getElementById("console-out");
-    const cmdEl = document.getElementById("console-cmd");
-    const copyEl = document.getElementById("console-copy");
-    const tabs = [...tabsContainer.querySelectorAll(".cmd-tab")];
-    let activeTab = tabs[0];
+    // -------------------------------------------------------------------------
+    // 01 // Interactive Sync Topology
+    // -------------------------------------------------------------------------
+    const TOPO_DATA = {
+      personal: {
+        stages: [
+          {
+            step: "Stage 01 · Source",
+            title: "Central public library",
+            path: "~/dotfiles/agent-skills/skills/<name>/",
+            desc: "Edit once in your dotfiles repo. Every linked project gets the update immediately with zero copy drift."
+          },
+          {
+            step: "Stage 02 · Manifest & Git",
+            title: "Local manifest, hidden from git",
+            path: ".skillctl.local.json + .git/info/exclude",
+            desc: "skillctl records mode: link in .skillctl.local.json and hides the symlinks in .git/info/exclude so git status stays clean."
+          },
+          {
+            step: "Stage 03 · Agent Target",
+            title: "Project-scoped symlinks",
+            path: "project/.agents/skills/<name> → library",
+            desc: "Picked up automatically by VS Code, Cursor, Codex, Antigravity, and optional .claude/skills or extraTargets.project."
+          }
+        ],
+        meta: [
+          { k: "Git status", v: "Clean (auto-excluded)", cls: "is-ok" },
+          { k: "Worktrees", v: "Inherited automatically on skillctl sync", cls: "" },
+          { k: "Visible to", v: "Only you on this machine", cls: "is-orange" }
+        ],
+        cmd: "skillctl add vitest nuxt-api-development"
+      },
+      team: {
+        stages: [
+          {
+            step: "Stage 01 · Source",
+            title: "Central public library",
+            path: "~/dotfiles/agent-skills/skills/<name>/",
+            desc: "Copy real files from your library into the repository while recording a SHA-256 content hash for drift checks."
+          },
+          {
+            step: "Stage 02 · Manifest & Git",
+            title: "Committed team manifest",
+            path: ".skillctl.json (mode: \"copy\", hash: \"sha256…\")",
+            desc: "Commit both .skillctl.json and the copied skill folder. Compare or push edits back up with skillctl diff and promote."
+          },
+          {
+            step: "Stage 03 · Agent Target",
+            title: "Real files in repo",
+            path: "project/.agents/skills/<name>/SKILL.md",
+            desc: "Works for every teammate and CI runner even if they never installed skillctl. Enforce zero drift with doctor --strict."
+          }
+        ],
+        meta: [
+          { k: "Git status", v: "Committed to repository", cls: "is-orange" },
+          { k: "Drift check", v: "SHA-256 hash verified by doctor & diff", cls: "is-ok" },
+          { k: "Visible to", v: "Entire team + CI pipelines", cls: "" }
+        ],
+        cmd: "skillctl add drizzle-migration-review --copy"
+      },
+      global: {
+        stages: [
+          {
+            step: "Stage 01 · Source",
+            title: "Global list in index.yaml",
+            path: "~/dotfiles/agent-skills/index.yaml → global: []",
+            desc: "Keep only cross-project meta-skills here (planning, skill discovery, code review) so global token budgets stay low."
+          },
+          {
+            step: "Stage 02 · Deduplication",
+            title: "Bidirectional duplicate guard",
+            path: "skillctl global sync · doctor --fix",
+            desc: "Prevents duplicate copies between global targets, project folders, and Raycast. Warns if global context grows too large."
+          },
+          {
+            step: "Stage 03 · Agent Targets",
+            title: "Multi-agent global dirs",
+            path: "~/.agents/skills · ~/.claude/skills · ~/.gemini/config/skills",
+            desc: "Syncs to every enabled global target plus any custom extraTargets.global directories (Windsurf, OpenCode, Gemini CLI)."
+          }
+        ],
+        meta: [
+          { k: "Git status", v: "Tracked only in dotfiles", cls: "is-ok" },
+          { k: "Context cost", v: "Measured in skillctl status & doctor", cls: "is-orange" },
+          { k: "Visible to", v: "Every repo & chat session", cls: "" }
+        ],
+        cmd: "skillctl global add find-skills grill-me"
+      },
+      private: {
+        stages: [
+          {
+            step: "Stage 01 · Source",
+            title: "Git-ignored sibling vault",
+            path: "~/dotfiles/private-skills/<name>/",
+            desc: "Installed via tokenized npm installers or --private. Automatically added to ~/dotfiles/.gitignore; tokens are never saved."
+          },
+          {
+            step: "Stage 02 · Guardrails",
+            title: "Zero-leak enforcement",
+            path: ".skillctl.json (private: true, source hint only)",
+            desc: "--copy and export-plugin refuse private skills. Use --private-ref so licensed teammates auto-link while others get a clean skip."
+          },
+          {
+            step: "Stage 03 · Agent Target",
+            title: "Symlink-only exposure",
+            path: "project/.agents/skills/<name> → private-skills/",
+            desc: "Shows a PRIVATE badge in skillctl list and info. Doctor flags shadowed copies, missing .gitignore entries, or token leaks."
+          }
+        ],
+        meta: [
+          { k: "Git status", v: "Never copied · token never stored", cls: "is-ok" },
+          { k: "Teammates", v: "Opt-in via --private-ref", cls: "is-orange" },
+          { k: "Guardrails", v: "Blocked in copy & export-plugin", cls: "" }
+        ],
+        cmd: "skillctl install @scope/pack@latest --token=$SKILL_TOKEN"
+      },
+      raycast: {
+        stages: [
+          {
+            step: "Stage 01 · Source",
+            title: "Active project + pinned skills",
+            path: "Current repo manifest + pinned library skills",
+            desc: "Mirrors only the active project's skills (skipping globals Raycast already reads) without polluting ~/.agents/skills."
+          },
+          {
+            step: "Stage 02 · Automation",
+            title: "Manual switch or cd hook",
+            path: 'eval "$(skillctl raycast hook zsh)"',
+            desc: "Switch explicitly with raycast use or install the chpwd hook so cd-ing into any tracked project swaps Raycast context."
+          },
+          {
+            step: "Stage 03 · Agent Target",
+            title: "Raycast-only bridge (macOS)",
+            path: "~/.config/raycast/skills/<name> → library",
+            desc: "Gives Raycast AI access to stack-specific project skills while keeping Cursor, VS Code, and Codex unaffected."
+          }
+        ],
+        meta: [
+          { k: "Platform", v: "macOS (unused on Linux/Windows)", cls: "" },
+          { k: "Auto-switch", v: "zsh · bash · fish chpwd hook", cls: "is-orange" },
+          { k: "Isolation", v: "Does not touch ~/.agents/skills", cls: "is-ok" }
+        ],
+        cmd: 'eval "$(skillctl raycast hook zsh)"'
+      }
+    };
 
-    function syncIndicator(el) {
-      indicator.style.width = el.offsetWidth + "px";
-      indicator.style.transform = `translateX(${el.offsetLeft}px)`;
+    const topoStagesEl = document.getElementById("topo-stages");
+    const topoMetaEl = document.getElementById("topo-meta");
+    const topoCmdEl = document.getElementById("topo-cmd");
+    const topoCopyEl = document.getElementById("topo-copy");
+
+    initTablist(document.getElementById("topo-tabs"), (tab) => {
+      const data = TOPO_DATA[tab.dataset.topo];
+      topoStagesEl.innerHTML = data.stages
+        .map(
+          (s) => `<div class="topo-stage">
+            <div class="topo-step-label">${esc(s.step)}</div>
+            <h3>${esc(s.title)}</h3>
+            <div class="topo-path">${esc(s.path)}</div>
+            <p class="topo-desc">${esc(s.desc)}</p>
+          </div>`
+        )
+        .join("");
+      topoMetaEl.innerHTML = data.meta
+        .map(
+          (m) => `<div class="topo-meta-cell">
+            <div class="topo-meta-key">${esc(m.k)}</div>
+            <div class="topo-meta-val ${m.cls}">${esc(m.v)}</div>
+          </div>`
+        )
+        .join("");
+      topoCmdEl.textContent = "$ " + data.cmd;
+      topoCopyEl.setAttribute("data-copy", data.cmd);
+    });
+
+    // -------------------------------------------------------------------------
+    // 02 // Real-World Workflows & Playbooks
+    // -------------------------------------------------------------------------
+    const PLAYBOOKS = [
+      {
+        id: "mixed-team",
+        idx: "Recipe 01",
+        title: "Mixed personal & team repo",
+        tag: "--link + --copy + promote",
+        summary:
+          "Keep personal workflow skills linked and invisible to git while committing project-critical skills for teammates and CI. When a teammate edits a copied skill in the repo, promote the improvement back to your library.",
+        steps: [
+          {
+            cmd: "skillctl init",
+            note: "Detects dependencies (including pnpm/npm workspaces) and lets you choose Mixed mode."
+          },
+          {
+            cmd: "skillctl add drizzle-migration-review --copy",
+            note: "Copies real files into .agents/skills/ and records a SHA-256 hash in .skillctl.json."
+          },
+          {
+            cmd: "skillctl add @nuxt --link",
+            note: "Symlinks your personal @nuxt group via .skillctl.local.json and updates .git/info/exclude."
+          },
+          {
+            cmd: "skillctl diff && skillctl promote drizzle-migration-review",
+            note: "Inspect local changes in copied repo skills and push verified improvements back to dotfiles."
+          }
+        ],
+        artifactTitle: ".skillctl.json vs .skillctl.local.json",
+        artifactCopy: `{
+  "$schema": "https://rogreyroom.github.io/skillctl/schemas/manifest.schema.json",
+  "skills": {
+    "drizzle-migration-review": {
+      "mode": "copy",
+      "hash": "sha256:9f3c7e1a..."
+    }
+  }
+}`,
+        artifactHtml: `<span class="tok-muted">// Committed: .skillctl.json (teammates + CI)</span>
+{
+  <span class="tok-key">"$schema"</span>: <span class="tok-muted">"https://rogreyroom.github.io/skillctl/schemas/manifest.schema.json"</span>,
+  <span class="tok-key">"skills"</span>: {
+    <span class="tok-accent">"drizzle-migration-review"</span>: {
+      <span class="tok-key">"mode"</span>: <span class="tok-ok">"copy"</span>,
+      <span class="tok-key">"hash"</span>: <span class="tok-muted">"sha256:9f3c7e1a..."</span>
+    }
+  }
+}
+
+<span class="tok-muted">// Excluded in .git/info/exclude: .skillctl.local.json (only you)</span>
+{
+  <span class="tok-key">"skills"</span>: {
+    <span class="tok-accent">"nuxt-api-development"</span>: { <span class="tok-key">"mode"</span>: <span class="tok-warn">"link"</span> },
+    <span class="tok-accent">"vitest"</span>:               { <span class="tok-key">"mode"</span>: <span class="tok-warn">"link"</span> }
+  }
+}`
+      },
+      {
+        id: "audit-ci",
+        idx: "Recipe 02",
+        title: "Security audit & CI gate",
+        tag: "audit · auditIgnore · --ci",
+        summary:
+          "Block prompt injection, hidden Unicode smuggling, credential exfiltration, and unsafe shell pipes during install, update, and pull requests. Suppress verified false positives per skill and per exact rule code.",
+        steps: [
+          {
+            cmd: "skillctl audit --project --ci",
+            note: "Scans on-disk repo skills and exits non-zero on critical findings. Never trusts library auditIgnore on drifted copies."
+          },
+          {
+            cmd: "skillctl audit deploy-helper --ignore dynamic-shell-command",
+            note: "Adds an exact rule code to auditIgnore in index.yaml (wildcards like * are rejected)."
+          },
+          {
+            cmd: "skillctl install owner/repo --allow-unsafe --save-ignore",
+            note: "Overrides a reviewed critical rule on install and saves it so future updates stay quiet unless a new rule triggers."
+          },
+          {
+            cmd: "skillctl doctor --strict --json",
+            note: "Fails CI if copied team skills drifted from their recorded hash, have broken links, or exceed context budgets."
+          }
+        ],
+        artifactTitle: ".github/workflows/skills-check.yml",
+        artifactCopy: `name: Skills Check
+on: [pull_request]
+jobs:
+  skills:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npx @rogreyroom/skillctl audit --project --ci
+      - run: npx @rogreyroom/skillctl doctor --strict`,
+        artifactHtml: `<span class="tok-key">name:</span> Skills Check
+<span class="tok-key">on:</span> [pull_request]
+<span class="tok-key">jobs:</span>
+  <span class="tok-key">skills:</span>
+    <span class="tok-key">runs-on:</span> ubuntu-latest
+    <span class="tok-key">steps:</span>
+      - <span class="tok-key">uses:</span> actions/checkout@v4
+      - <span class="tok-key">uses:</span> actions/setup-node@v4
+        <span class="tok-key">with:</span>
+          <span class="tok-key">node-version:</span> 22
+      - <span class="tok-key">run:</span> <span class="tok-accent">npx @rogreyroom/skillctl audit --project --ci</span>
+      - <span class="tok-key">run:</span> <span class="tok-accent">npx @rogreyroom/skillctl doctor --strict</span>`
+      },
+      {
+        id: "private-paid",
+        idx: "Recipe 03",
+        title: "Paid & licensed skill packs",
+        tag: "private-skills/ · --private-ref",
+        summary:
+          "Install commercial or token-gated npm skill packs into an isolated, auto-git-ignored folder. Tokens are never written to disk, and licensed teammates opt in automatically without leaking paid files into git.",
+        steps: [
+          {
+            cmd: "skillctl install @aiforui/install@latest --token=$AIFORUI_TOKEN",
+            note: "Runs the installer in an isolated sandbox and moves skills into ~/dotfiles/private-skills/."
+          },
+          {
+            cmd: "skillctl list --private",
+            note: "Verifies installed private skills and confirms their PRIVATE badge."
+          },
+          {
+            cmd: "skillctl add emil-design-eng --private-ref",
+            note: "Writes a reference-only entry in .skillctl.json (no files, no token). Licensed teammates auto-link on sync."
+          },
+          {
+            cmd: "skillctl doctor",
+            note: "Checks that private-skills/ stays in ~/dotfiles/.gitignore and no token or private file leaked into the repo."
+          }
+        ],
+        artifactTitle: "~/dotfiles layout & .skillctl.json private ref",
+        artifactCopy: `{
+  "$schema": "https://rogreyroom.github.io/skillctl/schemas/manifest.schema.json",
+  "skills": {
+    "emil-design-eng": {
+      "mode": "link",
+      "private": true,
+      "source": "npm:@aiforui/install"
+    }
+  }
+}`,
+        artifactHtml: `<span class="tok-muted">~/dotfiles/</span>
+├── <span class="tok-key">.gitignore</span>              <span class="tok-ok"># auto-managed: private-skills/</span>
+├── <span class="tok-key">agent-skills/</span>           <span class="tok-muted"># public git-tracked library</span>
+└── <span class="tok-warn">private-skills/</span>         <span class="tok-muted"># git-ignored, symlink-only</span>
+    └── <span class="tok-accent">emil-design-eng/SKILL.md</span>
+
+<span class="tok-muted">// .skillctl.json (safe to commit — no files, no token)</span>
+{
+  <span class="tok-key">"skills"</span>: {
+    <span class="tok-accent">"emil-design-eng"</span>: {
+      <span class="tok-key">"mode"</span>: <span class="tok-ok">"link"</span>,
+      <span class="tok-key">"private"</span>: <span class="tok-warn">true</span>,
+      <span class="tok-key">"source"</span>: <span class="tok-muted">"npm:@aiforui/install"</span>
+    }
+  }
+}`
+      },
+      {
+        id: "second-machine",
+        idx: "Recipe 04",
+        title: "New laptop & git worktrees",
+        tag: "sync --install-missing · hook",
+        summary:
+          "Bootstrap a fresh macOS, Linux, or Windows machine from dotfiles in under a minute, keep branches synced automatically via git hooks, and inherit personal manifests in linked git worktrees.",
+        steps: [
+          {
+            cmd: "git clone git@github.com:you/dotfiles.git ~/dotfiles",
+            note: "Clones your central skill library and index.yaml."
+          },
+          {
+            cmd: "skillctl setup --yes --library ~/dotfiles/agent-skills && skillctl global sync",
+            note: "Non-interactive setup that detects installed agents and links global skills."
+          },
+          {
+            cmd: "skillctl sync --install-missing",
+            note: "Inside any repo, restores symlinks and auto-installs missing public skills from recorded upstream sources."
+          },
+          {
+            cmd: "skillctl hook install",
+            note: "Adds fenced post-checkout & post-merge hooks (preserving Husky/existing hooks) so skills stay synced across branches."
+          }
+        ],
+        artifactTitle: "Worktree & branch hook behavior",
+        artifactCopy: `git worktree add ../acme-feat feat/billing
+cd ../acme-feat
+skillctl sync`,
+        artifactHtml: `<span class="tok-muted">$</span> <span class="tok-accent">git worktree add ../acme-feat feat/billing</span>
+<span class="tok-muted">$</span> <span class="tok-accent">cd ../acme-feat &amp;&amp; skillctl sync</span>
+
+<span class="tok-ok">✓ Inherited .skillctl.local.json</span> <span class="tok-muted">from main worktree (~/code/acme-app)</span>
+<span class="tok-ok">✓ Updated shared commondir</span> <span class="tok-muted">.git/info/exclude</span>
+<span class="tok-ok">✓ Synced 3 personal links + 1 repo copy</span>
+
+<span class="tok-muted"># Installed git hooks stay fenced inside .git/hooks/post-checkout:</span>
+<span class="tok-key"># &gt;&gt;&gt; skillctl hook &gt;&gt;&gt;</span>
+command -v skillctl &gt;/dev/null 2&gt;&amp;1 &amp;&amp; skillctl sync --quiet || true
+<span class="tok-key"># &lt;&lt;&lt; skillctl hook &lt;&lt;&lt;</span>`
+      },
+      {
+        id: "raycast-flow",
+        idx: "Recipe 05",
+        title: "Raycast auto-switch on cd",
+        tag: "raycast hook · pin skills",
+        summary:
+          "Give Raycast AI full access to the current project's skills without dumping every framework into ~/.agents/skills for Cursor or Codex. Switch automatically whenever you cd into a repo.",
+        steps: [
+          {
+            cmd: 'eval "$(skillctl raycast hook zsh)"',
+            note: "Add to ~/.zshrc (also supports bash and fish) to switch active Raycast skills automatically on cd."
+          },
+          {
+            cmd: "skillctl raycast add writing-clearly",
+            note: "Pins a skill in ~/.config/raycast/skills so it stays active across every project switch."
+          },
+          {
+            cmd: "skillctl raycast status",
+            note: "Shows active project, pinned skills, and any skills skipped because they are already global."
+          },
+          {
+            cmd: "skillctl raycast clear",
+            note: "Clears project-specific Raycast symlinks while keeping pinned and global skills intact."
+          }
+        ],
+        artifactTitle: "~/.zshrc snippet (auto-switch + completion)",
+        artifactCopy: `eval "$(skillctl completion zsh)"
+eval "$(skillctl raycast hook zsh)"`,
+        artifactHtml: `<span class="tok-muted"># ~/.zshrc — dynamic CLI completions + automatic Raycast switching</span>
+<span class="tok-accent">eval "$(skillctl completion zsh)"</span>
+<span class="tok-accent">eval "$(skillctl raycast hook zsh)"</span>
+
+<span class="tok-muted"># When you cd into any tracked repo:</span>
+<span class="tok-muted">$</span> cd ~/code/acme-app
+<span class="tok-ok">◆ raycast → acme-app</span> <span class="tok-muted">(3 project skills + 1 pinned)</span>`
+      },
+      {
+        id: "author-hygiene",
+        idx: "Recipe 06",
+        title: "Authoring & library hygiene",
+        tag: "suggest · new · stats · export",
+        summary:
+          "Spot bloated CLAUDE.md/AGENTS.md sections worth extracting, scaffold spec-valid skills with scripts or references, prune unused skills, and export your library as a Claude Code / Cursor plugin.",
+        steps: [
+          {
+            cmd: "skillctl suggest --apply-rules",
+            note: "Finds uncovered stack deps, MCP servers without recipe skills, bloated agent docs, and writes missing index.yaml rules."
+          },
+          {
+            cmd: "skillctl new release-ops --template workflow --with-scripts",
+            note: "Scaffolds kebab-case SKILL.md with valid YAML frontmatter and an executable scripts/ directory."
+          },
+          {
+            cmd: "skillctl stats && skillctl unused",
+            note: "Surfaces unused skills across tracked repos and suggests promoting hot skills to global (or demoting noisy globals)."
+          },
+          {
+            cmd: "skillctl library export-plugin",
+            note: "Generates .claude-plugin/marketplace.json & plugin.json from your public library and @groups (excluding private skills)."
+          }
+        ],
+        artifactTitle: "skillctl stats output",
+        artifactCopy: `skillctl stats`,
+        artifactHtml: `<span class="tok-accent">◆ skillctl stats</span> <span class="tok-muted">— 23 public skills across 9 tracked projects</span>
+  <span class="tok-key">Most used</span>    vitest (7 repos), drizzle-migration (5 repos)
+  <span class="tok-warn">Promote?</span>     vitest is linked in 78% of projects → <span class="tok-key">skillctl global add vitest</span>
+  <span class="tok-warn">Demote?</span>      laravel-api is global but has stack match rules
+  <span class="tok-muted">Unused (2)</span>   legacy-webpack, old-graphql-v1 → <span class="tok-key">skillctl unused</span>`
+      },
+      {
+        id: "github-plugins",
+        idx: "Recipe 07",
+        title: "Install & update from GitHub",
+        tag: "install --list · --plugin · update",
+        summary:
+          "Inspect remote GitHub repos or Claude/Cursor plugin collections before installing, group imported skills under @group, and review upstream file diffs through the security audit gate before updating.",
+        steps: [
+          {
+            cmd: "skillctl install owner/repo --list",
+            note: "Lists every skill and plugin bundle in the repo (skipping deprecated/template folders) without writing anything."
+          },
+          {
+            cmd: "skillctl install owner/repo --plugin backend --group backend",
+            note: "Installs the backend plugin collection, runs security audit, and registers @backend in index.yaml."
+          },
+          {
+            cmd: "skillctl update --dry-run",
+            note: "Fetches upstream commits and previews file-level diffs (+added, ~modified, -removed) without touching your library."
+          },
+          {
+            cmd: "skillctl update && skillctl sync --all",
+            note: "Applies audited upstream updates, records new commit SHAs, and refreshes every tracked project."
+          }
+        ],
+        artifactTitle: "skillctl update --dry-run output",
+        artifactCopy: `skillctl update --dry-run`,
+        artifactHtml: `<span class="tok-accent">◆ skillctl update --dry-run</span> <span class="tok-muted">— checking 6 upstream skills</span>
+  <span class="tok-ok">UPDATE</span>   <span class="tok-key">python-fastapi-service</span>  <span class="tok-muted">a94c1d2 → f3b80e9 · ~1 modified, +1 added</span>
+  <span class="tok-muted">UNCHANGED</span> <span class="tok-key">docker-best-practices</span>  <span class="tok-muted">hash matches upstream</span>
+  <span class="tok-ok">AUDIT</span>    <span class="tok-muted">0 critical · 0 warn across changed files</span>
+
+<span class="tok-muted">Dry run complete — run</span> <span class="tok-key">skillctl update</span> <span class="tok-muted">to apply 1 update.</span>`
+      }
+    ];
+
+    const playbookNavEl = document.getElementById("playbook-nav");
+    const playbookDetailEl = document.getElementById("playbook-detail");
+    let activePlaybookId = PLAYBOOKS[0].id;
+
+    function renderPlaybookNav() {
+      playbookNavEl.innerHTML = PLAYBOOKS.map((p) => {
+        const active = p.id === activePlaybookId;
+        return `<button
+          class="play-tab"
+          type="button"
+          role="tab"
+          data-play="${p.id}"
+          ${active ? 'data-active aria-selected="true"' : 'aria-selected="false"'}
+        >
+          <span class="play-tab-idx">${esc(p.idx)}</span>
+          <span class="play-tab-title">${esc(p.title)}</span>
+          <span class="play-tab-tag">${esc(p.tag)}</span>
+        </button>`;
+      }).join("");
     }
 
-    function showDemo(key) {
-      const d = CONSOLE_DEMOS[key];
-      tabs.forEach((t) => {
-        const active = t.dataset.demo === key;
-        t.toggleAttribute("data-active", active);
-        t.setAttribute("aria-selected", String(active));
-        if (active) activeTab = t;
+    function renderPlaybookDetail(id) {
+      activePlaybookId = id;
+      const p = PLAYBOOKS.find((x) => x.id === id) || PLAYBOOKS[0];
+      playbookNavEl.querySelectorAll(".play-tab").forEach((btn) => {
+        const on = btn.dataset.play === p.id;
+        btn.toggleAttribute("data-active", on);
+        btn.setAttribute("aria-selected", String(on));
       });
-      syncIndicator(activeTab);
-      outEl.textContent = d.out;
-      cmdEl.textContent = "$ " + d.cmd;
-      copyEl.setAttribute("data-copy", d.cmd);
+      const allCmds = p.steps.map((s) => s.cmd).join("\n");
+      playbookDetailEl.innerHTML = `
+        <div class="playbook-head">
+          <div>
+            <h3>${esc(p.title)}</h3>
+            <p class="playbook-summary">${esc(p.summary)}</p>
+          </div>
+          <button class="copy-sm" type="button" data-copy="${esc(allCmds)}">Copy all steps</button>
+        </div>
+        <div class="playbook-steps">
+          ${p.steps
+            .map(
+              (s) => `<div class="play-cmd-row">
+                <div class="play-cmd-meta">
+                  <div class="play-cmd-code"><span class="prompt">$</span>${esc(s.cmd)}</div>
+                  <div class="play-cmd-note">${esc(s.note)}</div>
+                </div>
+                <button class="copy-sm" type="button" data-copy="${esc(s.cmd)}">Copy</button>
+              </div>`
+            )
+            .join("")}
+        </div>
+        <div class="play-artifact">
+          <div class="play-artifact-bar">
+            <span>Result · <b>${esc(p.artifactTitle)}</b></span>
+            <button class="copy-sm" type="button" data-copy="${esc(p.artifactCopy)}">Copy snippet</button>
+          </div>
+          <pre class="code-scroll">${p.artifactHtml}</pre>
+        </div>
+      `;
     }
 
-    tabs.forEach((t) => t.addEventListener("click", () => showDemo(t.dataset.demo)));
-    window.addEventListener("resize", () => syncIndicator(activeTab));
-    showDemo("status");
-    requestAnimationFrame(() =>
-      requestAnimationFrame(() => tabsContainer.setAttribute("data-ready", ""))
-    );
+    renderPlaybookNav();
+    renderPlaybookDetail(activePlaybookId);
+    playbookNavEl.addEventListener("click", (e) => {
+      const btn = e.target.closest(".play-tab");
+      if (btn) renderPlaybookDetail(btn.dataset.play);
+    });
 
-    // Searchable command table
-    const tbody = document.getElementById("cmd-tbody");
-    const filterInput = document.getElementById("cmd-filter");
-    const countEl = document.getElementById("cmd-count");
+    // -------------------------------------------------------------------------
+    // 03 // Interactive Config & Schema Builder
+    // -------------------------------------------------------------------------
+    const STACK_DEFS = {
+      python: {
+        group: "python",
+        isJs: false,
+        skills: [
+          {
+            name: "python-fastapi-service",
+            deps: ["fastapi", "pydantic"],
+            files: ["pyproject.toml", "requirements.txt"],
+            team: true
+          },
+          {
+            name: "pytest-conventions",
+            deps: ["pytest"],
+            files: ["pyproject.toml", "pytest.ini"],
+            team: false
+          }
+        ]
+      },
+      rust: {
+        group: "systems",
+        isJs: false,
+        skills: [
+          {
+            name: "rust-workspace-checks",
+            deps: ["tokio", "serde"],
+            files: ["Cargo.toml"],
+            team: false
+          }
+        ]
+      },
+      go: {
+        group: "systems",
+        isJs: false,
+        skills: [
+          {
+            name: "go-service-patterns",
+            deps: [],
+            files: ["go.mod"],
+            team: true
+          }
+        ]
+      },
+      laravel: {
+        group: "php",
+        isJs: false,
+        skills: [
+          {
+            name: "laravel-api-guidelines",
+            deps: ["laravel/framework"],
+            files: ["composer.json", "artisan"],
+            team: true
+          }
+        ]
+      },
+      rails: {
+        group: "ruby",
+        isJs: false,
+        skills: [
+          {
+            name: "rails-activerecord-review",
+            deps: ["rails", "rspec-rails"],
+            files: ["Gemfile"],
+            team: false
+          }
+        ]
+      },
+      docker: {
+        group: "infra",
+        isJs: false,
+        skills: [
+          {
+            name: "docker-best-practices",
+            deps: [],
+            files: ["Dockerfile", "docker-compose.yml", "compose.yml"],
+            team: true
+          }
+        ]
+      },
+      terraform: {
+        group: "infra",
+        isJs: false,
+        skills: [
+          {
+            name: "terraform-module-review",
+            deps: [],
+            files: ["main.tf", "*.tf"],
+            team: true
+          }
+        ]
+      },
+      ghactions: {
+        group: "infra",
+        isJs: false,
+        skills: [
+          {
+            name: "github-actions-ci",
+            deps: [],
+            files: [".github/workflows"],
+            team: false
+          }
+        ]
+      },
+      react: {
+        group: "web",
+        isJs: true,
+        skills: [
+          {
+            name: "react-patterns",
+            deps: ["react", "react-dom"],
+            files: [],
+            team: false
+          }
+        ]
+      },
+      next: {
+        group: "web",
+        isJs: true,
+        skills: [
+          {
+            name: "nextjs-app-router",
+            deps: ["next"],
+            files: ["next.config.*"],
+            team: true
+          }
+        ]
+      },
+      nuxt: {
+        group: "web",
+        isJs: true,
+        skills: [
+          {
+            name: "vue-nuxt-conventions",
+            deps: ["vue", "nuxt"],
+            files: ["nuxt.config.*"],
+            team: false
+          }
+        ]
+      },
+      svelte: {
+        group: "web",
+        isJs: true,
+        skills: [
+          {
+            name: "sveltekit-patterns",
+            deps: ["svelte", "@sveltejs/kit"],
+            files: ["svelte.config.*"],
+            team: false
+          }
+        ]
+      },
+      angular: {
+        group: "web",
+        isJs: true,
+        skills: [
+          {
+            name: "angular-signals-guide",
+            deps: ["@angular/core"],
+            files: ["angular.json"],
+            team: true
+          }
+        ]
+      },
+      astro: {
+        group: "web",
+        isJs: true,
+        skills: [
+          {
+            name: "astro-content-collections",
+            deps: ["astro"],
+            files: ["astro.config.*"],
+            team: false
+          }
+        ]
+      },
+      tailwind: {
+        group: "web",
+        isJs: true,
+        skills: [
+          {
+            name: "tailwind-design-tokens",
+            deps: ["tailwindcss"],
+            files: ["tailwind.config.*"],
+            team: false
+          }
+        ]
+      },
+      nestjs: {
+        group: "backend",
+        isJs: true,
+        skills: [
+          {
+            name: "nestjs-module-architecture",
+            deps: ["@nestjs/core"],
+            files: ["nest-cli.json"],
+            team: true
+          }
+        ]
+      },
+      prisma: {
+        group: "database",
+        isJs: true,
+        skills: [
+          {
+            name: "prisma-schema-review",
+            deps: ["prisma", "@prisma/client"],
+            files: ["prisma/schema.prisma"],
+            team: true
+          }
+        ]
+      },
+      drizzle: {
+        group: "database",
+        isJs: true,
+        skills: [
+          {
+            name: "drizzle-migration-review",
+            deps: ["drizzle-orm", "drizzle-kit"],
+            files: ["drizzle.config.*"],
+            team: true
+          }
+        ]
+      },
+      vitest: {
+        group: "testing",
+        isJs: true,
+        skills: [
+          {
+            name: "vitest",
+            deps: ["vitest"],
+            files: ["vitest.config.*"],
+            team: false
+          }
+        ]
+      },
+      playwright: {
+        group: "testing",
+        isJs: true,
+        skills: [
+          {
+            name: "playwright-e2e",
+            deps: ["@playwright/test", "playwright"],
+            files: ["playwright.config.*"],
+            team: false
+          }
+        ]
+      },
+      flutter: {
+        group: "mobile",
+        isJs: false,
+        skills: [
+          {
+            name: "flutter-architecture",
+            deps: ["flutter", "riverpod"],
+            files: ["pubspec.yaml"],
+            team: true
+          }
+        ]
+      },
+      swift: {
+        group: "mobile",
+        isJs: false,
+        skills: [
+          {
+            name: "swift-concurrency-checks",
+            deps: [],
+            files: ["Package.swift"],
+            team: false
+          }
+        ]
+      }
+    };
 
-    function renderCommands(q = "") {
-      const needle = q.trim().toLowerCase();
-      const filtered = COMMANDS.filter(
-        ([cmd, desc]) =>
-          !needle ||
-          cmd.toLowerCase().includes(needle) ||
-          desc.toLowerCase().includes(needle)
-      );
-      countEl.textContent = `${filtered.length} COMMAND${filtered.length === 1 ? "" : "S"}`;
-      tbody.innerHTML = filtered
-        .map(([cmd, desc]) => `<tr><td>${cmd}</td><td>${desc}</td></tr>`)
+    const BUILDER_PROFILES = {
+      "python-infra": ["python", "docker", "ghactions"],
+      "rust-infra": ["rust", "docker", "terraform"],
+      "web-ts": ["next", "tailwind", "prisma", "vitest"],
+      "php-ruby": ["laravel", "rails", "docker"],
+      mobile: ["flutter", "swift", "ghactions"],
+      clear: []
+    };
+
+    const builderState = {
+      stacks: new Set(BUILDER_PROFILES["python-infra"]),
+      teamCopy: true,
+      privateRef: true,
+      auditIgnore: false,
+      gitignore: false,
+      activeFile: "index"
+    };
+
+    const builderCodeEl = document.getElementById("builder-code");
+    const builderPathEl = document.getElementById("builder-path");
+    const builderCopyEl = document.getElementById("builder-copy");
+    const builderStacksEl = document.getElementById("builder-stacks");
+    const builderProfilesEl = document.getElementById("builder-profiles");
+
+    function syncBuilderChips() {
+      builderStacksEl.querySelectorAll(".chip-toggle").forEach((btn) => {
+        btn.setAttribute("aria-pressed", String(builderState.stacks.has(btn.dataset.stack)));
+      });
+      builderProfilesEl.querySelectorAll(".preset-btn").forEach((btn) => {
+        const list = BUILDER_PROFILES[btn.dataset.profile] || [];
+        const matches =
+          btn.dataset.profile !== "clear" &&
+          list.length === builderState.stacks.size &&
+          list.every((k) => builderState.stacks.has(k));
+        btn.toggleAttribute("data-active", matches);
+      });
+    }
+
+    function generateConfigs() {
+      const selectedSkills = [];
+      const groups = {};
+      let hasJsStack = false;
+      for (const key of builderState.stacks) {
+        const def = STACK_DEFS[key];
+        if (!def) continue;
+        if (def.isJs) hasJsStack = true;
+        def.skills.forEach((sk) => selectedSkills.push(sk));
+        if (def.group) {
+          if (!groups[def.group]) groups[def.group] = [];
+          def.skills.forEach((s) => {
+            if (!groups[def.group].includes(s.name)) groups[def.group].push(s.name);
+          });
+        }
+      }
+
+      const yamlItem = (v) =>
+        /^[*@&!%?:,\-[\]{}#|>'"`]|\s|:\s/.test(v) ? JSON.stringify(v) : v;
+
+      // 1. index.yaml
+      const yLines = [
+        "# yaml-language-server: $schema=https://rogreyroom.github.io/skillctl/schemas/index.schema.json",
+        "",
+        "global:",
+        "  - find-skills",
+        "  - grill-me"
+      ];
+      const groupKeys = Object.keys(groups);
+      if (groupKeys.length) {
+        yLines.push("", "groups:");
+        groupKeys.forEach((g) => {
+          yLines.push(`  ${g}:`);
+          groups[g].forEach((s) => yLines.push(`    - ${s}`));
+        });
+      }
+      yLines.push("", "skills:");
+      if (!selectedSkills.length && !builderState.privateRef && !builderState.auditIgnore) {
+        yLines.push("  # Toggle any stack preset on the left to generate match rules");
+      } else {
+        selectedSkills.forEach((sk) => {
+          yLines.push(`  ${sk.name}:`);
+          yLines.push("    match:");
+          if (sk.deps.length) yLines.push(`      deps: [${sk.deps.map(yamlItem).join(", ")}]`);
+          if (sk.files.length) yLines.push(`      files: [${sk.files.map(yamlItem).join(", ")}]`);
+          if (builderState.teamCopy && sk.team) {
+            yLines.push("    defaultMode: copy");
+          }
+          if (builderState.auditIgnore && sk.name === selectedSkills[0]?.name) {
+            yLines.push("    auditIgnore:");
+            yLines.push("      - dynamic-shell-command");
+          }
+        });
+        if (builderState.privateRef) {
+          yLines.push("  licensed-team-skill:");
+          yLines.push("    private: true");
+          yLines.push("    source: npm:@scope/private-skills");
+        }
+        if (builderState.auditIgnore && !selectedSkills.length) {
+          yLines.push("  deploy-helper:");
+          yLines.push("    auditIgnore:");
+          yLines.push("      - dynamic-shell-command");
+        }
+      }
+
+      // 2. .skillctl.json
+      const repoObj = {
+        $schema: "https://rogreyroom.github.io/skillctl/schemas/manifest.schema.json",
+        skills: {}
+      };
+      if (builderState.gitignore) {
+        repoObj.gitIgnore = "gitignore";
+        if (hasJsStack) repoObj.includePackageSkills = true;
+      }
+      if (builderState.teamCopy) {
+        const teamSkills = selectedSkills.filter((s) => s.team);
+        const picks = teamSkills.length ? teamSkills : selectedSkills.slice(0, 1);
+        picks.forEach((s) => {
+          repoObj.skills[s.name] = {
+            mode: "copy",
+            hash: "sha256:8e41c2d0..."
+          };
+        });
+      }
+      if (builderState.privateRef) {
+        repoObj.skills["licensed-team-skill"] = {
+          mode: "link",
+          private: true,
+          source: "npm:@scope/private-skills"
+        };
+      }
+
+      // 3. .skillctl.local.json
+      const localObj = {
+        $schema: "https://rogreyroom.github.io/skillctl/schemas/manifest.schema.json",
+        skills: {}
+      };
+      const localSkills = selectedSkills.filter((s) => !(builderState.teamCopy && s.team));
+      localSkills.forEach((s) => {
+        localObj.skills[s.name] = { mode: "link" };
+      });
+
+      // 4. SKILL.md (spec-valid template matching first selected skill)
+      const primarySkill = selectedSkills[0] || {
+        name: "release-checklist",
+        deps: [],
+        files: []
+      };
+      const skillTitle = primarySkill.name
+        .split("-")
+        .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+        .join(" ");
+      const matchHint = [...primarySkill.deps, ...primarySkill.files].slice(0, 3).join(", ");
+      const skillDesc = matchHint
+        ? `Applies ${skillTitle} conventions, checks, and verification steps in repositories using ${matchHint}.`
+        : "Guides step-by-step release verification, changelog checks, and safe deployment workflows.";
+      const skillMd = [
+        "---",
+        `name: ${primarySkill.name}`,
+        `description: ${skillDesc}`,
+        "license: MIT",
+        "compatibility: Works with VS Code, Cursor, Claude Code, Codex, Antigravity, and Raycast.",
+        "---",
+        "",
+        `# ${skillTitle}`,
+        "",
+        "## When to Use",
+        "",
+        skillDesc,
+        "",
+        "## When NOT to Use",
+        "",
+        "- Do not trigger for unrelated refactors or documentation-only edits to avoid skill collisions.",
+        "",
+        "## Workflow",
+        "",
+        "1. **Explore:** Inspect existing project conventions and config files first.",
+        "2. **Plan:** Outline concrete edits and edge cases before modifying code.",
+        "3. **Implement:** Make minimal, focused changes matching repo style.",
+        "4. **Verify:** Run the project test suite and linter before finishing.",
+        "",
+        "## References",
+        "",
+        "- Consult [references/guide.md](references/guide.md) on demand for detailed checklists.",
+        "",
+        "## Verification",
+        "",
+        "- Run unit tests, typecheck, and `skillctl doctor` before committing."
+      ].join("\n");
+
+      return {
+        index: {
+          path: "~/dotfiles/agent-skills/index.yaml",
+          content: yLines.join("\n")
+        },
+        repo: {
+          path: "project/.skillctl.json  (committed to git)",
+          content: JSON.stringify(repoObj, null, 2)
+        },
+        local: {
+          path: "project/.skillctl.local.json  (git-excluded)",
+          content: JSON.stringify(localObj, null, 2)
+        },
+        skill: {
+          path: `~/dotfiles/agent-skills/skills/${primarySkill.name}/SKILL.md`,
+          content: skillMd
+        }
+      };
+    }
+
+    function renderBuilder() {
+      syncBuilderChips();
+      const files = generateConfigs();
+      const cur = files[builderState.activeFile] || files.index;
+      builderCodeEl.textContent = cur.content;
+      builderPathEl.textContent = cur.path;
+      builderCopyEl.setAttribute("data-copy", cur.content);
+    }
+
+    initTablist(document.getElementById("builder-tabs"), (tab) => {
+      builderState.activeFile = tab.dataset.file;
+      renderBuilder();
+    });
+
+    builderProfilesEl.addEventListener("click", (e) => {
+      const btn = e.target.closest(".preset-btn");
+      if (!btn) return;
+      const list = BUILDER_PROFILES[btn.dataset.profile];
+      if (!list) return;
+      builderState.stacks = new Set(list);
+      renderBuilder();
+    });
+
+    builderStacksEl.addEventListener("click", (e) => {
+      const btn = e.target.closest(".chip-toggle");
+      if (!btn) return;
+      const key = btn.dataset.stack;
+      if (builderState.stacks.has(key)) builderState.stacks.delete(key);
+      else builderState.stacks.add(key);
+      renderBuilder();
+    });
+
+    document.getElementById("opt-team-copy").addEventListener("change", (e) => {
+      builderState.teamCopy = e.target.checked;
+      renderBuilder();
+    });
+    document.getElementById("opt-private-ref").addEventListener("change", (e) => {
+      builderState.privateRef = e.target.checked;
+      renderBuilder();
+    });
+    document.getElementById("opt-audit-ignore").addEventListener("change", (e) => {
+      builderState.auditIgnore = e.target.checked;
+      renderBuilder();
+    });
+    document.getElementById("opt-gitignore").addEventListener("change", (e) => {
+      builderState.gitignore = e.target.checked;
+      renderBuilder();
+    });
+
+    // -------------------------------------------------------------------------
+    // 04 // Searchable & Categorized Command Reference
+    // -------------------------------------------------------------------------
+    const COMMANDS = [
+      {
+        base: "skillctl setup",
+        args: ["--yes", "--library <path>", "--extra-global <dir>", "--extra-project <dir>"],
+        copy: "skillctl setup",
+        cat: "setup",
+        desc: "Configure library path, auto-detect installed agents (Claude Code, Antigravity, Windsurf, OpenCode, Gemini CLI), set <code>extraTargets</code>, and migrate existing skills.",
+        examples: [
+          { cmd: "skillctl setup", note: "Interactive first-time setup wizard" },
+          { cmd: "skillctl setup --yes --library ~/dotfiles/agent-skills", note: "Non-interactive bootstrap on a new laptop" }
+        ]
+      },
+      {
+        base: "skillctl status",
+        args: ["--json"],
+        copy: "skillctl status",
+        cat: "project",
+        desc: "Show library path, enabled global and extra targets, global token budget, project skill counts, worktree state, and Raycast bridge.",
+        examples: [
+          { cmd: "skillctl status", note: "Human-readable overview for current repo" },
+          { cmd: "skillctl status --json", note: "Machine-readable output for scripts" }
+        ]
+      },
+      {
+        base: "skillctl init",
+        args: [],
+        copy: "skillctl init",
+        cat: "project",
+        desc: "Scan project and monorepo workspaces (<code>pnpm-workspace.yaml</code>, <code>workspaces</code>), capture unmanaged local skills, suggest stack matches, and sync personal, shared, or mixed manifests.",
+        examples: [
+          { cmd: "skillctl init", note: "Detect stack and configure skills for current repo" }
+        ]
+      },
+      {
+        base: "skillctl add",
+        args: ["[skills...|@group]", "--link", "--copy", "--private-ref"],
+        copy: "skillctl add",
+        cat: "project",
+        desc: "Add skills or <code>@group</code> bundles to the current project as personal symlinks (<code>--link</code>), committed team copies (<code>--copy</code>), or opt-in private references (<code>--private-ref</code>).",
+        examples: [
+          { cmd: "skillctl add vitest @nuxt", note: "Link personal skills and a group bundle" },
+          { cmd: "skillctl add drizzle-migration --copy", note: "Commit a shared copy in .skillctl.json" },
+          { cmd: "skillctl add emil-design-eng --private-ref", note: "Add a reference-only private skill for licensed teammates" }
+        ]
+      },
+      {
+        base: "skillctl rm",
+        args: ["[skills...|@group]"],
+        copy: "skillctl rm",
+        cat: "project",
+        desc: "Remove skills or <code>@group</code> bundles from the current project manifest and clean their symlinks or copies.",
+        examples: [
+          { cmd: "skillctl rm vitest", note: "Remove one skill from the project" },
+          { cmd: "skillctl rm @nuxt", note: "Remove an entire @group bundle" }
+        ]
+      },
+      {
+        base: "skillctl sync",
+        args: ["--all", "--install-missing", "--from-packages", "--gitignore"],
+        copy: "skillctl sync",
+        cat: "project",
+        desc: "Rebuild symlinks and copies from any subdirectory, auto-install missing public skills from recorded sources, link <code>node_modules</code> bundled skills, and update git ignores.",
+        examples: [
+          { cmd: "skillctl sync --install-missing", note: "Restore links and fetch missing public skills" },
+          { cmd: "skillctl sync --all", note: "Re-sync every tracked project on this machine" },
+          { cmd: "skillctl sync --from-packages --gitignore", note: "Link node_modules skills and write fenced .gitignore block" }
+        ]
+      },
+      {
+        base: "skillctl prune",
+        args: ["--dry-run", "--json"],
+        copy: "skillctl prune --dry-run",
+        cat: "project",
+        desc: "Remove deleted project directories from <code>trackedProjects</code> and clear a stale Raycast active project reference.",
+        examples: [
+          { cmd: "skillctl prune --dry-run", note: "Preview deleted repos before pruning" },
+          { cmd: "skillctl prune", note: "Clean stale tracked projects" }
+        ]
+      },
+      {
+        base: "skillctl diff / promote",
+        args: ["[skill]"],
+        copy: "skillctl diff",
+        cat: "project",
+        desc: "Compare copied (<code>--copy</code>) project skills against your central library and push verified improvements back up to dotfiles.",
+        examples: [
+          { cmd: "skillctl diff", note: "Show file diffs for drifted copied skills" },
+          { cmd: "skillctl promote drizzle-migration", note: "Copy repo edits back into ~/dotfiles/agent-skills" }
+        ]
+      },
+      {
+        base: "skillctl list",
+        args: ["-p|--project", "--private", "--json"],
+        copy: "skillctl list -p",
+        cat: "library",
+        desc: "List library skills with status and <code>PRIVATE</code> badges, filter to private skills only, or pass <code>-p</code> to inspect active project and global skills.",
+        examples: [
+          { cmd: "skillctl list -p", note: "Verify all active skills in current repo" },
+          { cmd: "skillctl list --private", note: "Show only paid/private skills" }
+        ]
+      },
+      {
+        base: "skillctl new",
+        args: ["<name>", "--template <type>", "--with-scripts", "--with-references", "--with-assets"],
+        copy: "skillctl new my-skill --template workflow",
+        cat: "library",
+        desc: "Scaffold a new kebab-case skill with spec-valid YAML frontmatter (<code>basic|workflow|scripted|reference</code>), optional <code>scripts/</code>, <code>references/</code>, <code>assets/</code>, <code>--license</code>, <code>--compatibility</code>, and match rules.",
+        examples: [
+          { cmd: "skillctl new release-ops --template workflow --with-scripts", note: "Scaffold a procedural skill with an executable script dir" }
+        ]
+      },
+      {
+        base: "skillctl suggest",
+        args: ["--apply-rules", "--prompt", "--json"],
+        copy: "skillctl suggest",
+        cat: "library",
+        desc: "Analyze the current project for uncovered stack gaps, bloated <code>CLAUDE.md</code>/<code>AGENTS.md</code> sections, MCP servers without recipe skills, and missing <code>index.yaml</code> match rules.",
+        examples: [
+          { cmd: "skillctl suggest", note: "Audit current repo for skill gaps" },
+          { cmd: "skillctl suggest --apply-rules", note: "Write suggested match rules into index.yaml" },
+          { cmd: "skillctl suggest --prompt", note: "Print an extraction prompt for your coding agent" }
+        ]
+      },
+      {
+        base: "skillctl stats / unused",
+        args: ["--unused", "--json"],
+        copy: "skillctl stats",
+        cat: "library",
+        desc: "Show library usage analytics across tracked projects, surface unused skills, and recommend global promote or demote actions.",
+        examples: [
+          { cmd: "skillctl stats", note: "Usage summary + promote/demote suggestions" },
+          { cmd: "skillctl unused", note: "List library skills not used in any tracked repo" }
+        ]
+      },
+      {
+        base: "skillctl edit",
+        args: ["[skill]"],
+        copy: "skillctl edit",
+        cat: "library",
+        desc: "Open a skill’s <code>SKILL.md</code> in <code>$VISUAL</code> / <code>$EDITOR</code> (falls back to Notepad on Windows) and validate YAML frontmatter immediately on close.",
+        examples: [
+          { cmd: "skillctl edit vitest", note: "Edit vitest/SKILL.md and lint on save" }
+        ]
+      },
+      {
+        base: "skillctl search",
+        args: ["<query>"],
+        copy: "skillctl search nuxt",
+        cat: "library",
+        desc: "Search library skills by name, description, <code>@group</code>, or <code>index.yaml</code> match rules.",
+        examples: [
+          { cmd: "skillctl search migration", note: "Find matching skills across public and private libraries" }
+        ]
+      },
+      {
+        base: "skillctl info",
+        args: ["<skill>"],
+        copy: "skillctl info vitest",
+        cat: "library",
+        desc: "Inspect full metadata, body line/token size, bundled <code>scripts/</code>/<code>references/</code>/<code>assets/</code>, upstream commit SHA, match rules, and tracked project usage.",
+        examples: [
+          { cmd: "skillctl info vitest", note: "Inspect metadata, size, and repos using vitest" }
+        ]
+      },
+      {
+        base: "skillctl group",
+        args: ["list|add|rm"],
+        copy: "skillctl group list",
+        cat: "library",
+        desc: "Create and manage <code>@group</code> bundles in <code>index.yaml</code> usable anywhere skill names are accepted.",
+        examples: [
+          { cmd: "skillctl group add nuxt nuxt-api-development vitest", note: "Create or extend @nuxt bundle" },
+          { cmd: "skillctl group list", note: "List all configured @groups" }
+        ]
+      },
+      {
+        base: "skillctl library",
+        args: ["sync [--push]", "export-plugin"],
+        copy: "skillctl library sync",
+        cat: "library",
+        desc: "Pull (and optionally push) your git-backed dotfiles library and re-sync global/Raycast links, or export <code>.claude-plugin/marketplace.json</code> and <code>plugin.json</code> from your <code>@groups</code>.",
+        examples: [
+          { cmd: "skillctl library sync --push", note: "Rebase-pull, push dotfiles, and re-sync links" },
+          { cmd: "skillctl library export-plugin", note: "Generate Claude Code / Cursor plugin manifests" }
+        ]
+      },
+      {
+        base: "skillctl install",
+        args: ["<source>", "--list", "--plugin", "--group", "--private", "--token", "--allow-unsafe", "--save-ignore"],
+        copy: "skillctl install owner/repo --list",
+        cat: "library",
+        desc: "Import skills from GitHub (<code>owner/repo</code>, tree URLs), plugin repos, local folders, or tokenized npm installers (<code>@scope/pkg --token=...</code>) with automatic security auditing.",
+        examples: [
+          { cmd: "skillctl install owner/repo --list", note: "Preview available skills without installing" },
+          { cmd: "skillctl install owner/repo --group frontend", note: "Install and register under @frontend" },
+          { cmd: "skillctl install @scope/pack@latest --token=$TOKEN", note: "Install paid pack into private-skills/" }
+        ]
+      },
+      {
+        base: "skillctl update",
+        args: ["[skills...]", "--dry-run", "--token", "--allow-unsafe", "--save-ignore", "--json"],
+        copy: "skillctl update --dry-run",
+        cat: "library",
+        desc: "Re-pull installed skills from their recorded upstream source with file-level diffs, security audit gating, and commit SHA tracking.",
+        examples: [
+          { cmd: "skillctl update --dry-run", note: "Preview upstream file changes before applying" },
+          { cmd: "skillctl update", note: "Update all tracked upstream skills" }
+        ]
+      },
+      {
+        base: "skillctl private",
+        args: ["list|add|rm"],
+        copy: "skillctl private list",
+        cat: "security",
+        desc: "Manage private or licensed skills stored in git-ignored <code>~/dotfiles/private-skills/</code> (symlink-only; never copied into repos or exported).",
+        examples: [
+          { cmd: "skillctl private list", note: "List all private/licensed skills" },
+          { cmd: "skillctl private add ./local-pack", note: "Move a local skill into private-skills/" }
+        ]
+      },
+      {
+        base: "skillctl audit",
+        args: ["[skills...]", "-p", "--ignore", "--unignore", "--no-allowlist", "--verbose", "--ci", "--json"],
+        copy: "skillctl audit --project --ci",
+        cat: "security",
+        desc: "Scan library or project skills for prompt injection, hidden Unicode (Bidi/Tag smuggling), credential exfiltration, hardcoded secrets, and unsafe shell patterns, with per-skill <code>auditIgnore</code> allowlists.",
+        examples: [
+          { cmd: "skillctl audit", note: "Scan your entire central library" },
+          { cmd: "skillctl audit --project --ci", note: "Fail CI on critical issues in repo skills" },
+          { cmd: "skillctl audit --ignore", note: "Interactively allowlist verified false positives" },
+          { cmd: "skillctl audit --no-allowlist --verbose", note: "Full raw scan including suppressed and INFO items" }
+        ]
+      },
+      {
+        base: "skillctl doctor",
+        args: ["--all", "--fix", "--strict|--ci", "--json"],
+        copy: "skillctl doctor --fix",
+        cat: "security",
+        desc: "Audit current or all tracked projects for broken links, duplicates, copy drift, quality lints, combined context budgets, trigger collisions, and private-skill guardrails.",
+        examples: [
+          { cmd: "skillctl doctor --fix", note: "Repair broken links, duplicates, and drifted copies" },
+          { cmd: "skillctl doctor --all", note: "Audit every tracked project on this machine" },
+          { cmd: "skillctl doctor --strict", note: "Exit non-zero on warnings or copy drift in CI" }
+        ]
+      },
+      {
+        base: "skillctl global",
+        args: ["list|add|rm|sync"],
+        copy: "skillctl global list",
+        cat: "setup",
+        desc: "Manage always-on global skills in <code>~/.agents/skills</code> plus enabled Claude Code, Antigravity, and <code>extraTargets.global</code> directories.",
+        examples: [
+          { cmd: "skillctl global add find-skills grill-me", note: "Link lean skills globally" },
+          { cmd: "skillctl global sync", note: "Rebuild global symlinks across all enabled targets" }
+        ]
+      },
+      {
+        base: "skillctl raycast",
+        args: ["use|clear|add|rm|status", "hook <zsh|bash|fish>"],
+        copy: "skillctl raycast use",
+        cat: "integrations",
+        desc: "Switch the active project, pin cross-project skills in <code>~/.config/raycast/skills</code>, or emit a shell <code>chpwd</code> auto-switch hook (macOS).",
+        examples: [
+          { cmd: "skillctl raycast use", note: "Expose current project skills to Raycast" },
+          { cmd: 'eval "$(skillctl raycast hook zsh)"', note: "Auto-switch Raycast project on cd" }
+        ]
+      },
+      {
+        base: "skillctl hook",
+        args: ["install|uninstall|status"],
+        copy: "skillctl hook install",
+        cat: "integrations",
+        desc: "Install fenced git <code>post-checkout</code> and <code>post-merge</code> hooks that auto-run <code>skillctl sync</code> while preserving existing or Husky hooks.",
+        examples: [
+          { cmd: "skillctl hook install", note: "Enable automatic sync after checkout or merge" },
+          { cmd: "skillctl hook status", note: "Check installed git hooks in current repo" }
+        ]
+      },
+      {
+        base: "skillctl migrate",
+        args: [],
+        copy: "skillctl migrate",
+        cat: "setup",
+        desc: "Import existing skills from <code>~/.agents/skills</code>, <code>~/.claude/skills</code>, <code>~/.cursor/skills</code>, and <code>~/.codegpt/skills</code> into your central library.",
+        examples: [
+          { cmd: "skillctl migrate", note: "Scan legacy agent folders and import skills into dotfiles" }
+        ]
+      },
+      {
+        base: "skillctl upgrade",
+        args: ["--check", "--force", "--manager <npm|pnpm|bun>", "--json"],
+        copy: "skillctl upgrade --check",
+        cat: "setup",
+        desc: "Check npm for a newer version of <code>skillctl</code> and upgrade using your detected package manager.",
+        examples: [
+          { cmd: "skillctl upgrade --check", note: "Check if a newer skillctl release is available" },
+          { cmd: "skillctl upgrade --manager pnpm", note: "Upgrade globally using pnpm" }
+        ]
+      },
+      {
+        base: "skillctl completion",
+        args: ["<zsh|bash|fish|powershell>"],
+        copy: 'eval "$(skillctl completion zsh)"',
+        cat: "setup",
+        desc: "Print dynamic shell autocompletion scripts for subcommands, live library skill names, and <code>@groups</code>.",
+        examples: [
+          { cmd: 'eval "$(skillctl completion zsh)"', note: "Enable dynamic zsh completion" },
+          { cmd: "skillctl completion powershell | Out-String | Invoke-Expression", note: "Enable PowerShell completion on Windows" }
+        ]
+      }
+    ];
+
+    const cmdRowsEl = document.getElementById("cmd-rows");
+    const cmdFilterEl = document.getElementById("cmd-filter");
+    const cmdCountEl = document.getElementById("cmd-count");
+    const cmdCatsEl = document.getElementById("cmd-cats");
+
+    let activeCat = "all";
+    const openCmds = new Set();
+
+    function renderCommands() {
+      const needle = cmdFilterEl.value.trim().toLowerCase();
+      const filtered = COMMANDS.filter((item) => {
+        if (activeCat !== "all" && item.cat !== activeCat) return false;
+        if (!needle) return true;
+        const hay = `${item.base} ${item.args.join(" ")} ${item.desc}`.toLowerCase();
+        return hay.includes(needle);
+      });
+
+      cmdCountEl.textContent = `${filtered.length} COMMAND${filtered.length === 1 ? "" : "S"}`;
+
+      if (!filtered.length) {
+        cmdRowsEl.innerHTML = `<div class="cmd-empty">
+          <h3>No matching commands</h3>
+          <p>Nothing matched “${esc(cmdFilterEl.value.trim())}” in the current category. Try searching by flag like <code>--strict</code>, <code>--private</code>, or reset the filter.</p>
+          <button class="btn-ghost" type="button" id="cmd-reset">Reset filter</button>
+        </div>`;
+        return;
+      }
+
+      cmdRowsEl.innerHTML = filtered
+        .map((item) => {
+          const isOpen = openCmds.has(item.base);
+          const argsHtml = item.args
+            .map((a) => `<span class="cmd-arg">${esc(a)}</span>`)
+            .join("");
+          const exHtml = item.examples
+            .map(
+              (ex) => `<div class="cmd-ex-line">
+                <code><span class="ex-cmd">$ ${esc(ex.cmd)}</span><span class="ex-comment"># ${esc(ex.note)}</span></code>
+                <button class="copy-sm" type="button" data-copy="${esc(ex.cmd)}">Copy</button>
+              </div>`
+            )
+            .join("");
+
+          return `<div class="cmd-item" data-cmd="${esc(item.base)}"${isOpen ? " data-open" : ""}>
+            <div class="cmd-row">
+              <div class="cmd-sig">
+                <span class="cmd-base">${esc(item.base)}</span>${argsHtml}
+              </div>
+              <div class="cmd-desc-col">
+                <p class="cmd-desc">${item.desc}</p>
+              </div>
+              <div class="cmd-actions">
+                <button class="copy-sm" type="button" data-copy="${esc(item.copy)}" aria-label="Copy ${esc(item.copy)}">Copy</button>
+                <button
+                  class="cmd-expand-btn"
+                  type="button"
+                  data-toggle-cmd="${esc(item.base)}"
+                  aria-expanded="${String(isOpen)}"
+                  aria-label="Toggle examples for ${esc(item.base)}"
+                  title="Show usage examples"
+                ><span class="cmd-chev" aria-hidden="true">▾</span></button>
+              </div>
+            </div>
+            <div class="cmd-drawer">
+              <div class="cmd-drawer-inner">
+                <div class="cmd-ex-label">Examples</div>
+                <div class="cmd-ex-list">${exHtml}</div>
+              </div>
+            </div>
+          </div>`;
+        })
         .join("");
     }
-    filterInput.addEventListener("input", (e) => renderCommands(e.target.value));
+
+    cmdRowsEl.addEventListener("click", (e) => {
+      if (e.target.id === "cmd-reset") {
+        cmdFilterEl.value = "";
+        activeCat = "all";
+        cmdCatsEl.querySelectorAll(".seg-btn").forEach((b) =>
+          b.setAttribute("aria-pressed", String(b.dataset.cat === "all"))
+        );
+        renderCommands();
+        cmdFilterEl.focus();
+        return;
+      }
+      const toggleBtn = e.target.closest("[data-toggle-cmd]");
+      if (toggleBtn) {
+        const key = toggleBtn.getAttribute("data-toggle-cmd");
+        if (openCmds.has(key)) openCmds.delete(key);
+        else openCmds.add(key);
+        renderCommands();
+        return;
+      }
+      if (e.target.closest("button, a")) return;
+      if (window.getSelection?.().toString()) return;
+      const row = e.target.closest(".cmd-row");
+      const item = row?.closest(".cmd-item");
+      if (item) {
+        const key = item.getAttribute("data-cmd");
+        if (openCmds.has(key)) openCmds.delete(key);
+        else openCmds.add(key);
+        renderCommands();
+      }
+    });
+
+    cmdCatsEl.addEventListener("click", (e) => {
+      const btn = e.target.closest(".seg-btn");
+      if (!btn) return;
+      activeCat = btn.dataset.cat;
+      cmdCatsEl.querySelectorAll(".seg-btn").forEach((b) =>
+        b.setAttribute("aria-pressed", String(b === btn))
+      );
+      renderCommands();
+    });
+
+    cmdFilterEl.addEventListener("input", renderCommands);
+
+    // Keyboard shortcut: "/" focuses command filter; Escape clears it when focused
+    document.addEventListener("keydown", (e) => {
+      if (e.isComposing) return;
+      if (e.key === "/" && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        const tag = document.activeElement?.tagName;
+        if (tag !== "INPUT" && tag !== "TEXTAREA" && tag !== "SELECT") {
+          e.preventDefault();
+          cmdFilterEl.focus();
+          cmdFilterEl.scrollIntoView({ behavior: "smooth", block: "center" });
+        }
+      } else if (e.key === "Escape" && document.activeElement === cmdFilterEl) {
+        if (cmdFilterEl.value) {
+          cmdFilterEl.value = "";
+          renderCommands();
+        } else {
+          cmdFilterEl.blur();
+        }
+      }
+    });
+
     renderCommands();
 
-    // Live npm Download Telemetry (client-side via api.npmjs.org)
+    // -------------------------------------------------------------------------
+    // 06 // Live npm Download Telemetry (client-side via api.npmjs.org)
+    // -------------------------------------------------------------------------
     (() => {
       const PKG_NAME = "@rogreyroom/skillctl";
       const NPM_URL = `https://www.npmjs.com/package/${PKG_NAME}`;
@@ -1327,9 +4030,6 @@
       const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
       const numFmt = new Intl.NumberFormat("en-US");
 
-      const dlTabsContainer = document.querySelector(".dl-tabs");
-      const dlIndicator = dlTabsContainer.querySelector(".tab-indicator");
-      const dlTabs = [...dlTabsContainer.querySelectorAll(".cmd-tab")];
       const stageEl = document.getElementById("dl-stage");
       const readoutEl = document.getElementById("dl-readout");
       const heroDlEl = document.getElementById("hero-downloads");
@@ -1342,13 +4042,15 @@
       const peakEl = document.getElementById("dl-peak");
       const peakSubEl = document.getElementById("dl-peak-sub");
 
-      let activeChartTab = dlTabs.find((t) => t.hasAttribute("data-active")) || dlTabs[0];
-      let activeMode = activeChartTab.dataset.chart;
+      let activeMode = "cumulative";
       let telemetry = null;
+      let lastTouchTime = 0;
+      document.addEventListener("pointerup", (e) => {
+        if (e.pointerType === "touch") lastTouchTime = Date.now();
+      }, { passive: true });
 
-      function syncDlIndicator(el) {
-        dlIndicator.style.width = el.offsetWidth + "px";
-        dlIndicator.style.transform = `translateX(${el.offsetLeft}px)`;
+      function isRealMouseHover(e) {
+        return e.pointerType === "mouse" && Date.now() - lastTouchTime > 60;
       }
 
       function isoDateUtc(d) {
@@ -1390,7 +4092,7 @@
       }
 
       function chartDims() {
-        const w = Math.max(360, Math.min(880, Math.round((stageEl.clientWidth || 880) - 24)));
+        const w = Math.max(340, Math.min(880, Math.round((stageEl.clientWidth || 880) - 24)));
         const compact = w < 520;
         return {
           W: w,
@@ -1474,7 +4176,6 @@
           readout: `${fullDate(d.day)} · <b>${numFmt.format(d.downloads)} DOWNLOAD${d.downloads === 1 ? "" : "S"}</b>`
         }));
 
-        // Group backwards in 7-day buckets so the latest bar matches npmjs.com's 7-day figure
         const weeklyRev = [];
         for (let i = days.length; i > 0 && weeklyRev.length < 52; i -= 7) {
           const slice = days.slice(Math.max(0, i - 7), i);
@@ -1569,7 +4270,9 @@
 
         stageEl.querySelectorAll(".dl-hit").forEach((hit) => {
           const idx = Number(hit.dataset.idx);
-          hit.addEventListener("pointerenter", () => setActive(idx));
+          hit.addEventListener("pointerenter", (e) => {
+            if (isRealMouseHover(e)) setActive(idx);
+          });
           hit.addEventListener("click", () => setActive(idx));
         });
         setActive(defaultIdx);
@@ -1633,8 +4336,9 @@
         stageEl.innerHTML = `<svg class="dl-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="npm all-time cumulative downloads chart">
           <defs>
             <linearGradient id="dl-area-grad" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stop-color="#ff5500" stop-opacity="0.30" />
-              <stop offset="100%" stop-color="#ff5500" stop-opacity="0.02" />
+              <stop offset="0%" stop-color="#ff5500" stop-opacity="0.28" />
+              <stop offset="55%" stop-color="#ff5500" stop-opacity="0.09" />
+              <stop offset="100%" stop-color="#ff5500" stop-opacity="0.01" />
             </linearGradient>
           </defs>
           ${gridSvg}
@@ -1667,45 +4371,31 @@
 
         stageEl.querySelectorAll(".dl-hit").forEach((hit) => {
           const idx = Number(hit.dataset.idx);
-          hit.addEventListener("pointerenter", () => setActive(idx));
+          hit.addEventListener("pointerenter", (e) => {
+            if (isRealMouseHover(e)) setActive(idx);
+          });
           hit.addEventListener("click", () => setActive(idx));
         });
         setActive(defaultIdx);
       }
 
-      function showChart(mode) {
-        activeMode = mode;
-        dlTabs.forEach((t) => {
-          const on = t.dataset.chart === mode;
-          t.toggleAttribute("data-active", on);
-          t.setAttribute("aria-selected", String(on));
-          if (on) activeChartTab = t;
-        });
-        syncDlIndicator(activeChartTab);
-
+      function renderActiveChart() {
         if (!telemetry || !telemetry.days.length) return;
-        if (mode === "weekly") {
-          renderBarChart(telemetry.weekly);
-        } else if (mode === "daily") {
-          renderBarChart(telemetry.daily);
-        } else {
-          renderCumulativeChart(telemetry.cumulative);
-        }
+        if (activeMode === "weekly") renderBarChart(telemetry.weekly);
+        else if (activeMode === "daily") renderBarChart(telemetry.daily);
+        else renderCumulativeChart(telemetry.cumulative);
       }
 
-      let resizeTimer = null;
-      dlTabs.forEach((t) => t.addEventListener("click", () => showChart(t.dataset.chart)));
-      window.addEventListener("resize", () => {
-        syncDlIndicator(activeChartTab);
-        clearTimeout(resizeTimer);
-        resizeTimer = setTimeout(() => {
-          if (telemetry) showChart(activeMode);
-        }, 120);
+      const dlTabCtrl = initTablist(document.getElementById("dl-tabs"), (tab) => {
+        activeMode = tab.dataset.chart;
+        renderActiveChart();
       });
-      syncDlIndicator(activeChartTab);
-      requestAnimationFrame(() =>
-        requestAnimationFrame(() => dlTabsContainer.setAttribute("data-ready", ""))
-      );
+
+      let resizeTimer = null;
+      window.addEventListener("resize", () => {
+        clearTimeout(resizeTimer);
+        resizeTimer = setTimeout(renderActiveChart, 120);
+      });
 
       fetchAllDownloads()
         .then((days) => {
@@ -1723,8 +4413,8 @@
 
           heroDlEl.textContent = `${numFmt.format(telemetry.weekSum)} / 7D · ${numFmt.format(telemetry.total)} TOTAL ↓`;
 
-          // Show weekly by default once 4+ weeks exist; all-time cumulative curve for brand-new packages
-          showChart(telemetry.weekly.length >= 4 ? "weekly" : "cumulative");
+          const defaultMode = telemetry.weekly.length >= 4 ? "weekly" : "cumulative";
+          dlTabCtrl.selectBy((t) => t.dataset.chart === defaultMode, true);
         })
         .catch(() => {
           heroDlEl.textContent = "VIEW ON NPMJS.COM ↗";
