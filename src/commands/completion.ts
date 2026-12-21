@@ -10,7 +10,7 @@ import { sanitizeTerminalText } from "../ui.js";
 
 const SAFE_COMPLETION_TOKEN_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
-const TOP_LEVEL_COMMANDS = [
+export const TOP_LEVEL_COMMANDS = [
   "setup",
   "status",
   "init",
@@ -51,7 +51,7 @@ const TOP_LEVEL_COMMANDS = [
   "upgrade",
   "completion",
   "help",
-];
+] as const;
 
 function isSafeCompletionItem(value: string): boolean {
   return isSafeSkillSegment(value) && SAFE_COMPLETION_TOKEN_RE.test(value);

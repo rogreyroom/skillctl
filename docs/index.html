@@ -2360,8 +2360,8 @@
           </div>
           <div class="dl-stat">
             <div class="dl-stat-label">Automatic gates</div>
-            <div class="dl-stat-val">6 Commands</div>
-            <div class="dl-stat-sub">INSTALL · UPDATE · TRY · KEEP · EXTRACT · MIGRATE</div>
+            <div class="dl-stat-val">7 Commands</div>
+            <div class="dl-stat-sub">INSTALL · UPDATE · TRY · KEEP · PROMOTE · EXTRACT · MIGRATE</div>
           </div>
           <div class="dl-stat">
             <div class="dl-stat-label">Scanner caps</div>
@@ -2391,6 +2391,7 @@
               <span class="sec-gate-pill">skillctl update</span>
               <span class="sec-gate-pill">skillctl try</span>
               <span class="sec-gate-pill">skillctl try --keep</span>
+              <span class="sec-gate-pill">skillctl promote</span>
               <span class="sec-gate-pill">skillctl extract</span>
               <span class="sec-gate-pill">skillctl migrate</span>
             </div>
@@ -4665,12 +4666,12 @@ jobs:
       {
         code: "sensitive-credential-access",
         sev: "critical",
-        desc: "Direct references to private credential files (<code>~/.ssh/id_*</code> excluding <code>.pub</code>, <code>~/.aws/credentials</code>, <code>~/.gnupg/private-keys</code>, <code>~/.netrc</code>, <code>/etc/shadow</code>)."
+        desc: "Direct references to private credential files (<code>~/.ssh/id_*</code> excluding <code>.pub</code>, <code>~/.aws/credentials</code>, <code>~/.gnupg/private-keys</code>, <code>~/.netrc</code>, <code>~/.kube/config</code>, <code>~/.docker/config.json</code>, <code>/etc/shadow</code>)."
       },
       {
         code: "pipe-to-shell",
         sev: "critical",
-        desc: "Remote script piped directly into a shell (<code>curl ... | sh</code>, <code>wget ... | bash</code>, including multiline backslash continuations). Always inspect the printed snippet before overriding."
+        desc: "Remote script piped or substituted directly into a shell or interpreter (<code>curl ... | sh</code>, <code>wget ... | bash</code>, <code>sh &lt;(curl ...)</code>, <code>python</code>/<code>node</code>/<code>perl</code>/<code>ruby</code>, including multiline continuations). Always inspect the printed snippet before overriding."
       },
       {
         code: "encoded-shell-exec",
@@ -4685,7 +4686,7 @@ jobs:
       {
         code: "destructive-root-rm",
         sev: "critical",
-        desc: "Destructive root filesystem deletion (<code>rm -rf /</code>, <code>rm -fr /</code>, or <code>--no-preserve-root</code>)."
+        desc: "Destructive root or home-directory deletion (<code>rm -rf /</code>, <code>rm -fr ~</code>, <code>$HOME</code>, or <code>--no-preserve-root</code>)."
       },
       {
         code: "dangerous-dynamic-shell",
@@ -4701,7 +4702,7 @@ jobs:
       {
         code: "potential-credential-exfiltration",
         sev: "warn",
-        desc: "Sensitive target (<code>.env</code>, <code>~/.ssh</code>, <code>~/.aws</code>, <code>~/.npmrc</code>, API key env vars) within 5 lines of external network/upload calls (ignores localhost-only URLs)."
+        desc: "Sensitive target (<code>.env</code>, <code>~/.ssh</code>, <code>~/.aws</code>, <code>~/.npmrc</code>, API key env vars) within 15 lines in docs (50 lines in scripts) of external network/upload calls (ignores localhost-only URLs)."
       },
       {
         code: "obfuscated-script-exec",
@@ -4726,7 +4727,7 @@ jobs:
       {
         code: "large-file-truncated",
         sev: "warn",
-        desc: "File exceeded the 512 KB per-file scan cap; only the first 512 KB were scanned."
+        desc: "File exceeded the 512 KB per-file scan cap; only the first 512 KB and trailing 64 KB were scanned."
       },
       {
         code: "nul-byte-in-text-file",

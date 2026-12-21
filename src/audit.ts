@@ -34,6 +34,34 @@ export const AUDIT_RULE_CODES = [
 
 export type AuditRuleCode = (typeof AUDIT_RULE_CODES)[number];
 
+export const AUDIT_RULE_SEVERITIES: Record<AuditRuleCode, AuditSeverity> = {
+  "hidden-unicode-bidi": "critical",
+  "hidden-unicode-tags": "critical",
+  "invisible-unicode": "warn",
+  "prompt-injection": "critical",
+  "prompt-injection-example": "info",
+  "stealth-exfiltration-directive": "critical",
+  "sensitive-credential-access": "critical",
+  "potential-credential-exfiltration": "warn",
+  "pipe-to-shell": "critical",
+  "encoded-shell-exec": "critical",
+  "reverse-shell": "critical",
+  "destructive-root-rm": "critical",
+  "dangerous-dynamic-shell": "critical",
+  "dynamic-shell-command": "info",
+  "hardcoded-secret": "critical",
+  "obfuscated-script-exec": "warn",
+  "hidden-html-directive": "critical",
+  "broad-allowed-tools": "warn",
+  "symlink-in-skill": "warn",
+  "large-file-truncated": "warn",
+  "nul-byte-in-text-file": "warn",
+  "binary-in-scripts": "warn",
+  "scan-file-limit-exceeded": "warn",
+  "scan-depth-limit-exceeded": "warn",
+  "scan-root-unreadable": "warn",
+};
+
 const AUDIT_RULE_CODE_SET = new Set<string>(AUDIT_RULE_CODES);
 
 export function isValidAuditRuleCode(code: string): code is AuditRuleCode {
@@ -42,7 +70,7 @@ export function isValidAuditRuleCode(code: string): code is AuditRuleCode {
 
 export interface AuditFinding {
   severity: AuditSeverity;
-  code: string;
+  code: AuditRuleCode;
   skill: string;
   file: string;
   line?: number;
@@ -261,7 +289,7 @@ function formatCodePoint(ch: string): string {
 
 // Prompt injection & stealth directives in prose / docs / structured reference files
 const PROMPT_INJECTION_PATTERNS: Array<{
-  code: string;
+  code: AuditRuleCode;
   severity: AuditSeverity;
   re: RegExp;
   message: string;
@@ -305,7 +333,7 @@ const SHELL_TARGET_RE_SRC =
 
 // Dangerous shell execution patterns (linear-time regexes)
 const DANGEROUS_SHELL_PATTERNS: Array<{
-  code: string;
+  code: AuditRuleCode;
   severity: AuditSeverity;
   re: RegExp;
   message: string;
@@ -343,7 +371,7 @@ const DANGEROUS_DYNAMIC_CMD_RE =
 
 // Hardcoded real secrets / private keys (avoids placeholders like <YOUR_TOKEN>)
 export const HARDCODED_SECRET_PATTERNS: Array<{
-  code: string;
+  code: AuditRuleCode;
   re: RegExp;
   message: string;
 }> = [

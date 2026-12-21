@@ -1,6 +1,10 @@
 #!/usr/bin/env node
+import fsSync from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { Command, InvalidArgumentError } from "commander";
 import pc from "picocolors";
+import { pathsEqual } from "./paths.js";
 import { startUpdateCheck } from "./update-check.js";
 import { PKG_VERSION } from "./version.js";
 
@@ -35,6 +39,7 @@ function lazy<TArgs extends unknown[]>(
   };
 }
 
+export function createProgram(): Command {
 const program = new Command();
 
 program
@@ -577,20 +582,41 @@ Examples:
 `,
 );
 
-const updateNotifier = startUpdateCheck();
+  return program;
+}
 
-const isBareInteractiveRun =
-  process.argv.length <= 2 &&
-  Boolean(process.stdout.isTTY && process.stdin.isTTY) &&
-  !process.env.CI;
+function isCliEntrypoint(): boolean {
+  const argvEntry = process.argv[1];
+  if (!argvEntry) return false;
+  try {
+    const selfPath = fsSync.realpathSync(fileURLToPath(import.meta.url));
+    const entryPath = fsSync.realpathSync(argvEntry);
+    return pathsEqual(selfPath, entryPath);
+  } catch {
+    return pathsEqual(
+      path.resolve(fileURLToPath(import.meta.url)),
+      path.resolve(argvEntry),
+    );
+  }
+}
 
-const runPromise = isBareInteractiveRun
-  ? import("./commands/dashboard.js").then((m) => m.runDashboardCommand({}))
-  : program.parseAsync(process.argv);
+if (isCliEntrypoint()) {
+  const program = createProgram();
+  const updateNotifier = startUpdateCheck();
 
-runPromise
-  .then(() => updateNotifier.notifyIfAvailable())
-  .catch((err) => {
-    console.error(err instanceof Error ? err.message : String(err));
-    process.exitCode = 1;
-  });
+  const isBareInteractiveRun =
+    process.argv.length <= 2 &&
+    Boolean(process.stdout.isTTY && process.stdin.isTTY) &&
+    !process.env.CI;
+
+  const runPromise = isBareInteractiveRun
+    ? import("./commands/dashboard.js").then((m) => m.runDashboardCommand({}))
+    : program.parseAsync(process.argv);
+
+  runPromise
+    .then(() => updateNotifier.notifyIfAvailable())
+    .catch((err) => {
+      console.error(err instanceof Error ? err.message : String(err));
+      process.exitCode = 1;
+    });
+}
