@@ -1493,6 +1493,17 @@
     .target-mode.is-accent { color: var(--orange); }
 
     /* 05 // Security & Audit Transparency */
+    .sec-stats {
+      margin-bottom: 18px;
+      border-bottom: 1px solid var(--line);
+    }
+    .sec-stats .dl-stat-sub {
+      white-space: normal;
+      overflow: visible;
+      text-overflow: clip;
+      line-height: 1.45;
+      overflow-wrap: anywhere;
+    }
     .sec-split {
       display: grid;
       grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
@@ -2344,7 +2355,7 @@
           your library or project, and prints the exact offending line whenever it blocks.
         </p>
 
-        <div class="dl-stats" style="margin-bottom: 18px; border-bottom: 1px solid var(--line);" aria-label="Security scanner properties">
+        <div class="dl-stats sec-stats" aria-label="Security scanner properties">
           <div class="dl-stat">
             <div class="dl-stat-label">Execution model</div>
             <div class="dl-stat-val">100% Local</div>
