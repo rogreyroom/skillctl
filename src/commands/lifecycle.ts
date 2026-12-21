@@ -19,6 +19,7 @@ import {
   loadLibraryIndex,
   MAX_SKILL_NAME_LENGTH,
   saveLibraryIndex,
+  skipLeadingPreamble,
 } from "../library.js";
 import {
   pathExists,
@@ -206,6 +207,11 @@ export async function runUninstallSkillCommand(
     const hasActiveMetadata = Boolean(
       skillMeta?.source ||
         skillMeta?.private ||
+        skillMeta?.pinned ||
+        skillMeta?.commit ||
+        skillMeta?.defaultMode ||
+        (skillMeta?.auditIgnore && skillMeta.auditIgnore.length > 0) ||
+        (skillMeta?.doctorIgnore && skillMeta.doctorIgnore.length > 0) ||
         index.global.includes(name) ||
         config.raycast.pinned.includes(name) ||
         Object.values(index.groups ?? {}).some(
@@ -523,36 +529,42 @@ function formatYamlSkillName(name: string): string {
  * and body text.
  */
 function updateFrontmatterSkillName(content: string, newName: string): string {
+  const yamlVal = formatYamlSkillName(newName);
+  const preamble = skipLeadingPreamble(content);
   const hasBom = content.startsWith("\uFEFF");
   const raw = hasBom ? content.slice(1) : content;
-  const eol = raw.includes("\r\n") ? "\r\n" : "\n";
-  const yamlVal = formatYamlSkillName(newName);
 
-  // Skip leading whitespace and HTML comments before opening `---`
-  const prefixMatch = raw.match(/^(?:[\s]*(?:<!--[\s\S]*?-->[\s]*)*)/);
-  const prefix = prefixMatch?.[0] ?? "";
-  const rest = raw.slice(prefix.length);
+  if (preamble.error) {
+    const fallbackEol = raw.includes("\r\n") ? "\r\n" : "\n";
+    return `${hasBom ? "\uFEFF" : ""}---${fallbackEol}name: ${yamlVal}${fallbackEol}---${fallbackEol}${fallbackEol}${raw}`;
+  }
+
+  const prefix = content.slice(0, preamble.offset);
+  const rest = content.slice(preamble.offset);
 
   // Support both empty frontmatter (`---\n---`) and `---` or `...` closing delimiters
   const fmMatch = rest.match(
     /^---[ \t]*\r?\n(?:([\s\S]*?)\r?\n)?(---|\.\.\.)(?=[ \t]*(?:\r?\n|$))/,
   );
   if (!fmMatch) {
-    return `${hasBom ? "\uFEFF" : ""}---${eol}name: ${yamlVal}${eol}---${eol}${eol}${raw}`;
+    const fallbackEol = raw.includes("\r\n") ? "\r\n" : "\n";
+    return `${hasBom ? "\uFEFF" : ""}---${fallbackEol}name: ${yamlVal}${fallbackEol}---${fallbackEol}${fallbackEol}${raw}`;
   }
 
+  // Detect EOL from the frontmatter block itself so a stray CRLF in the body doesn't convert LF frontmatter
+  const eol = fmMatch[0].includes("\r\n") ? "\r\n" : "\n";
   const fmBody = fmMatch[1];
   const closer = fmMatch[2]!;
   const afterFm = rest.slice(fmMatch[0].length);
 
   if (fmBody === undefined || fmBody === "") {
-    return `${hasBom ? "\uFEFF" : ""}${prefix}---${eol}name: ${yamlVal}${eol}${closer}${afterFm}`;
+    return `${prefix}---${eol}name: ${yamlVal}${eol}${closer}${afterFm}`;
   }
 
   const fmLines = fmBody.split(/\r?\n/);
   const nameLineIdx = fmLines.findIndex((line) => /^name[ \t]*:/.test(line));
   if (nameLineIdx === -1) {
-    return `${hasBom ? "\uFEFF" : ""}${prefix}---${eol}name: ${yamlVal}${eol}${fmBody}${eol}${closer}${afterFm}`;
+    return `${prefix}---${eol}name: ${yamlVal}${eol}${fmBody}${eol}${closer}${afterFm}`;
   }
 
   const origLine = fmLines[nameLineIdx]!;
@@ -611,7 +623,7 @@ function updateFrontmatterSkillName(content: string, newName: string): string {
     ...fmLines.slice(endIdx),
   ];
 
-  return `${hasBom ? "\uFEFF" : ""}${prefix}---${eol}${nextFmLines.join(eol)}${eol}${closer}${afterFm}`;
+  return `${prefix}---${eol}${nextFmLines.join(eol)}${eol}${closer}${afterFm}`;
 }
 
 async function renameDirSafe(

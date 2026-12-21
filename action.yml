@@ -7,7 +7,7 @@ branding:
 
 inputs:
   version:
-    description: "npm version or dist-tag of @rogreyroom/skillctl to run (e.g. latest, 0.12.1)"
+    description: "npm version or dist-tag of @rogreyroom/skillctl to run (e.g. latest, 0.13.0)"
     required: false
     default: "latest"
   node-version:

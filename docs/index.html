@@ -3407,7 +3407,7 @@ eval "$(skillctl raycast hook zsh)"`,
             note: "Stages the skill in an isolated temp workspace (with evals.yaml stripped) and runs live assertions via your local CLI."
           },
           {
-            cmd: "skillctl doctor --ci && skillctl audit --project --ci --no-allowlist",
+            cmd: "skillctl doctor --ci --no-allowlist && skillctl audit --project --ci --no-allowlist",
             note: "Same stateless check run automatically by uses: rogreyroom/skillctl@main on every pull request."
           }
         ],

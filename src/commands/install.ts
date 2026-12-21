@@ -530,6 +530,7 @@ export async function runInstallCommand(
                 skippedPrivateShadow: [],
                 blocked: [],
                 auditWarnings: [],
+                frontmatterWarnings: [],
                 notFound,
               },
               null,
@@ -926,9 +927,7 @@ export async function runInstallCommand(
               findings: b.reasons,
             })),
             auditWarnings,
-            ...(frontmatterHints.length > 0
-              ? { frontmatterWarnings: frontmatterHints.sort() }
-              : {}),
+            frontmatterWarnings: frontmatterHints.sort(),
             notFound,
           },
           null,

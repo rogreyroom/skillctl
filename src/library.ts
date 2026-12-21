@@ -375,7 +375,7 @@ export async function saveLibraryIndex(
   );
 }
 
-function skipLeadingPreamble(content: string): {
+export function skipLeadingPreamble(content: string): {
   offset: number;
   error?: string;
 } {

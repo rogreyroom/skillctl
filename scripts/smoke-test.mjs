@@ -130,7 +130,7 @@ try {
 
   // 4. Verify --help renders expected subcommands
   const helpOut = runCli(["--help"]);
-  for (const cmd of ["setup", "init", "sync", "doctor", "raycast"]) {
+  for (const cmd of ["setup", "init", "sync", "doctor", "raycast", "uninstall", "rename"]) {
     if (!helpOut.includes(cmd)) {
       throw new Error(`Expected "${cmd}" in --help output`);
     }

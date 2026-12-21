@@ -5,6 +5,27 @@ All notable changes to `skillctl` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.13.0] - 2026-12-21
+
+### Added
+- **Library lifecycle commands (`skillctl uninstall` / `skillctl library rm` and `skillctl rename`)**:
+  - `skillctl uninstall [skills...]` (alias `skillctl library rm`): removes skills from public/private libraries with TTY confirmation / `--yes` guardrail, exact-case directory/symlink safety checks (protects regular files and case-insensitive FS metadata), cleans `index.yaml`, `@groups`, global targets, and Raycast pins, and warns about tracked project references while leaving committed `--copy` files untouched.
+  - `skillctl rename <old> <new>`: renames library skill folders and column-0 `SKILL.md` frontmatter `name` (preserving BOM, leading HTML comments, frontmatter EOL, inline comments, nested `metadata.name`, empty/`...` frontmatter, multiline scalars, and quoting YAML-coercible names like `123`/`true`), updates `index.yaml`, `@groups`, global targets, Raycast pins, and tracked projects, preserves drifted `--copy` user edits, supports safe case-only renames with rollback, and restricts shell completions to arg 1.
+- **`doctor --fix` for non-executable scripts & unquoted description colons**:
+  - Auto-fixes `script-not-executable` on POSIX via `O_NOFOLLOW` + `fh.chmod` (respecting existing read bits and refusing symlinked skill/scripts dirs; skipped on Windows).
+  - Auto-fixes unambiguous single-line unquoted `: ` in `description:` (`invalid-frontmatter`) while rejecting comments, YAML indicator prefixes, and multiline values; `install` now prints frontmatter YAML hints and always returns `frontmatterWarnings` in `--json`.
+- **Per-skill `doctorIgnore` allowlist & `doctor --no-allowlist`**:
+  - Supports suppressing exact doctor warning codes in `index.yaml` (no wildcards or error codes; normalized in `loadLibraryIndex` and validated in `docs/schemas/index.schema.json`).
+  - Exposes `allowlistApplied` and `ignoredCount` in `doctor --json` and text summaries; `action.yml` now passes `--no-allowlist` to `skillctl doctor` as well as `skillctl audit`.
+- **Contract consistency test suite (`test/consistency.test.ts`)** — introspects live Commander AST via exported `createProgram()`, enforces bidirectional parity across `AUDIT_RULE_CODES`/`AUDIT_RULE_SEVERITIES`, `DOCTOR_IGNORE_CODES`, `docs/schemas/*.json`, all 4 shell completions (`zsh`, `bash`, `fish`, `powershell`), `docs/index.html`, `README.md`, `skills/skillctl/SKILL.md`, and all bundled skills under `skills/`.
+
+### Changed
+- **Modularized `src/commands/install.ts`** into focused modules (`src/install/sources.ts`, `src/install/sandbox.ts`, `src/commands/install.ts`, `src/commands/update.ts`) with zero behavior changes and backward-compatible re-exports.
+- **Pruned dangling symlinks** in `syncGlobal` and `syncRaycast` when library skills disappear.
+
+### Fixed
+- **Stale docs & Fish completion edge cases** — fixed stale audit rule descriptions and automatic gate count (`6` → `7 Commands` incl. `promote`) in `docs/index.html` and `README.md`, synced Recipe 09 with `doctor --ci --no-allowlist`, fixed Fish completion so `hook uninstall` no longer completes library skills, and added `uninstall`/`rename` checks to `scripts/smoke-test.mjs`.
+
 ## [0.12.2] - 2026-12-21
 
 ### Security & Hardening
