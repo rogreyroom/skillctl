@@ -262,12 +262,67 @@ export interface ParsedGitSource {
   repoUrl: string;
   branch?: string;
   subpath?: string;
+  /** Extracted skill name when source is a skills.sh/<owner>/<repo>/<skill> URL. */
+  skillHint?: string;
+  /** Canonical source identifier (e.g. owner/repo) for index/manifest recording. */
+  canonicalSource?: string;
 }
 
 const GITHUB_OWNER_REPO_SHORTHAND_RE =
   /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?\/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}$/;
 
+export function formatInvalidSourceHint(
+  source: string,
+  command: "install" | "try",
+  skillArgs?: string[],
+): string {
+  const cleanSource = sanitizeTerminalText(source);
+  if (/^https?:\/\/(?:www\.)?skills\.sh(?:\/|$)/i.test(source.trim())) {
+    const repoLikeSkill = skillArgs
+      ?.flatMap((s) => s.split(","))
+      .map((s) => s.trim())
+      .find((s) => GITHUB_OWNER_REPO_SHORTHAND_RE.test(s));
+    if (repoLikeSkill) {
+      return `"${cleanSource}" is the skills.sh registry, not a git repository. Pass the GitHub repository as <source> instead:\n  skillctl ${command} ${sanitizeTerminalText(repoLikeSkill)}`;
+    }
+    return `"${cleanSource}" is the skills.sh registry, not a git repository.\n  Pass <owner/repo> (e.g. \`skillctl ${command} owner/repo --skill <name>\`), a full skill URL (\`https://skills.sh/<owner>/<repo>/<skill>\`), or search interactively with \`skillctl find <query> --${command}\`.`;
+  }
+  return command === "install"
+    ? `Source "${cleanSource}" is neither an existing local path, npm package (@scope/pkg or npm:<pkg>), nor a valid git URL / owner/repo.`
+    : `Source "${cleanSource}" is neither an existing local path nor a valid GitHub/git source (expected <owner/repo>, git URL, or https://skills.sh/<owner>/<repo>/<skill>).`;
+}
+
 export function parseGitSource(source: string): ParsedGitSource | null {
+  // skills.sh skill page URL: https://skills.sh/<owner>/<repo>[/<skill>]
+  const skillsShMatch = source.match(
+    /^https?:\/\/(?:www\.)?skills\.sh\/([A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?\/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99})(?:\/([^/\s?#]+))?\/?(?:[?#].*)?$/i,
+  );
+  if (skillsShMatch) {
+    const [, ownerRepo, rawSkill] = skillsShMatch;
+    const [, repo] = ownerRepo!.split("/");
+    if (!repo || repo === "." || repo === "..") return null;
+    let skillHint: string | undefined;
+    if (rawSkill) {
+      try {
+        const decoded = decodeURIComponent(rawSkill).trim();
+        if (isSafeSkillSegment(decoded)) {
+          skillHint = decoded;
+        }
+      } catch {
+        // ignore malformed percent-encoding
+      }
+    }
+    return {
+      repoUrl: `https://github.com/${ownerRepo}.git`,
+      canonicalSource: ownerRepo,
+      ...(skillHint ? { skillHint } : {}),
+    };
+  }
+  // Bare https://skills.sh or non-repo skills.sh page is not a cloneable git repository
+  if (/^https?:\/\/(?:www\.)?skills\.sh(?:\/|$)/i.test(source.trim())) {
+    return null;
+  }
+
   // GitHub browser tree URL: https://github.com/owner/repo/tree/<branch>/<subpath...>
   const treeMatch = source.match(
     /^https?:\/\/github\.com\/([A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?\/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99})\/tree\/([^/\s]+)(?:\/(.+))?$/,
@@ -521,6 +576,8 @@ export async function runInstallCommand(
   let repoRootForGit = searchRoot;
   let tempDir: string | null = null;
   let npmPkgSpec: string | null = null;
+  let parsedSkillHint: string | undefined;
+  let parsedCanonicalSource: string | undefined;
 
   try {
     let isLocal = false;
@@ -586,13 +643,13 @@ export async function runInstallCommand(
         const parsed = parseGitSource(source);
         if (!parsed) {
           console.error(
-            pc.red(
-              `Source "${source}" is neither an existing local path, npm package (@scope/pkg or npm:<pkg>), nor a valid git URL / owner/repo.`,
-            ),
+            pc.red(formatInvalidSourceHint(source, "install", options.skill)),
           );
           process.exitCode = 1;
           return;
         }
+        parsedSkillHint = parsed.skillHint;
+        parsedCanonicalSource = parsed.canonicalSource;
         tempDir = await fs.mkdtemp(
           path.join(os.tmpdir(), "skillctl-install-"),
         );
@@ -726,10 +783,16 @@ export async function runInstallCommand(
 
     let selected = inspected;
 
-    // Filter by --skill flag(s)
-    if (options.skill && options.skill.length > 0) {
+    // Filter by --skill flag(s) (or skill segment extracted from skills.sh/<owner>/<repo>/<skill>)
+    const effectiveSkillFilter =
+      options.skill && options.skill.length > 0
+        ? options.skill
+        : parsedSkillHint
+          ? [parsedSkillHint]
+          : [];
+    if (effectiveSkillFilter.length > 0) {
       const wanted = new Set(
-        options.skill
+        effectiveSkillFilter
           .flatMap((s) => s.split(","))
           .map((s) => s.trim())
           .filter(Boolean),
@@ -740,9 +803,17 @@ export async function runInstallCommand(
       if (notFound.length > 0 && !options.json) {
         console.log(
           pc.yellow(
-            `Requested skill(s) not found in source: ${notFound.join(", ")}`,
+            `Requested skill(s) not found in source: ${notFound.map(sanitizeTerminalText).join(", ")}`,
           ),
         );
+        if (notFound.some((n) => n.includes("/"))) {
+          console.log(
+            pc.dim(
+              "  Hint: --skill expects a skill name (not owner/repo). Available in this source: " +
+                inspected.map((i) => sanitizeTerminalText(i.name)).join(", "),
+            ),
+          );
+        }
       }
     }
 
@@ -1021,7 +1092,7 @@ export async function runInstallCommand(
         ? `npm:${npmPkgSpec}`
         : isLocal
           ? path.resolve(source)
-          : source;
+          : parsedCanonicalSource ?? source;
       for (const skillName of installed) {
         const extraIgnores = overriddenAuditCodes.get(skillName);
         const mergedAuditIgnore = extraIgnores

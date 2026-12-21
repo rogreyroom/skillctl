@@ -164,6 +164,9 @@ program
   .option("-r, --remote", "Search the public skills.sh registry instead of your local library")
   .option("--limit <n>", "Maximum remote results (1-50)", (val: string) => Number.parseInt(val, 10))
   .option("--owner <owner>", "Filter remote results by GitHub owner")
+  .option("--install", "With --remote, interactively pick a result to install into your library")
+  .option("--try", "With --remote, interactively pick a result to try temporarily in this project")
+  .option("--dir <path>", "Target project directory (with --remote --try)")
   .option("--json", "Output machine-readable JSON")
   .action(lazy(() => import("./commands/library.js").then((m) => m.runSearchCommand)));
 
@@ -173,6 +176,8 @@ program
   .option("--limit <n>", "Maximum results to show (1-50)", (val: string) => Number.parseInt(val, 10))
   .option("--owner <owner>", "Filter results by GitHub owner")
   .option("--install", "Interactively pick a result to install into your library")
+  .option("--try", "Interactively pick a result to try temporarily in this project")
+  .option("--dir <path>", "Target project directory (with --try)")
   .option("--json", "Output machine-readable JSON")
   .action(lazy(() => import("./commands/find.js").then((m) => m.runFindCommand)));
 

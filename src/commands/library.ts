@@ -295,12 +295,23 @@ export async function runNewSkillCommand(
 
 export async function runSearchCommand(
   query: string,
-  options: { remote?: boolean; limit?: number; owner?: string; json?: boolean } = {},
+  options: {
+    remote?: boolean;
+    limit?: number;
+    owner?: string;
+    install?: boolean;
+    try?: boolean;
+    dir?: string;
+    json?: boolean;
+  } = {},
 ): Promise<void> {
   if (options.remote) {
     await runFindCommand(query, {
       limit: options.limit,
       owner: options.owner,
+      install: options.install,
+      try: options.try,
+      dir: options.dir,
       json: options.json,
     });
     return;

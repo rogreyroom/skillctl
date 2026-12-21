@@ -2,6 +2,7 @@ import * as p from "@clack/prompts";
 import pc from "picocolors";
 import { badge, formatSkillRow, icons, sanitizeTerminalText, sectionHeader } from "../ui.js";
 import { runInstallCommand } from "./install.js";
+import { runTryCommand } from "./try.js";
 
 export interface RemoteSkillResult {
   id: string;
@@ -16,6 +17,8 @@ export interface FindCommandOptions {
   limit?: number;
   owner?: string;
   install?: boolean;
+  try?: boolean;
+  dir?: string;
   json?: boolean;
   fetchImpl?: typeof fetch;
 }
@@ -168,6 +171,11 @@ export async function runFindCommand(
     process.exitCode = 1;
     return;
   }
+  if (options.install && options.try) {
+    console.error(pc.red("Cannot combine --install with --try. Pick one."));
+    process.exitCode = 1;
+    return;
+  }
 
   let searchResult: { results: RemoteSkillResult[]; registry: string };
   try {
@@ -192,13 +200,19 @@ export async function runFindCommand(
           query: cleaned,
           registry,
           count: results.length,
-          results: results.map((r) => ({
-            ...r,
-            installCommand:
-              r.isGitHubRepo && SAFE_REMOTE_SKILL_RE.test(r.name)
+          results: results.map((r) => {
+            const safeInstallable =
+              r.isGitHubRepo && SAFE_REMOTE_SKILL_RE.test(r.name);
+            return {
+              ...r,
+              installCommand: safeInstallable
                 ? `skillctl install ${r.source} --skill ${r.name}`
                 : null,
-          })),
+              tryCommand: safeInstallable
+                ? `skillctl try ${r.source} --skill ${r.name}`
+                : null,
+            };
+          }),
         },
         null,
         2,
@@ -233,10 +247,8 @@ export async function runFindCommand(
     if (r.installs > 0) {
       badges.push(badge(`${formatInstallCount(r.installs)} installs`, "dim"));
     }
-    const safeInstallable = r.isGitHubRepo && SAFE_REMOTE_SKILL_RE.test(r.name);
-    const hint = safeInstallable
-      ? `${r.source}  →  skillctl install ${r.source} --skill ${r.name}`
-      : `${r.source}  (${r.url})`;
+    // Keep the row concise so repository names are never awkwardly truncated
+    const hint = r.isGitHubRepo ? r.source : `${r.source} (${r.url})`;
     console.log(
       formatSkillRow({
         name: r.name,
@@ -247,10 +259,12 @@ export async function runFindCommand(
     );
   }
 
-  if (options.install) {
-    const installable = results.filter(
-      (r) => r.isGitHubRepo && SAFE_REMOTE_SKILL_RE.test(r.name),
-    );
+  const installable = results.filter(
+    (r) => r.isGitHubRepo && SAFE_REMOTE_SKILL_RE.test(r.name),
+  );
+
+  if (options.install || options.try) {
+    const modeLabel = options.try ? "try" : "install";
     if (installable.length === 0) {
       console.log(
         `\n  ${pc.yellow("No directly installable GitHub skills in these results.")}\n`,
@@ -260,7 +274,7 @@ export async function runFindCommand(
     if (!process.stdout.isTTY || !process.stdin.isTTY) {
       console.error(
         pc.red(
-          "\nInteractive --install requires a TTY. Run `skillctl install <owner/repo> --skill <name>` directly.",
+          `\nInteractive --${modeLabel} requires a TTY. Run \`skillctl ${modeLabel} <owner/repo> --skill <name>\` directly.`,
         ),
       );
       process.exitCode = 1;
@@ -269,7 +283,9 @@ export async function runFindCommand(
 
     console.log("");
     const chosen = await p.select({
-      message: "Select a remote skill to install (scanned by skillctl audit):",
+      message: options.try
+        ? "Select a remote skill to try temporarily in this project (scanned by skillctl audit):"
+        : "Select a remote skill to install into your library (scanned by skillctl audit):",
       options: installable.map((r) => ({
         value: `${r.source}\0${r.name}`,
         label: `${sanitizeTerminalText(r.name)} ${pc.dim(`(${sanitizeTerminalText(r.source)})`)}`,
@@ -282,11 +298,34 @@ export async function runFindCommand(
     }
     const [src, skillName] = String(chosen).split("\0") as [string, string];
     // Pass full HTTPS GitHub URL so a matching local `owner/repo` directory cannot shadow remote install
-    await runInstallCommand(`https://github.com/${src}.git`, { skill: [skillName] });
+    if (options.try) {
+      await runTryCommand(`https://github.com/${src}.git`, {
+        skill: [skillName],
+        dir: options.dir,
+      });
+    } else {
+      await runInstallCommand(`https://github.com/${src}.git`, {
+        skill: [skillName],
+      });
+    }
     return;
   }
 
-  console.log(
-    `\n  ${icons.arrow} ${pc.dim("Tip: run `skillctl try <owner/repo> --skill <name>` to test in this project without adding to your dotfiles, or `skillctl install <owner/repo> --skill <name>`.")}\n`,
-  );
+  const top = installable[0];
+  if (top) {
+    console.log("");
+    console.log(
+      `  ${icons.arrow} ${pc.dim("Try in this project:")}  ${pc.cyan(`skillctl try ${top.source} --skill ${top.name}`)}`,
+    );
+    console.log(
+      `  ${icons.arrow} ${pc.dim("Install to library:")}  ${pc.cyan(`skillctl install ${top.source} --skill ${top.name}`)}`,
+    );
+    console.log(
+      `  ${icons.arrow} ${pc.dim("Interactive picker:")}  ${pc.dim(`skillctl find ${sanitizeTerminalText(cleaned)} --try`)} ${pc.dim("or")} ${pc.dim(`--install`)}\n`,
+    );
+  } else {
+    console.log(
+      `\n  ${icons.arrow} ${pc.dim("Tip: run `skillctl try <owner/repo> --skill <name>` or `skillctl install <owner/repo> --skill <name>`.")}\n`,
+    );
+  }
 }

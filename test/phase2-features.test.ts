@@ -13,7 +13,9 @@ import { runEvalCommand, runEvalInitCommand } from "../src/commands/eval.js";
 import { parseMarkdownSections, runExtractCommand } from "../src/commands/extract.js";
 import { runFindCommand, searchRemoteSkills } from "../src/commands/find.js";
 import {
+  formatInvalidSourceHint,
   isValidGitRef,
+  parseGitSource,
   runInstallCommand,
   runMigrateCommand,
   runPinCommand,
@@ -755,6 +757,23 @@ describe("Phase 2 features: find, try, pinning/lockfile, evals, extract, AGENTS/
       expect(findJson.results[1].installCommand).toBe(
         "skillctl install org/repo --skill ok-skill",
       );
+      expect(findJson.results[1].tryCommand).toBe(
+        "skillctl try org/repo --skill ok-skill",
+      );
+
+      // skills.sh URL parsing + helpful error for bare https://skills.sh
+      expect(parseGitSource("https://skills.sh")).toBeNull();
+      expect(parseGitSource("https://skills.sh/")).toBeNull();
+      expect(
+        parseGitSource("https://skills.sh/tailscale/tailscale-skill/tailscale"),
+      ).toEqual({
+        repoUrl: "https://github.com/tailscale/tailscale-skill.git",
+        canonicalSource: "tailscale/tailscale-skill",
+        skillHint: "tailscale",
+      });
+      expect(
+        formatInvalidSourceHint("https://skills.sh", "try", ["tailscale/tailscale-skill"]),
+      ).toContain("skillctl try tailscale/tailscale-skill");
 
       // 5. `eval` rejects non-integer version & strips evals.yaml from staged workspace
       const evalSkillDir = await writeSkill(libraryPath, "eval-strip", "eval-strip");

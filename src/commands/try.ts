@@ -38,6 +38,7 @@ import {
 import { badge, icons, sanitizeTerminalText, sectionHeader } from "../ui.js";
 import {
   findSkillDirsRecursive,
+  formatInvalidSourceHint,
   parseGitSource,
 } from "./install.js";
 
@@ -257,6 +258,8 @@ export async function runTryCommand(
   let searchRoot = path.resolve(source);
   let cloneTempDir: string | null = null;
   let isLocal = false;
+  let parsedSkillHint: string | undefined;
+  let parsedCanonicalSource: string | undefined;
 
   try {
     try {
@@ -270,13 +273,13 @@ export async function runTryCommand(
       const parsed = parseGitSource(source);
       if (!parsed) {
         console.error(
-          pc.red(
-            `Source "${sanitizeTerminalText(source)}" is neither an existing local path nor a valid GitHub/git source.`,
-          ),
+          pc.red(formatInvalidSourceHint(source, "try", options.skill)),
         );
         process.exitCode = 1;
         return;
       }
+      parsedSkillHint = parsed.skillHint;
+      parsedCanonicalSource = parsed.canonicalSource;
       cloneTempDir = await fs.mkdtemp(path.join(os.tmpdir(), "skillctl-try-"));
       if (!options.json) {
         console.log(
@@ -340,9 +343,15 @@ export async function runTryCommand(
     }
 
     let selected = inspected;
-    if (options.skill && options.skill.length > 0) {
+    const effectiveSkillFilter =
+      options.skill && options.skill.length > 0
+        ? options.skill
+        : parsedSkillHint
+          ? [parsedSkillHint]
+          : [];
+    if (effectiveSkillFilter.length > 0) {
       const wanted = new Set(
-        options.skill
+        effectiveSkillFilter
           .flatMap((s) => s.split(","))
           .map((s) => s.trim())
           .filter(Boolean),
@@ -352,6 +361,20 @@ export async function runTryCommand(
 
     if (selected.length === 0) {
       console.error(pc.red("No matching skills found in source."));
+      if (inspected.length > 0) {
+        console.error(
+          pc.dim(
+            `  Available skill(s) in this source: ${inspected.map((i) => sanitizeTerminalText(i.name)).join(", ")}`,
+          ),
+        );
+      }
+      if (effectiveSkillFilter.some((s) => s.includes("/"))) {
+        console.error(
+          pc.dim(
+            "  Hint: --skill expects a skill name (not owner/repo). Pass owner/repo as <source>.",
+          ),
+        );
+      }
       process.exitCode = 1;
       return;
     }
@@ -365,7 +388,9 @@ export async function runTryCommand(
     const tried: string[] = [];
     const blocked: Array<{ name: string; reasons: string[] }> = [];
     await fs.mkdir(projectTempDir, { recursive: true });
-    const recordedSource = isLocal ? path.resolve(source) : source;
+    const recordedSource = isLocal
+      ? path.resolve(source)
+      : parsedCanonicalSource ?? source;
 
     for (const item of selected) {
       const audit = await auditSkillDir(item.dir, item.name);

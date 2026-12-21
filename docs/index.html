@@ -3780,23 +3780,25 @@ eval "$(skillctl raycast hook zsh)"`,
       },
       {
         base: "skillctl find",
-        args: ["<query>", "--limit <n>", "--owner <owner>", "--install", "--json"],
+        args: ["<query>", "--limit <n>", "--owner <owner>", "--try", "--install", "--json"],
         copy: "skillctl find vitest",
         cat: "library",
-        desc: "Discover community Agent Skills directly from the public <code>skills.sh</code> registry and optionally install one interactively.",
+        desc: "Discover community Agent Skills directly from the public <code>skills.sh</code> registry and optionally try (<code>--try</code>) or install (<code>--install</code>) one interactively.",
         examples: [
           { cmd: "skillctl find playwright --limit 10", note: "Search public registry for Playwright skills" },
+          { cmd: "skillctl find tailscale --try", note: "Interactively pick a result to try in this project" },
           { cmd: "skillctl find react --owner vercel-labs --install", note: "Filter by GitHub owner and pick one to install" }
         ]
       },
       {
         base: "skillctl try",
-        args: ["[source]", "--skill <name>", "--list", "--keep <skill>", "--clean"],
+        args: ["[source]", "--skill <name>", "--list", "--keep <skill>", "--overwrite", "--clean"],
         copy: "skillctl try owner/repo --skill vitest",
         cat: "project",
-        desc: "Test a remote or local skill temporarily in the current project (with full security audit) without adding it to your dotfiles library.",
+        desc: "Test a remote (<code>owner/repo</code>, git URL, or <code>https://skills.sh/owner/repo/skill</code>) or local skill temporarily in the current project (with full security audit) without adding it to your dotfiles library.",
         examples: [
           { cmd: "skillctl try antfu/skills --skill vitest", note: "Try a skill in this project only" },
+          { cmd: "skillctl try https://skills.sh/tailscale/tailscale-skill/tailscale", note: "Try directly from a skills.sh skill URL" },
           { cmd: "skillctl try --keep vitest", note: "Graduate a temporary skill into your dotfiles library" },
           { cmd: "skillctl try --clean", note: "Remove all temporary skills from this project" }
         ]
