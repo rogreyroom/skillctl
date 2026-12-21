@@ -3726,6 +3726,27 @@ eval "$(skillctl raycast hook zsh)"`,
         ]
       },
       {
+        base: "skillctl extract",
+        args: ["<file>", "--section <heading>", "--replace", "--link|--copy", "--dry-run"],
+        copy: "skillctl extract CLAUDE.md --replace --link",
+        cat: "library",
+        desc: "Extract a bloated <code>##</code> / <code>###</code> section from <code>CLAUDE.md</code> or <code>AGENTS.md</code> directly into a central-library skill and optionally leave a concise pointer behind.",
+        examples: [
+          { cmd: 'skillctl extract CLAUDE.md --section "Database Migrations" --replace --link', note: "Move a procedural section into an on-demand skill" },
+          { cmd: "skillctl extract AGENTS.md", note: "Interactively pick which section to extract" }
+        ]
+      },
+      {
+        base: "skillctl ui",
+        args: ["(or bare `skillctl` in TTY)"],
+        copy: "skillctl ui",
+        cat: "project",
+        desc: "Open an interactive terminal dashboard to toggle project and global skills while inspecting live description token budgets.",
+        examples: [
+          { cmd: "skillctl ui", note: "Launch live interactive dashboard" }
+        ]
+      },
+      {
         base: "skillctl stats / unused",
         args: ["--unused", "--json"],
         copy: "skillctl stats",
@@ -3748,12 +3769,36 @@ eval "$(skillctl raycast hook zsh)"`,
       },
       {
         base: "skillctl search",
-        args: ["<query>"],
+        args: ["<query>", "--remote", "--owner <owner>", "--limit <n>"],
         copy: "skillctl search nuxt",
         cat: "library",
-        desc: "Search library skills by name, description, <code>@group</code>, or <code>index.yaml</code> match rules.",
+        desc: "Search local library skills by name, description, <code>@group</code>, or match rules — or pass <code>--remote</code> to search the public <code>skills.sh</code> registry.",
         examples: [
-          { cmd: "skillctl search migration", note: "Find matching skills across public and private libraries" }
+          { cmd: "skillctl search migration", note: "Find matching skills across public and private libraries" },
+          { cmd: "skillctl search vitest --remote", note: "Search community skills on skills.sh" }
+        ]
+      },
+      {
+        base: "skillctl find",
+        args: ["<query>", "--limit <n>", "--owner <owner>", "--install", "--json"],
+        copy: "skillctl find vitest",
+        cat: "library",
+        desc: "Discover community Agent Skills directly from the public <code>skills.sh</code> registry and optionally install one interactively.",
+        examples: [
+          { cmd: "skillctl find playwright --limit 10", note: "Search public registry for Playwright skills" },
+          { cmd: "skillctl find react --owner vercel-labs --install", note: "Filter by GitHub owner and pick one to install" }
+        ]
+      },
+      {
+        base: "skillctl try",
+        args: ["[source]", "--skill <name>", "--list", "--keep <skill>", "--clean"],
+        copy: "skillctl try owner/repo --skill vitest",
+        cat: "project",
+        desc: "Test a remote or local skill temporarily in the current project (with full security audit) without adding it to your dotfiles library.",
+        examples: [
+          { cmd: "skillctl try antfu/skills --skill vitest", note: "Try a skill in this project only" },
+          { cmd: "skillctl try --keep vitest", note: "Graduate a temporary skill into your dotfiles library" },
+          { cmd: "skillctl try --clean", note: "Remove all temporary skills from this project" }
         ]
       },
       {
@@ -3790,25 +3835,37 @@ eval "$(skillctl raycast hook zsh)"`,
       },
       {
         base: "skillctl install",
-        args: ["<source>", "--list", "--plugin", "--group", "--private", "--token", "--allow-unsafe", "--save-ignore"],
+        args: ["<source>", "--list", "--plugin", "--group", "--pin <ref>", "--private", "--token", "--allow-unsafe", "--save-ignore"],
         copy: "skillctl install owner/repo --list",
         cat: "library",
-        desc: "Import skills from GitHub (<code>owner/repo</code>, tree URLs), plugin repos, local folders, or tokenized npm installers (<code>@scope/pkg --token=...</code>) with automatic security auditing.",
+        desc: "Import skills from GitHub (<code>owner/repo</code>, tree URLs), plugin repos, local folders, or tokenized npm installers (<code>@scope/pkg --token=...</code>) with automatic security auditing and optional version pinning.",
         examples: [
           { cmd: "skillctl install owner/repo --list", note: "Preview available skills without installing" },
-          { cmd: "skillctl install owner/repo --group frontend", note: "Install and register under @frontend" },
+          { cmd: "skillctl install owner/repo --pin v1.2.0", note: "Install and pin to an exact tag or commit SHA" },
           { cmd: "skillctl install @scope/pack@latest --token=$TOKEN", note: "Install paid pack into private-skills/" }
         ]
       },
       {
         base: "skillctl update",
-        args: ["[skills...]", "--dry-run", "--token", "--allow-unsafe", "--save-ignore", "--json"],
+        args: ["[skills...]", "--dry-run", "--force", "--token", "--allow-unsafe", "--save-ignore", "--json"],
         copy: "skillctl update --dry-run",
         cat: "library",
-        desc: "Re-pull installed skills from their recorded upstream source with file-level diffs, security audit gating, and commit SHA tracking.",
+        desc: "Re-pull installed skills from their recorded upstream source with file-level diffs, security audit gating, pin protection (pass <code>--force</code> to override), and commit SHA tracking.",
         examples: [
           { cmd: "skillctl update --dry-run", note: "Preview upstream file changes before applying" },
-          { cmd: "skillctl update", note: "Update all tracked upstream skills" }
+          { cmd: "skillctl update --force", note: "Update including pinned skills" }
+        ]
+      },
+      {
+        base: "skillctl pin / unpin",
+        args: ["[skills...]", "--ref <tag|sha>", "--json"],
+        copy: "skillctl pin",
+        cat: "library",
+        desc: "Pin or unpin skills in <code>index.yaml</code> so <code>skillctl update</code> skips pinned versions automatically.",
+        examples: [
+          { cmd: "skillctl pin vitest --ref v2.0.0", note: "Pin vitest in index.yaml" },
+          { cmd: "skillctl pin", note: "List all currently pinned skills" },
+          { cmd: "skillctl unpin vitest", note: "Resume tracking latest upstream" }
         ]
       },
       {
@@ -3836,11 +3893,23 @@ eval "$(skillctl raycast hook zsh)"`,
         ]
       },
       {
+        base: "skillctl eval",
+        args: ["[skills...]", "init <skill>", "--agent claude|codex", "--strict", "--json"],
+        copy: "skillctl eval",
+        cat: "security",
+        desc: "Validate <code>evals.yaml</code> harnesses, score trigger heuristics offline, and optionally run live task assertions via your local authenticated <code>claude</code> or <code>codex</code> CLI in an isolated temp workspace.",
+        examples: [
+          { cmd: "skillctl eval init vitest", note: "Scaffold a starter evals.yaml for vitest" },
+          { cmd: "skillctl eval --strict", note: "Validate schemas and trigger heuristics across your library" },
+          { cmd: "skillctl eval vitest --agent claude", note: "Execute eval task cases live with Claude Code" }
+        ]
+      },
+      {
         base: "skillctl doctor",
         args: ["--all", "--fix", "--strict|--ci", "--json"],
         copy: "skillctl doctor --fix",
         cat: "security",
-        desc: "Audit current or all tracked projects for broken links, duplicates, copy drift, quality lints, combined context budgets, trigger collisions, and private-skill guardrails.",
+        desc: "Audit current or all tracked projects for broken links, duplicates, copy drift, quality lints, <code>evals.yaml</code> errors, <code>AGENTS.md</code>↔<code>CLAUDE.md</code> drift, combined context budgets, trigger collisions, and private-skill guardrails.",
         examples: [
           { cmd: "skillctl doctor --fix", note: "Repair broken links, duplicates, and drifted copies" },
           { cmd: "skillctl doctor --all", note: "Audit every tracked project on this machine" },

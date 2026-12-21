@@ -86,6 +86,29 @@ skillctl library export-plugin
 # Expose current project skills to Raycast (macOS)
 skillctl raycast use
 
+# Discover remote community skills & try temporarily without adding to dotfiles
+skillctl find <query> --limit 10
+skillctl try <owner/repo> --skill <name>
+skillctl try --keep <name>           # graduate temp skill into central library
+skillctl try --clean                 # remove all temporary skills from project
+
+# Pin / unpin upstream versions & verify lockfile hashes on install-missing
+skillctl install <owner/repo> --pin <tag|sha>
+skillctl pin <skill> [--ref <tag|sha>]
+skillctl unpin <skill>
+skillctl sync --install-missing --strict
+
+# Extract bloated CLAUDE.md / AGENTS.md sections into on-demand skills
+skillctl extract CLAUDE.md --section "<heading>" --replace --link
+
+# Validate & run skill evals (evals.yaml)
+skillctl eval init <skill>
+skillctl eval --json
+skillctl eval <skill> --agent claude
+
+# Interactive terminal dashboard (or run bare `skillctl` in a TTY)
+skillctl ui
+
 # Upgrade skillctl itself to the latest version from npm
 skillctl upgrade
 ```

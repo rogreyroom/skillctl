@@ -265,6 +265,7 @@ export async function runExtractCommand(
     if (options.link || options.copy) {
       await runProjectAddCommand([skillName], {
         dir: projectDir,
+        quiet: Boolean(options.json),
         ...(options.copy ? { copy: true } : { link: true }),
       });
     }

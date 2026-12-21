@@ -28,11 +28,19 @@
             },
             "hash": {
               "type": "string",
-              "description": "SHA-256 content hash recorded for copied skills to detect drift via `skillctl doctor` or `skillctl diff`."
+              "description": "SHA-256 content hash recorded for copied skills to detect drift via `skillctl doctor` or `skillctl diff`, and verified by `skillctl sync --install-missing`."
+            },
+            "commit": {
+              "type": "string",
+              "description": "Optional upstream git commit SHA recorded for copied skills so `skillctl sync --install-missing` restores the exact locked commit."
             },
             "private": {
               "type": "boolean",
               "description": "Marks an optional reference-only private skill in .skillctl.json. Never copies files; auto-links for teammates who installed it locally with their own token."
+            },
+            "temp": {
+              "type": "boolean",
+              "description": "Marks an ephemeral skill in .skillctl.local.json added via `skillctl try` or `skillctl add --temp` (cleanable with `skillctl try --clean`)."
             },
             "source": {
               "type": "string",

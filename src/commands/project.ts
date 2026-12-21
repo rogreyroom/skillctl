@@ -48,6 +48,7 @@ export interface AddOptions {
   privateRef?: boolean;
   temp?: boolean;
   force?: boolean;
+  quiet?: boolean;
   dir?: string;
 }
 
@@ -116,11 +117,13 @@ export async function runProjectAddCommand(
   // Bidirectional duplicate check: project vs global
   const dups = findGlobalDuplicates(targets, index);
   if (dups.length > 0 && !options.force) {
-    console.log(
-      pc.yellow(
-        `Warning: already active globally (skipping; pass --force to add anyway): ${dups.join(", ")}`,
-      ),
-    );
+    if (!options.quiet) {
+      console.log(
+        pc.yellow(
+          `Warning: already active globally (skipping; pass --force to add anyway): ${dups.join(", ")}`,
+        ),
+      );
+    }
     targets = targets.filter((n) => !globalSet.has(n));
   }
 
@@ -233,7 +236,7 @@ export async function runProjectAddCommand(
   const result = await syncProject(projectDir, config);
 
   const addedNames = targets.filter((n) => !blockedPrivateCopy.includes(n));
-  if (addedNames.length > 0) {
+  if (addedNames.length > 0 && !options.quiet) {
     console.log(
       pc.green(
         `Added ${addedNames.join(", ")} (${result.linked.length} personal/linked, ${result.copied.length} repo/copied).`,

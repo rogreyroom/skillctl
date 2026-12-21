@@ -519,7 +519,24 @@ export async function runInstallCommand(
       isLocal = false;
     }
 
-    if (!isLocal) {
+    if (isLocal && pinRef) {
+      tempDir = await fs.mkdtemp(
+        path.join(os.tmpdir(), "skillctl-install-pin-"),
+      );
+      if (!options.json) {
+        console.log(
+          pc.dim(
+            `Cloning local repository ${sanitizeTerminalText(searchRoot)} @ ${sanitizeTerminalText(pinRef)}...`,
+          ),
+        );
+      }
+      await execFileAsync("git", ["clone", "--", searchRoot, tempDir]);
+      await execFileAsync("git", ["checkout", "--quiet", pinRef], {
+        cwd: tempDir,
+      });
+      repoRootForGit = tempDir;
+      searchRoot = tempDir;
+    } else if (!isLocal) {
       npmPkgSpec = parseNpmInstallSource(source);
       if (npmPkgSpec) {
         tempDir = await fs.mkdtemp(

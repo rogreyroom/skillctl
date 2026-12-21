@@ -18,8 +18,13 @@ const TOP_LEVEL_COMMANDS = [
   "new",
   "edit",
   "search",
+  "find",
+  "try",
   "info",
   "suggest",
+  "extract",
+  "ui",
+  "dashboard",
   "stats",
   "unused",
   "group",
@@ -30,8 +35,11 @@ const TOP_LEVEL_COMMANDS = [
   "private",
   "library",
   "update",
+  "pin",
+  "unpin",
   "migrate",
   "audit",
+  "eval",
   "doctor",
   "upgrade",
   "completion",
@@ -91,9 +99,13 @@ _skillctl() {
     'list:List library skills or project skills (-p)'
     'new:Scaffold a new kebab-case skill in the library'
     'edit:Open a skill SKILL.md in $EDITOR and validate'
-    'search:Search library skills by keyword or @group'
+    'search:Search library skills by keyword or @group (or --remote)'
+    'find:Search public skills.sh registry for community Agent Skills'
+    'try:Try a remote or local skill temporarily in this project'
     'info:Show details and usage for a skill'
     'suggest:Analyze project for stack gaps, bloated docs, MCP recipes, and match rules'
+    'extract:Extract a bloated section from CLAUDE.md or AGENTS.md into a skill'
+    'ui:Open interactive terminal dashboard for skills and token budgets'
     'stats:Show library usage analytics, unused skills, and global recommendations'
     'unused:List unused skills in your library'
     'group:Manage @group skill bundles in index.yaml'
@@ -104,8 +116,11 @@ _skillctl() {
     'private:Manage private/licensed skills in private-skills/'
     'library:Manage git-backed library (sync, export-plugin)'
     'update:Update installed skill(s) from upstream source'
+    'pin:Pin library skill(s) so update skips them'
+    'unpin:Unpin library skill(s) so update tracks upstream again'
     'migrate:Import existing skills from agent folders'
     'audit:Scan skills for prompt injection, hidden Unicode, and unsafe shell patterns'
+    'eval:Validate evals.yaml harnesses and run trigger/agent evaluations'
     'doctor:Check and fix broken links, duplicates, collisions, and drift'
     'upgrade:Check for and install the latest version of skillctl'
     'completion:Output shell completion script (zsh, bash, fish, powershell)'
@@ -123,10 +138,21 @@ _skillctl() {
       targets=(\${(f)"$(skillctl __complete targets 2>/dev/null)"})
       _describe 'skill or @group' targets
       ;;
-    edit|info|update|diff|promote|audit)
+    edit|info|update|diff|promote|audit|pin|unpin)
       local -a skills
       skills=(\${(f)"$(skillctl __complete skills 2>/dev/null)"})
       _describe 'skill' skills
+      ;;
+    eval)
+      if (( CURRENT == 3 )); then
+        local -a eval_args
+        eval_args=(init \${(f)"$(skillctl __complete skills 2>/dev/null)"})
+        _describe 'subcommand or skill' eval_args
+      else
+        local -a skills
+        skills=(\${(f)"$(skillctl __complete skills 2>/dev/null)"})
+        _describe 'skill' skills
+      fi
       ;;
     global)
       if (( CURRENT == 3 )); then
@@ -208,10 +234,19 @@ _skillctl_completions() {
       targets="$(skillctl __complete targets 2>/dev/null)"
       COMPREPLY=( $(compgen -W "$targets" -- "$cur") )
       ;;
-    edit|info|update|diff|promote|audit)
+    edit|info|update|diff|promote|audit|pin|unpin)
       local skills
       skills="$(skillctl __complete skills 2>/dev/null)"
       COMPREPLY=( $(compgen -W "$skills" -- "$cur") )
+      ;;
+    eval)
+      local skills
+      skills="$(skillctl __complete skills 2>/dev/null)"
+      if [[ \${COMP_CWORD} -eq 2 ]]; then
+        COMPREPLY=( $(compgen -W "init $skills" -- "$cur") )
+      else
+        COMPREPLY=( $(compgen -W "$skills" -- "$cur") )
+      fi
       ;;
     global)
       if [[ \${COMP_CWORD} -eq 2 ]]; then
@@ -281,7 +316,8 @@ complete -F _skillctl_completions skillctl
 complete -c skillctl -f
 complete -c skillctl -n "__fish_use_subcommand" -a "${TOP_LEVEL_COMMANDS.join(" ")}"
 complete -c skillctl -n "__fish_seen_subcommand_from add rm" -a "(skillctl __complete targets 2>/dev/null)"
-complete -c skillctl -n "__fish_seen_subcommand_from edit info update diff promote audit" -a "(skillctl __complete skills 2>/dev/null)"
+complete -c skillctl -n "__fish_seen_subcommand_from edit info update diff promote audit pin unpin" -a "(skillctl __complete skills 2>/dev/null)"
+complete -c skillctl -n "__fish_seen_subcommand_from eval" -a "init (skillctl __complete skills 2>/dev/null)"
 complete -c skillctl -n "__fish_seen_subcommand_from global; and not __fish_seen_subcommand_from list add rm sync" -a "list add rm sync"
 complete -c skillctl -n "__fish_seen_subcommand_from global; and __fish_seen_subcommand_from add rm" -a "(skillctl __complete targets 2>/dev/null)"
 complete -c skillctl -n "__fish_seen_subcommand_from raycast; and not __fish_seen_subcommand_from use clear add rm status hook" -a "use clear add rm status hook"
@@ -321,6 +357,9 @@ Register-ArgumentCompleter -Native -CommandName skillctl -ScriptBlock {
       'diff'       { $candidates = @(skillctl __complete skills 2>$null) }
       'promote'    { $candidates = @(skillctl __complete skills 2>$null) }
       'audit'      { $candidates = @(skillctl __complete skills 2>$null) }
+      'pin'        { $candidates = @(skillctl __complete skills 2>$null) }
+      'unpin'      { $candidates = @(skillctl __complete skills 2>$null) }
+      'eval'       { $candidates = if ($tokens.Count -le 3) { @('init') + @(skillctl __complete skills 2>$null) } else { @(skillctl __complete skills 2>$null) } }
       'global'     { $candidates = if ($tokens.Count -le 3) { @('list','add','rm','sync') } else { @(skillctl __complete targets 2>$null) } }
       'raycast'    { $candidates = if ($tokens.Count -le 3) { @('use','clear','add','rm','status','hook') } elseif ($tokens[2] -eq 'hook') { @('zsh','bash','fish') } else { @(skillctl __complete targets 2>$null) } }
       'hook'       { $candidates = @('install','uninstall','status') }
