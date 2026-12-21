@@ -4,7 +4,7 @@ import path from "node:path";
 import * as p from "@clack/prompts";
 import pc from "picocolors";
 import YAML from "yaml";
-import { auditSkillDir } from "../audit.js";
+import { auditSkillDir, extractBlockedReasons } from "../audit.js";
 import { loadConfig } from "../config.js";
 import {
   ensureLibraryScaffold,
@@ -304,10 +304,11 @@ export async function runExtractCommand(
         console.error(
           `${badge("BLOCKED", "red")} ${pc.red(`Security audit blocked extracting "${sanitizeTerminalText(skillName)}" from ${sanitizeTerminalText(path.basename(targetFile))}:`)}`,
         );
-        for (const f of audit.findings.filter((x) => x.severity === "critical")) {
-          console.error(
-            `  ${pc.red("•")} ${sanitizeTerminalText(`[${f.code}] ${f.file}${f.line ? `:${f.line}` : ""}: ${f.message}`)}`,
-          );
+        for (const r of extractBlockedReasons(audit)) {
+          console.error(`  ${pc.red("•")} ${sanitizeTerminalText(r.summary)}`);
+          if (r.snippet) {
+            console.error(`    ${pc.dim(sanitizeTerminalText(r.snippet))}`);
+          }
         }
         console.error(
           pc.dim("  Review the extracted section, or pass --allow-unsafe to override."),

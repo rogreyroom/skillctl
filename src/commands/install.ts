@@ -8,7 +8,9 @@ import pc from "picocolors";
 import {
   applyAuditIgnore,
   auditSkillDir,
+  extractBlockedReasons,
   isValidAuditRuleCode,
+  type BlockedAuditReason,
 } from "../audit.js";
 import { loadConfig } from "../config.js";
 import {
@@ -945,7 +947,7 @@ export async function runInstallCommand(
 
     const installed: string[] = [];
     const skipped: string[] = [];
-    const blocked: Array<{ name: string; reasons: string[] }> = [];
+    const blocked: Array<{ name: string; reasons: BlockedAuditReason[] }> = [];
     const auditWarnings: Array<{ name: string; count: number }> = [];
     const overriddenAuditCodes = new Map<string, string[]>();
 
@@ -972,9 +974,7 @@ export async function runInstallCommand(
       if (audit.criticalCount > 0 && !options.allowUnsafe) {
         blocked.push({
           name: skillName,
-          reasons: audit.findings
-            .filter((f) => f.severity === "critical")
-            .map((f) => `[${f.code}] ${f.file}${f.line ? `:${f.line}` : ""}: ${f.message}`),
+          reasons: extractBlockedReasons(audit),
         });
         continue;
       }
@@ -1005,7 +1005,9 @@ export async function runInstallCommand(
             blocked.push({
               name: skillName,
               reasons: [
-                `[hash-mismatch] Expected lock hash ${expectedHash}, got ${actualHash}.`,
+                {
+                  summary: `[hash-mismatch] Expected lock hash ${expectedHash}, got ${actualHash}.`,
+                },
               ],
             });
             process.exitCode = 1;
@@ -1202,7 +1204,10 @@ export async function runInstallCommand(
           `${badge("BLOCKED", "red")} ${pc.red(`Security audit blocked "${sanitizeTerminalText(b.name)}":`)}`,
         );
         for (const r of b.reasons) {
-          console.error(`  ${pc.red("•")} ${sanitizeTerminalText(r)}`);
+          console.error(`  ${pc.red("•")} ${sanitizeTerminalText(r.summary)}`);
+          if (r.snippet) {
+            console.error(`    ${pc.dim(sanitizeTerminalText(r.snippet))}`);
+          }
         }
       }
       console.error(
@@ -1374,6 +1379,7 @@ export async function runUpdateCommand(
     modified: string[];
     removed: string[];
     auditBlockedReasons?: string[];
+    auditBlockedFindings?: BlockedAuditReason[];
   }> = [];
 
   for (const name of pinnedSkipped.sort()) {
@@ -1554,12 +1560,7 @@ export async function runUpdateCommand(
         const rawAudit = await auditSkillDir(dir, name);
         const audit = applyAuditIgnore(rawAudit, index.skills[name]?.auditIgnore);
         if (audit.criticalCount > 0 && !options.allowUnsafe) {
-          const reasons = audit.findings
-            .filter((f) => f.severity === "critical")
-            .map(
-              (f) =>
-                `[${f.code}] ${f.file}${f.line ? `:${f.line}` : ""}: ${f.message}`,
-            );
+          const blockedFindings = extractBlockedReasons(audit);
           blocked.push(name);
           details.push({
             name,
@@ -1568,7 +1569,8 @@ export async function runUpdateCommand(
             previousCommit: prevCommit,
             upstreamCommit: upstreamSha,
             ...diff,
-            auditBlockedReasons: reasons,
+            auditBlockedReasons: blockedFindings.map((f) => f.summary),
+            auditBlockedFindings: blockedFindings,
           });
           continue;
         }
@@ -1700,8 +1702,14 @@ export async function runUpdateCommand(
       console.error(
         `  ${badge("BLOCKED", "red")} ${pc.bold(sanitizeTerminalText(item.name))} ${pc.red("upstream update failed security audit:")}`,
       );
-      for (const r of item.auditBlockedReasons ?? []) {
-        console.error(`    ${pc.red("•")} ${sanitizeTerminalText(r)}`);
+      const findings: BlockedAuditReason[] =
+        item.auditBlockedFindings ??
+        (item.auditBlockedReasons ?? []).map((summary) => ({ summary }));
+      for (const r of findings) {
+        console.error(`    ${pc.red("•")} ${sanitizeTerminalText(r.summary)}`);
+        if (r.snippet) {
+          console.error(`      ${pc.dim(sanitizeTerminalText(r.snippet))}`);
+        }
       }
       continue;
     }
@@ -1939,7 +1947,7 @@ export async function runMigrateCommand(options: {
   ];
   const migrated: string[] = [];
   const skipped: string[] = [];
-  const blocked: Array<{ name: string; reasons: string[] }> = [];
+  const blocked: Array<{ name: string; reasons: BlockedAuditReason[] }> = [];
 
   for (const srcRoot of sources) {
     let entries;
@@ -1981,12 +1989,7 @@ export async function runMigrateCommand(options: {
       if (audit.criticalCount > 0 && !options.allowUnsafe) {
         blocked.push({
           name: entry.name,
-          reasons: audit.findings
-            .filter((f) => f.severity === "critical")
-            .map(
-              (f) =>
-                `[${f.code}] ${f.file}${f.line ? `:${f.line}` : ""}: ${f.message}`,
-            ),
+          reasons: extractBlockedReasons(audit),
         });
         continue;
       }
@@ -2016,7 +2019,10 @@ export async function runMigrateCommand(options: {
         `${badge("BLOCKED", "red")} ${pc.red(`Security audit blocked migrating "${sanitizeTerminalText(b.name)}":`)}`,
       );
       for (const r of b.reasons) {
-        console.error(`  ${pc.red("•")} ${sanitizeTerminalText(r)}`);
+        console.error(`  ${pc.red("•")} ${sanitizeTerminalText(r.summary)}`);
+        if (r.snippet) {
+          console.error(`    ${pc.dim(sanitizeTerminalText(r.snippet))}`);
+        }
       }
     }
     console.error(

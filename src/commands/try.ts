@@ -4,7 +4,11 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import pc from "picocolors";
-import { auditSkillDir } from "../audit.js";
+import {
+  auditSkillDir,
+  extractBlockedReasons,
+  type BlockedAuditReason,
+} from "../audit.js";
 import {
   loadConfig,
   loadMergedProjectManifest,
@@ -205,10 +209,11 @@ export async function runTryCommand(
         console.error(
           `${badge("BLOCKED", "red")} ${pc.red(`Security audit blocked saving "${sanitizeTerminalText(keepName)}" to your central library:`)}`,
         );
-        for (const f of audit.findings.filter((x) => x.severity === "critical")) {
-          console.error(
-            `  ${pc.red("•")} ${sanitizeTerminalText(`[${f.code}] ${f.file}${f.line ? `:${f.line}` : ""}: ${f.message}`)}`,
-          );
+        for (const r of extractBlockedReasons(audit)) {
+          console.error(`  ${pc.red("•")} ${sanitizeTerminalText(r.summary)}`);
+          if (r.snippet) {
+            console.error(`    ${pc.dim(sanitizeTerminalText(r.snippet))}`);
+          }
         }
         console.error(
           pc.dim("  Review the temporary skill, or pass --allow-unsafe to override."),
@@ -386,7 +391,7 @@ export async function runTryCommand(
     };
 
     const tried: string[] = [];
-    const blocked: Array<{ name: string; reasons: string[] }> = [];
+    const blocked: Array<{ name: string; reasons: BlockedAuditReason[] }> = [];
     await fs.mkdir(projectTempDir, { recursive: true });
     const recordedSource = isLocal
       ? path.resolve(source)
@@ -397,12 +402,7 @@ export async function runTryCommand(
       if (audit.criticalCount > 0 && !options.allowUnsafe) {
         blocked.push({
           name: item.name,
-          reasons: audit.findings
-            .filter((f) => f.severity === "critical")
-            .map(
-              (f) =>
-                `[${f.code}] ${f.file}${f.line ? `:${f.line}` : ""}: ${f.message}`,
-            ),
+          reasons: extractBlockedReasons(audit),
         });
         continue;
       }
@@ -430,7 +430,11 @@ export async function runTryCommand(
             projectDir,
             source: recordedSource,
             tried: tried.sort(),
-            blocked,
+            blocked: blocked.map((b) => ({
+              name: b.name,
+              reasons: b.reasons.map((r) => r.summary),
+              findings: b.reasons,
+            })),
           },
           null,
           2,
@@ -456,7 +460,10 @@ export async function runTryCommand(
           `${badge("BLOCKED", "red")} ${pc.red(`Security audit blocked "${sanitizeTerminalText(b.name)}":`)}`,
         );
         for (const r of b.reasons) {
-          console.error(`  ${pc.red("•")} ${sanitizeTerminalText(r)}`);
+          console.error(`  ${pc.red("•")} ${sanitizeTerminalText(r.summary)}`);
+          if (r.snippet) {
+            console.error(`    ${pc.dim(sanitizeTerminalText(r.snippet))}`);
+          }
         }
       }
       console.error(

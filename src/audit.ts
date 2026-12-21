@@ -1001,3 +1001,23 @@ export async function auditSkillDir(
     ignoredCount: 0,
   };
 }
+
+export interface BlockedAuditReason {
+  summary: string;
+  snippet?: string;
+}
+
+/**
+ * Extract human-readable summaries and matched line snippets for critical findings
+ * so users reviewing a BLOCKED gate can inspect the exact offending lines.
+ */
+export function extractBlockedReasons(
+  audit: SkillAuditResult,
+): BlockedAuditReason[] {
+  return audit.findings
+    .filter((f) => f.severity === "critical")
+    .map((f) => ({
+      summary: `[${f.code}] ${f.file}${f.line ? `:${f.line}` : ""}: ${f.message}`,
+      ...(f.snippet ? { snippet: f.snippet } : {}),
+    }));
+}
