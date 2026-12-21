@@ -587,15 +587,19 @@ export async function syncProject(
       const destPath = resolveSafeChildPath(target.dir, skillName);
       if (entry.mode === "copy") {
         const hash = await copySkillDir(resolved.dir, destPath);
-        if (entry.hash !== hash) {
+        const libCommit = libraryIndex.skills[skillName]?.commit;
+        if (entry.hash !== hash || (libCommit && entry.commit !== libCommit)) {
           entry.hash = hash;
+          if (libCommit) entry.commit = libCommit;
           if (manifestOverride) {
             overrideDirty = true;
           } else if (loaded.local?.skills[skillName]) {
             loaded.local.skills[skillName].hash = hash;
+            if (libCommit) loaded.local.skills[skillName].commit = libCommit;
             localDirty = true;
           } else if (loaded.shared?.skills[skillName]) {
             loaded.shared.skills[skillName].hash = hash;
+            if (libCommit) loaded.shared.skills[skillName].commit = libCommit;
             sharedDirty = true;
           }
         }

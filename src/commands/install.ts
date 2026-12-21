@@ -438,6 +438,15 @@ async function defaultRunNpmSkillInstaller(params: {
   });
 }
 
+const SAFE_GIT_REF_RE = /^[A-Za-z0-9._/@-]+$/;
+
+export function isValidGitRef(ref: string): boolean {
+  const trimmed = ref.trim();
+  if (!trimmed || trimmed.length > 128) return false;
+  if (trimmed.startsWith("-") || trimmed.includes("..")) return false;
+  return SAFE_GIT_REF_RE.test(trimmed);
+}
+
 export interface InstallOptions {
   overwrite?: boolean;
   select?: boolean;
@@ -445,6 +454,7 @@ export interface InstallOptions {
   exclude?: string[];
   plugin?: string;
   group?: string;
+  pin?: string;
   list?: boolean;
   dryRun?: boolean;
   all?: boolean;
@@ -470,6 +480,17 @@ export async function runInstallCommand(
     console.error(
       pc.red(
         `Invalid group name "${groupName}". Use kebab-case (e.g. emil, pstack, document-skills).`,
+      ),
+    );
+    process.exitCode = 1;
+    return;
+  }
+
+  const pinRef = options.pin?.trim();
+  if (pinRef && !isValidGitRef(pinRef)) {
+    console.error(
+      pc.red(
+        `Invalid git ref "${sanitizeTerminalText(pinRef)}" for --pin.`,
       ),
     );
     process.exitCode = 1;
@@ -538,14 +559,25 @@ export async function runInstallCommand(
           path.join(os.tmpdir(), "skillctl-install-"),
         );
         if (!options.json) {
-          console.log(pc.dim(`Cloning ${parsed.repoUrl}...`));
+          console.log(
+            pc.dim(
+              `Cloning ${parsed.repoUrl}${pinRef ? ` @ ${pinRef}` : ""}...`,
+            ),
+          );
         }
-        const cloneArgs = ["clone", "--depth", "1"];
-        if (parsed.branch) {
-          cloneArgs.push("--branch", parsed.branch);
+        if (pinRef) {
+          await execFileAsync("git", ["clone", "--", parsed.repoUrl, tempDir]);
+          await execFileAsync("git", ["checkout", "--quiet", pinRef], {
+            cwd: tempDir,
+          });
+        } else {
+          const cloneArgs = ["clone", "--depth", "1"];
+          if (parsed.branch) {
+            cloneArgs.push("--branch", parsed.branch);
+          }
+          cloneArgs.push("--", parsed.repoUrl, tempDir);
+          await execFileAsync("git", cloneArgs);
         }
-        cloneArgs.push("--", parsed.repoUrl, tempDir);
-        await execFileAsync("git", cloneArgs);
         repoRootForGit = tempDir;
         searchRoot = parsed.subpath
           ? path.resolve(tempDir, parsed.subpath)
@@ -929,6 +961,7 @@ export async function runInstallCommand(
           source: recordedSource,
           ...(isPrivateInstall ? { private: true } : {}),
           ...(headSha ? { commit: headSha } : {}),
+          ...(pinRef ? { pinned: true, ref: pinRef } : {}),
           updatedAt: nowIso,
           ...(mergedAuditIgnore && mergedAuditIgnore.length > 0
             ? { auditIgnore: mergedAuditIgnore }
@@ -1106,6 +1139,7 @@ export interface UpdateCommandOptions {
   dryRun?: boolean;
   json?: boolean;
   token?: string;
+  force?: boolean;
   allowUnsafe?: boolean;
   saveIgnore?: boolean;
   npmInstallerRunner?: NpmInstallerRunner;
@@ -1131,7 +1165,7 @@ export async function runUpdateCommand(
     if (options.json) {
       console.log(
         JSON.stringify(
-          { dryRun, updated: [], unchanged: [], blocked: [], details: [] },
+          { dryRun, updated: [], unchanged: [], blocked: [], pinned: [], details: [] },
           null,
           2,
         ),
@@ -1149,10 +1183,16 @@ export async function runUpdateCommand(
   // Group requested skills by source so each repo is fetched only once
   const bySource = new Map<string, string[]>();
   const noSource: string[] = [];
+  const pinnedSkipped: string[] = [];
   for (const name of candidates) {
-    const src = index.skills[name]?.source;
+    const entry = index.skills[name];
+    const src = entry?.source;
     if (!src) {
       noSource.push(name);
+      continue;
+    }
+    if (entry?.pinned && !options.force) {
+      pinnedSkipped.push(name);
       continue;
     }
     const list = bySource.get(src) ?? [];
@@ -1175,7 +1215,7 @@ export async function runUpdateCommand(
   const details: Array<{
     name: string;
     source: string;
-    status: "updated" | "would-update" | "unchanged" | "blocked";
+    status: "updated" | "would-update" | "unchanged" | "blocked" | "pinned";
     previousCommit?: string;
     upstreamCommit?: string;
     added: string[];
@@ -1183,6 +1223,18 @@ export async function runUpdateCommand(
     removed: string[];
     auditBlockedReasons?: string[];
   }> = [];
+
+  for (const name of pinnedSkipped.sort()) {
+    details.push({
+      name,
+      source: index.skills[name]?.source ?? "",
+      status: "pinned",
+      previousCommit: index.skills[name]?.commit,
+      added: [],
+      modified: [],
+      removed: [],
+    });
+  }
   let indexDirty = false;
   const nowIso = new Date().toISOString();
 
@@ -1440,6 +1492,7 @@ export async function runUpdateCommand(
           updated: updated.sort(),
           unchanged: unchanged.sort(),
           blocked: blocked.sort(),
+          pinned: pinnedSkipped.sort(),
           details,
         },
         null,
@@ -1454,6 +1507,17 @@ export async function runUpdateCommand(
 
   for (const item of details) {
     if (item.status === "unchanged") continue;
+    if (item.status === "pinned") {
+      const refNote = index.skills[item.name]?.ref
+        ? ` @ ${index.skills[item.name]!.ref}`
+        : item.previousCommit
+          ? ` @ ${item.previousCommit.slice(0, 7)}`
+          : "";
+      console.log(
+        `  ${badge("PINNED", "cyan")} ${pc.bold(sanitizeTerminalText(item.name))}${pc.dim(`${refNote} — skipped (pass --force or run \`skillctl unpin ${sanitizeTerminalText(item.name)}\`)`)}`,
+      );
+      continue;
+    }
     if (item.status === "blocked") {
       console.error(
         `  ${badge("BLOCKED", "red")} ${pc.bold(sanitizeTerminalText(item.name))} ${pc.red("upstream update failed security audit:")}`,
@@ -1516,8 +1580,161 @@ export async function runUpdateCommand(
     console.log(
       pc.green(`All ${unchanged.length} tracked skill(s) are already up to date.`),
     );
+  } else if (pinnedSkipped.length > 0 && blocked.length === 0) {
+    console.log(
+      pc.dim(
+        `Skipped ${pinnedSkipped.length} pinned skill(s). Pass --force to override pins.`,
+      ),
+    );
   } else {
     console.log(pc.yellow("No skills were updated."));
+  }
+}
+
+export async function runPinCommand(
+  skillNames: string[],
+  options: { ref?: string; json?: boolean } = {},
+): Promise<void> {
+  const config = await loadConfig();
+  const index = await loadLibraryIndex(config.libraryPath);
+
+  if (skillNames.length === 0) {
+    const pinnedEntries = Object.entries(index.skills)
+      .filter(([, entry]) => Boolean(entry.pinned))
+      .map(([name, entry]) => ({
+        name,
+        ref: entry.ref ?? null,
+        commit: entry.commit ?? null,
+        source: entry.source ?? null,
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+
+    if (options.json) {
+      console.log(JSON.stringify({ pinned: pinnedEntries }, null, 2));
+      return;
+    }
+
+    if (pinnedEntries.length === 0) {
+      console.log(pc.dim("No skills are currently pinned in index.yaml."));
+      return;
+    }
+
+    console.log(sectionHeader("Pinned skills", `${pinnedEntries.length} skill(s)`));
+    for (const item of pinnedEntries) {
+      const refLabel = item.ref
+        ? item.ref
+        : item.commit
+          ? item.commit.slice(0, 7)
+          : "current";
+      console.log(
+        `  ${badge("pinned", "cyan")} ${pc.bold(sanitizeTerminalText(item.name))} ${pc.dim(`@ ${sanitizeTerminalText(refLabel)}`)}${item.source ? ` ${pc.dim(`(${sanitizeTerminalText(item.source)})`)}` : ""}`,
+      );
+    }
+    console.log("");
+    return;
+  }
+
+  const pinRef = options.ref?.trim();
+  if (pinRef && !isValidGitRef(pinRef)) {
+    console.error(pc.red(`Invalid git ref "${sanitizeTerminalText(pinRef)}".`));
+    process.exitCode = 1;
+    return;
+  }
+
+  const pinned: string[] = [];
+  const missing: string[] = [];
+  for (const name of skillNames) {
+    if (!isSafeSkillSegment(name)) {
+      missing.push(name);
+      continue;
+    }
+    const pubPath = resolveSafeChildPath(getLibrarySkillsDir(config.libraryPath), name);
+    const privPath = resolveSafeChildPath(getPrivateLibraryPath(config), name);
+    if (!(await pathExists(pubPath)) && !(await pathExists(privPath))) {
+      missing.push(name);
+      continue;
+    }
+    index.skills[name] = {
+      ...(index.skills[name] ?? {}),
+      pinned: true,
+      ...(pinRef ? { ref: pinRef } : {}),
+    };
+    pinned.push(name);
+  }
+
+  if (pinned.length > 0) {
+    await saveLibraryIndex(config.libraryPath, index);
+  }
+
+  if (options.json) {
+    console.log(
+      JSON.stringify(
+        { action: "pin", pinned: pinned.sort(), missing: missing.sort(), ref: pinRef ?? null },
+        null,
+        2,
+      ),
+    );
+    if (missing.length > 0) process.exitCode = 1;
+    return;
+  }
+
+  if (pinned.length > 0) {
+    console.log(
+      `${badge("pinned", "cyan")} ${pc.green(`Pinned ${pinned.length} skill(s): ${pinned.join(", ")}`)}${pinRef ? pc.dim(` (@ ${pinRef})`) : ""}`,
+    );
+  }
+  if (missing.length > 0) {
+    console.error(pc.red(`Skill(s) not found in library: ${missing.join(", ")}`));
+    process.exitCode = 1;
+  }
+}
+
+export async function runUnpinCommand(
+  skillNames: string[],
+  options: { json?: boolean } = {},
+): Promise<void> {
+  if (skillNames.length === 0) {
+    console.error(pc.red("Specify skill name(s) to unpin: `skillctl unpin <skill...>`"));
+    process.exitCode = 1;
+    return;
+  }
+
+  const config = await loadConfig();
+  const index = await loadLibraryIndex(config.libraryPath);
+  const unpinned: string[] = [];
+  const notPinned: string[] = [];
+
+  for (const name of skillNames) {
+    const entry = index.skills[name];
+    if (entry?.pinned) {
+      delete entry.pinned;
+      delete entry.ref;
+      unpinned.push(name);
+    } else {
+      notPinned.push(name);
+    }
+  }
+
+  if (unpinned.length > 0) {
+    await saveLibraryIndex(config.libraryPath, index);
+  }
+
+  if (options.json) {
+    console.log(
+      JSON.stringify(
+        { action: "unpin", unpinned: unpinned.sort(), notPinned: notPinned.sort() },
+        null,
+        2,
+      ),
+    );
+    return;
+  }
+
+  if (unpinned.length > 0) {
+    console.log(pc.green(`Unpinned ${unpinned.length} skill(s): ${unpinned.join(", ")}`));
+  }
+  if (notPinned.length > 0) {
+    console.log(pc.dim(`Not pinned: ${notPinned.join(", ")}`));
   }
 }
 

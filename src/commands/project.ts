@@ -12,6 +12,7 @@ import {
 } from "../config.js";
 import { findGlobalDuplicates } from "../duplicates.js";
 import {
+  computeDirHash,
   discoverProjectUnmanagedSkills,
   expandSkillTargets,
   listLibrarySkills,
@@ -326,15 +327,22 @@ export async function runProjectRmCommand(
   }
 }
 
+const HEX_SHA_RE = /^[0-9a-f]{7,40}$/i;
+
 async function installMissingProjectSkills(
   projectDir: string,
   config: Awaited<ReturnType<typeof loadConfig>>,
+  strictIntegrity = false,
 ): Promise<string[]> {
   const { merged } = await loadMergedProjectManifest(projectDir);
   if (!merged) return [];
 
   const index = await loadLibraryIndex(config.libraryPath);
-  const bySource = new Map<string, string[]>();
+  const bySourceAndCommit = new Map<
+    string,
+    { source: string; commit?: string; names: string[] }
+  >();
+  const expectedHashes = new Map<string, string>();
 
   for (const [skillName, entry] of Object.entries(merged.skills)) {
     const resolved = await resolveSkillSourceDir(config, skillName);
@@ -348,21 +356,51 @@ async function installMissingProjectSkills(
     const source = entry.source ?? index.skills[skillName]?.source;
     if (!source || parseNpmInstallSource(source)) continue;
 
-    const list = bySource.get(source) ?? [];
-    list.push(skillName);
-    bySource.set(source, list);
+    const commit =
+      entry.commit && HEX_SHA_RE.test(entry.commit) ? entry.commit : undefined;
+    const key = `${source}\0${commit ?? ""}`;
+    const bucket = bySourceAndCommit.get(key) ?? { source, commit, names: [] };
+    bucket.names.push(skillName);
+    bySourceAndCommit.set(key, bucket);
+
+    if (entry.hash) {
+      expectedHashes.set(skillName, entry.hash);
+    }
   }
 
   const attempted: string[] = [];
-  for (const [source, names] of bySource) {
+  for (const { source, commit, names } of bySourceAndCommit.values()) {
     console.log(
       pc.cyan(
-        `Installing missing skill(s) from ${source}: ${names.join(", ")}...`,
+        `Installing missing skill(s) from ${sanitizeTerminalText(source)}${commit ? ` @ ${commit.slice(0, 7)}` : ""}: ${names.join(", ")}...`,
       ),
     );
-    await runInstallCommand(source, { skill: names, overwrite: false });
+    await runInstallCommand(source, {
+      skill: names,
+      overwrite: false,
+      ...(commit ? { pin: commit } : {}),
+    });
     attempted.push(...names);
   }
+
+  for (const [skillName, expected] of expectedHashes) {
+    const resolved = await resolveSkillSourceDir(config, skillName);
+    if (!resolved) continue;
+    try {
+      const actual = await computeDirHash(resolved.dir);
+      if (actual !== expected) {
+        console.error(
+          `${badge("HASH MISMATCH", "red")} ${pc.yellow(`Installed "${sanitizeTerminalText(skillName)}" hash (${actual}) differs from manifest lock hash (${expected}).`)}`,
+        );
+        if (strictIntegrity) {
+          process.exitCode = 1;
+        }
+      }
+    } catch {
+      // ignore unreadable dir
+    }
+  }
+
   return attempted;
 }
 
@@ -372,6 +410,7 @@ export async function runProjectSyncCommand(options: {
   gitignore?: boolean;
   fromPackages?: boolean;
   installMissing?: boolean;
+  strict?: boolean;
 }): Promise<void> {
   const config = await loadConfig();
   const syncOpts = {
@@ -393,7 +432,7 @@ export async function runProjectSyncCommand(options: {
       const { merged } = await loadMergedProjectManifest(dir);
       if (!merged && !options.fromPackages) continue;
       if (options.installMissing) {
-        await installMissingProjectSkills(dir, config);
+        await installMissingProjectSkills(dir, config, Boolean(options.strict));
       }
       const result = await syncProject(dir, config, undefined, syncOpts);
       syncedCount++;
@@ -440,7 +479,7 @@ export async function runProjectSyncCommand(options: {
   }
 
   if (options.installMissing) {
-    await installMissingProjectSkills(projectDir, config);
+    await installMissingProjectSkills(projectDir, config, Boolean(options.strict));
   }
 
   await trackProject(config, projectDir);

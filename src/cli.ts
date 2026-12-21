@@ -93,7 +93,8 @@ program
   .description("Rebuild project skill symlinks/copies from .skillctl.json, .skillctl.local.json, or node_modules")
   .option("-a, --all", "Sync all tracked projects")
   .option("--from-packages", "Also link skills bundled inside installed node_modules packages")
-  .option("--install-missing", "Auto-install missing public skills that have a recorded source")
+  .option("--install-missing", "Auto-install missing public skills that have a recorded source (honoring pinned commit & verifying lock hashes)")
+  .option("--strict", "Exit with code 1 on lockfile hash mismatch during --install-missing")
   .option("--gitignore", "Write managed ignore block to .gitignore instead of .git/info/exclude")
   .option("--dir <path>", "Target project directory")
   .action(lazy(() => import("./commands/project.js").then((m) => m.runProjectSyncCommand)));
@@ -326,6 +327,7 @@ program
   .option("--json", "Output machine-readable JSON (with --list)")
   .option("--plugin <name>", "Install only skills belonging to a named plugin in marketplace.json / plugin.json")
   .option("--group <name>", "Automatically add installed skills to a @group bundle in index.yaml")
+  .option("--pin <ref>", "Checkout and pin skill(s) to a specific git tag, branch, or commit SHA")
   .option("--include-deprecated", "Include skills inside deprecated/, in-progress/, or template/ folders")
   .option("--private", "Install into git-ignored private-skills/ (never copied to repos or exported)")
   .option("--token <token>", "Access token passed to npm CLI installers (never stored; implies --private; or set SKILLCTL_INSTALL_TOKEN)")
@@ -391,11 +393,25 @@ program
   .command("update [skills...]")
   .description("Re-pull installed skill(s) from their recorded upstream source in index.yaml")
   .option("--dry-run", "Preview upstream changes without overwriting local library files")
+  .option("-f, --force", "Update even if a skill is pinned in index.yaml")
   .option("--token <token>", "Access token for updating private npm CLI installer sources (or set SKILLCTL_INSTALL_TOKEN)")
   .option("--allow-unsafe", "Allow updating even if security audit reports critical findings")
   .option("--save-ignore", "With --allow-unsafe, save overridden audit rule codes into auditIgnore in index.yaml")
   .option("--json", "Output machine-readable JSON summary")
   .action(lazy(() => import("./commands/install.js").then((m) => m.runUpdateCommand)));
+
+program
+  .command("pin [skills...]")
+  .description("Pin library skill(s) in index.yaml so `skillctl update` skips them (omit names to list pinned skills)")
+  .option("--ref <ref>", "Optional git tag, branch, or commit SHA metadata to record")
+  .option("--json", "Output machine-readable JSON")
+  .action(lazy(() => import("./commands/install.js").then((m) => m.runPinCommand)));
+
+program
+  .command("unpin <skills...>")
+  .description("Unpin library skill(s) in index.yaml so `skillctl update` tracks latest upstream again")
+  .option("--json", "Output machine-readable JSON")
+  .action(lazy(() => import("./commands/install.js").then((m) => m.runUnpinCommand)));
 
 program
   .command("migrate")

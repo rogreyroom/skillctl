@@ -455,11 +455,17 @@ export async function runInfoCommand(skillName: string): Promise<void> {
   if (groups.length > 0) {
     rows.push(["Groups", groups.map((g) => badge(g, "magenta")).join(" ")]);
   }
-  if (entry?.source) {
+  if (entry?.source || entry?.pinned) {
     const commitSuffix = entry.commit
       ? ` ${pc.dim(`@${entry.commit.slice(0, 7)}`)}`
       : "";
-    rows.push(["Source", `${pc.dim(sanitizeTerminalText(entry.source))}${commitSuffix}`]);
+    const pinSuffix = entry.pinned
+      ? ` ${badge(entry.ref ? `pinned:${sanitizeTerminalText(entry.ref)}` : "pinned", "cyan")}`
+      : "";
+    rows.push([
+      "Source",
+      `${pc.dim(sanitizeTerminalText(entry.source ?? "(local)"))}${commitSuffix}${pinSuffix}`,
+    ]);
   }
   if (entry?.match) {
     const parts: string[] = [];
