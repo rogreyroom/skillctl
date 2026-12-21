@@ -16,8 +16,10 @@ import { loadConfig } from "../config.js";
 import {
   computeDirHash,
   ensureLibraryScaffold,
+  estimateTokens,
   inspectSkillDir,
   isValidSkillName,
+  listLibrarySkills,
   loadLibraryIndex,
   saveLibraryIndex,
 } from "../library.js";
@@ -28,6 +30,7 @@ import {
   getLibrarySkillsDir,
   getPrivateLibraryPath,
   isSafeSkillSegment,
+  resolveProjectDir,
   resolveSafeChildPath,
 } from "../paths.js";
 import {
@@ -532,6 +535,10 @@ export interface InstallOptions {
   token?: string;
   allowUnsafe?: boolean;
   saveIgnore?: boolean;
+  project?: boolean;
+  global?: boolean;
+  yes?: boolean;
+  dir?: string;
   json?: boolean;
   // Injectable hook for tests
   npmInstallerRunner?: NpmInstallerRunner;
@@ -550,6 +557,14 @@ export async function runInstallCommand(
       pc.red(
         `Invalid group name "${groupName}". Use kebab-case (e.g. emil, pstack, document-skills).`,
       ),
+    );
+    process.exitCode = 1;
+    return;
+  }
+
+  if (options.project && options.global) {
+    console.error(
+      pc.red("Cannot combine --project with --global on `skillctl install`."),
     );
     process.exitCode = 1;
     return;
@@ -762,6 +777,7 @@ export async function runInstallCommand(
       dir: string;
       name: string;
       description?: string;
+      descriptionChars?: number;
       estimatedTokens?: number;
       plugins: string[];
     }> = [];
@@ -778,6 +794,7 @@ export async function runInstallCommand(
         dir,
         name: skillName,
         description: info.description,
+        descriptionChars: info.descriptionChars,
         estimatedTokens: info.estimatedTokens,
         plugins: pluginBySkillDir.get(dir) ?? [],
       });
@@ -1223,6 +1240,85 @@ export async function runInstallCommand(
           `Skipped existing skill(s) (pass --overwrite to replace): ${skipped.join(", ")}`,
         ),
       );
+    }
+
+    // Optional post-install activation (explicit --project / --global, or interactive prompt in TTY)
+    if (installed.length > 0) {
+      type PostInstallScope = "library" | "project" | "global";
+      let postScope: PostInstallScope = options.project
+        ? "project"
+        : options.global
+          ? "global"
+          : "library";
+
+      const shouldAskPostScope =
+        postScope === "library" &&
+        !options.yes &&
+        !options.json &&
+        options.recordPin !== false &&
+        !options.expectedHashes &&
+        Boolean(process.stdout.isTTY && process.stdin.isTTY);
+
+      let resolvedProjectForPrompt: string | undefined;
+      if (shouldAskPostScope) {
+        try {
+          resolvedProjectForPrompt = await resolveProjectDir(options.dir);
+        } catch {
+          resolvedProjectForPrompt = process.cwd();
+        }
+        const installedSet = new Set(installed);
+        const totalDescChars = inspected
+          .filter((i) => installedSet.has(i.name))
+          .reduce((sum, i) => sum + (i.descriptionChars ?? 0), 0);
+        const descTokens = estimateTokens(totalDescChars);
+        const tokenNote =
+          descTokens > 0
+            ? ` (~${descTokens} desc tokens in every session)`
+            : "";
+
+        const chosenScope = await p.select<PostInstallScope>({
+          message: `Activate ${installed.length === 1 ? `"${sanitizeTerminalText(installed[0]!)}"` : `these ${installed.length} skill(s)`} now?`,
+          options: [
+            {
+              value: "library",
+              label: "Library only",
+              hint: "keep in central library; add per-project later with `skillctl add`",
+            },
+            {
+              value: "project",
+              label: `Add to current project (${sanitizeTerminalText(path.basename(resolvedProjectForPrompt))})`,
+              hint: "link as personal symlink(s) in .skillctl.local.json",
+            },
+            {
+              value: "global",
+              label: "Enable globally (~/.agents/skills)",
+              hint: `active in every project${tokenNote}`,
+            },
+          ],
+        });
+        if (!p.isCancel(chosenScope)) {
+          postScope = chosenScope;
+        }
+      }
+
+      if (postScope === "project") {
+        const { runProjectAddCommand } = await import("./project.js");
+        await runProjectAddCommand(installed, {
+          dir: options.dir ?? resolvedProjectForPrompt,
+          link: true,
+        });
+      } else if (postScope === "global") {
+        const latestIndex = await loadLibraryIndex(config.libraryPath);
+        latestIndex.global = [...new Set([...latestIndex.global, ...installed])].sort();
+        await saveLibraryIndex(config.libraryPath, latestIndex);
+        await syncGlobal(config, latestIndex);
+        await syncRaycast(config, latestIndex);
+        console.log(
+          pc.cyan(
+            `Enabled ${installed.length} skill(s) globally: ${installed.map(sanitizeTerminalText).join(", ")}`,
+          ),
+        );
+      }
     }
   } finally {
     if (tempDir) {
@@ -1779,12 +1875,13 @@ export async function runUpdateCommand(
 
 export async function runPinCommand(
   skillNames: string[],
-  options: { ref?: string; json?: boolean } = {},
+  options: { ref?: string; list?: boolean; json?: boolean } = {},
 ): Promise<void> {
   const config = await loadConfig();
   const index = await loadLibraryIndex(config.libraryPath);
 
-  if (skillNames.length === 0) {
+  let targets = [...skillNames];
+  if (targets.length === 0) {
     const pinnedEntries = Object.entries(index.skills)
       .filter(([, entry]) => Boolean(entry.pinned))
       .map(([name, entry]) => ({
@@ -1795,29 +1892,78 @@ export async function runPinCommand(
       }))
       .sort((a, b) => a.name.localeCompare(b.name));
 
-    if (options.json) {
-      console.log(JSON.stringify({ pinned: pinnedEntries }, null, 2));
-      return;
-    }
+    const canPrompt =
+      !options.list &&
+      !options.json &&
+      Boolean(process.stdout.isTTY && process.stdin.isTTY);
 
-    if (pinnedEntries.length === 0) {
-      console.log(pc.dim("No skills are currently pinned in index.yaml."));
-      return;
-    }
-
-    console.log(sectionHeader("Pinned skills", `${pinnedEntries.length} skill(s)`));
-    for (const item of pinnedEntries) {
-      const refLabel = item.ref
-        ? item.ref
-        : item.commit
-          ? item.commit.slice(0, 7)
-          : "current";
-      console.log(
-        `  ${badge("pinned", "cyan")} ${pc.bold(sanitizeTerminalText(item.name))} ${pc.dim(`@ ${sanitizeTerminalText(refLabel)}`)}${item.source ? ` ${pc.dim(`(${sanitizeTerminalText(item.source)})`)}` : ""}`,
+    if (canPrompt) {
+      const librarySkills = await listLibrarySkills(
+        config.libraryPath,
+        getPrivateLibraryPath(config),
       );
+      const unpinned = librarySkills.filter(
+        (s) => !index.skills[s.name]?.pinned,
+      );
+      if (unpinned.length > 0) {
+        const chosen = await p.multiselect({
+          message: `Select skill(s) to pin${pinnedEntries.length > 0 ? ` (${pinnedEntries.length} already pinned; pass --list to view)` : ""}:`,
+          options: unpinned.map((s) => ({
+            value: s.name,
+            label: sanitizeTerminalText(s.name),
+            hint: index.skills[s.name]?.commit
+              ? `@${index.skills[s.name]!.commit!.slice(0, 7)}`
+              : index.skills[s.name]?.source
+                ? sanitizeTerminalText(index.skills[s.name]!.source!)
+                : undefined,
+          })),
+          required: false,
+        });
+        if (p.isCancel(chosen)) {
+          p.cancel("Cancelled.");
+          return;
+        }
+        targets = chosen as string[];
+        if (targets.length === 0) {
+          if (pinnedEntries.length > 0) {
+            console.log(
+              pc.dim(
+                `No new skills pinned (${pinnedEntries.length} currently pinned — run \`skillctl pin --list\` to view).`,
+              ),
+            );
+          } else {
+            console.log(pc.dim("No skills selected."));
+          }
+          return;
+        }
+      }
     }
-    console.log("");
-    return;
+
+    if (targets.length === 0) {
+      if (options.json) {
+        console.log(JSON.stringify({ pinned: pinnedEntries }, null, 2));
+        return;
+      }
+
+      if (pinnedEntries.length === 0) {
+        console.log(pc.dim("No skills are currently pinned in index.yaml."));
+        return;
+      }
+
+      console.log(sectionHeader("Pinned skills", `${pinnedEntries.length} skill(s)`));
+      for (const item of pinnedEntries) {
+        const refLabel = item.ref
+          ? item.ref
+          : item.commit
+            ? item.commit.slice(0, 7)
+            : "current";
+        console.log(
+          `  ${badge("pinned", "cyan")} ${pc.bold(sanitizeTerminalText(item.name))} ${pc.dim(`@ ${sanitizeTerminalText(refLabel)}`)}${item.source ? ` ${pc.dim(`(${sanitizeTerminalText(item.source)})`)}` : ""}`,
+        );
+      }
+      console.log("");
+      return;
+    }
   }
 
   const pinRef = options.ref?.trim();
@@ -1829,7 +1975,7 @@ export async function runPinCommand(
 
   const pinned: string[] = [];
   const missing: string[] = [];
-  for (const name of skillNames) {
+  for (const name of targets) {
     if (!isSafeSkillSegment(name)) {
       missing.push(name);
       continue;
@@ -1881,18 +2027,52 @@ export async function runUnpinCommand(
   skillNames: string[],
   options: { json?: boolean } = {},
 ): Promise<void> {
-  if (skillNames.length === 0) {
-    console.error(pc.red("Specify skill name(s) to unpin: `skillctl unpin <skill...>`"));
-    process.exitCode = 1;
-    return;
-  }
-
   const config = await loadConfig();
   const index = await loadLibraryIndex(config.libraryPath);
+
+  let targets = [...skillNames];
+  if (targets.length === 0) {
+    if (!options.json && process.stdout.isTTY && process.stdin.isTTY) {
+      const currentlyPinned = Object.entries(index.skills)
+        .filter(([, entry]) => Boolean(entry.pinned))
+        .sort(([a], [b]) => a.localeCompare(b));
+      if (currentlyPinned.length === 0) {
+        console.log(pc.dim("No skills are currently pinned in index.yaml."));
+        return;
+      }
+      const chosen = await p.multiselect({
+        message: "Select pinned skill(s) to unpin:",
+        options: currentlyPinned.map(([name, entry]) => ({
+          value: name,
+          label: sanitizeTerminalText(name),
+          hint: entry.ref
+            ? `@ ${sanitizeTerminalText(entry.ref)}`
+            : entry.commit
+              ? `@ ${entry.commit.slice(0, 7)}`
+              : undefined,
+        })),
+        required: false,
+      });
+      if (p.isCancel(chosen)) {
+        p.cancel("Cancelled.");
+        return;
+      }
+      targets = chosen as string[];
+      if (targets.length === 0) {
+        console.log(pc.dim("No skills selected."));
+        return;
+      }
+    } else {
+      console.error(pc.red("Specify skill name(s) to unpin: `skillctl unpin <skill...>`"));
+      process.exitCode = 1;
+      return;
+    }
+  }
+
   const unpinned: string[] = [];
   const notPinned: string[] = [];
 
-  for (const name of skillNames) {
+  for (const name of targets) {
     const entry = index.skills[name];
     if (entry?.pinned) {
       delete entry.pinned;

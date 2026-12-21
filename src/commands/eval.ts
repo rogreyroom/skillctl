@@ -1,5 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
+import * as p from "@clack/prompts";
 import pc from "picocolors";
 import { loadConfig } from "../config.js";
 import {
@@ -25,7 +26,7 @@ export interface EvalCommandOptions {
 }
 
 export async function runEvalInitCommand(
-  skillName: string,
+  skillName?: string,
   options: { overwrite?: boolean; json?: boolean } = {},
 ): Promise<void> {
   const config = await loadConfig();
@@ -33,10 +34,52 @@ export async function runEvalInitCommand(
     config.libraryPath,
     getPrivateLibraryPath(config),
   );
-  const skill = skills.find((s) => s.name === skillName);
+
+  let targetName = skillName?.trim();
+  if (!targetName) {
+    if (options.json || !process.stdout.isTTY || !process.stdin.isTTY) {
+      console.error(
+        pc.red("Specify a skill name: `skillctl eval init <skill>`"),
+      );
+      process.exitCode = 1;
+      return;
+    }
+    const candidates = options.overwrite
+      ? skills
+      : skills.filter((s) => !s.hasEvals);
+    if (candidates.length === 0) {
+      console.log(
+        skills.length === 0
+          ? pc.yellow("No skills found in library.")
+          : pc.green(
+              "All library skills already have evals.yaml (pass --overwrite to replace one).",
+            ),
+      );
+      return;
+    }
+    const chosen = await p.select({
+      message: "Select a skill to scaffold evals.yaml:",
+      options: candidates.map((s) => ({
+        value: s.name,
+        label: sanitizeTerminalText(s.name),
+        hint: s.hasEvals
+          ? "existing evals.yaml (will overwrite)"
+          : s.description
+            ? sanitizeTerminalText(s.description).slice(0, 55)
+            : undefined,
+      })),
+    });
+    if (p.isCancel(chosen)) {
+      p.cancel("Cancelled.");
+      return;
+    }
+    targetName = String(chosen);
+  }
+
+  const skill = skills.find((s) => s.name === targetName);
   if (!skill) {
     console.error(
-      pc.red(`Skill "${sanitizeTerminalText(skillName)}" not found in library.`),
+      pc.red(`Skill "${sanitizeTerminalText(targetName)}" not found in library.`),
     );
     process.exitCode = 1;
     return;

@@ -4126,12 +4126,13 @@ jobs:
       },
       {
         base: "skillctl diff / promote",
-        args: ["[skill]"],
+        args: ["[skill]", "--yes"],
         copy: "skillctl diff",
         cat: "project",
-        desc: "Compare copied (<code>--copy</code>) project skills against your central library and push verified improvements back up to dotfiles.",
+        desc: "Compare copied (<code>--copy</code>) project skills against your central library and push verified improvements back up to dotfiles (interactive picker in TTY when multiple skills drifted).",
         examples: [
           { cmd: "skillctl diff", note: "Show file diffs for drifted copied skills" },
+          { cmd: "skillctl promote", note: "Interactively pick which drifted skills to promote" },
           { cmd: "skillctl promote drizzle-migration", note: "Copy repo edits back into ~/dotfiles/agent-skills" }
         ]
       },
@@ -4148,11 +4149,12 @@ jobs:
       },
       {
         base: "skillctl new",
-        args: ["<name>", "--template <type>", "--with-scripts", "--with-references", "--with-assets"],
+        args: ["[name]", "--template <type>", "--with-scripts", "--with-references", "--with-assets", "--yes"],
         copy: "skillctl new my-skill --template workflow",
         cat: "library",
-        desc: "Scaffold a new kebab-case skill with spec-valid YAML frontmatter (<code>basic|workflow|scripted|reference</code>), optional <code>scripts/</code>, <code>references/</code>, <code>assets/</code>, <code>--license</code>, <code>--compatibility</code>, and match rules.",
+        desc: "Scaffold a new kebab-case skill with spec-valid YAML frontmatter (<code>basic|workflow|scripted|reference</code>), optional <code>scripts/</code>, <code>references/</code>, <code>assets/</code>, <code>--license</code>, <code>--compatibility</code>, and match rules. Launches a quick template &amp; folder wizard in TTY when flags are omitted.",
         examples: [
+          { cmd: "skillctl new", note: "Launch interactive skill scaffolding wizard" },
           { cmd: "skillctl new release-ops --template workflow --with-scripts", note: "Scaffold a procedural skill with an executable script dir" }
         ]
       },
@@ -4249,11 +4251,12 @@ jobs:
       },
       {
         base: "skillctl info",
-        args: ["<skill>"],
-        copy: "skillctl info vitest",
+        args: ["[skill]"],
+        copy: "skillctl info",
         cat: "library",
-        desc: "Inspect full metadata, body line/token size, bundled <code>scripts/</code>/<code>references/</code>/<code>assets/</code>, upstream commit SHA, match rules, and tracked project usage.",
+        desc: "Inspect full metadata, body line/token size, bundled <code>scripts/</code>/<code>references/</code>/<code>assets/</code>, <code>evals.yaml</code>, upstream commit SHA, match rules, and tracked project usage (opens an interactive picker in TTY when omitted).",
         examples: [
+          { cmd: "skillctl info", note: "Pick a skill interactively to inspect" },
           { cmd: "skillctl info vitest", note: "Inspect metadata, size, and repos using vitest" }
         ]
       },
@@ -4281,13 +4284,13 @@ jobs:
       },
       {
         base: "skillctl install",
-        args: ["<source>", "--list", "--plugin", "--group", "--pin <ref>", "--private", "--token", "--allow-unsafe", "--save-ignore"],
+        args: ["<source>", "--list", "--plugin", "--group", "--pin <ref>", "--project|--global", "--private", "--token", "--allow-unsafe", "--save-ignore"],
         copy: "skillctl install owner/repo --list",
         cat: "library",
-        desc: "Import skills from GitHub (<code>owner/repo</code>, tree URLs), plugin repos, local folders, or tokenized npm installers (<code>@scope/pkg --token=...</code>) with automatic security auditing and optional version pinning.",
+        desc: "Import skills from GitHub (<code>owner/repo</code>, tree URLs, <code>skills.sh</code> URLs), plugin repos, local folders, or tokenized npm installers (<code>@scope/pkg --token=...</code>) with automatic security auditing, optional version pinning, and post-install scope activation (library, project, or global).",
         examples: [
           { cmd: "skillctl install owner/repo --list", note: "Preview available skills without installing" },
-          { cmd: "skillctl install owner/repo --pin v1.2.0", note: "Install and pin to an exact tag or commit SHA" },
+          { cmd: "skillctl install owner/repo --pin v1.2.0 --project", note: "Install pinned version and link into current project" },
           { cmd: "skillctl install @scope/pack@latest --token=$TOKEN", note: "Install paid pack into private-skills/" }
         ]
       },
@@ -4304,14 +4307,14 @@ jobs:
       },
       {
         base: "skillctl pin / unpin",
-        args: ["[skills...]", "--ref <tag|sha>", "--json"],
+        args: ["[skills...]", "--ref <tag|sha>", "--list", "--json"],
         copy: "skillctl pin",
         cat: "library",
-        desc: "Pin or unpin skills in <code>index.yaml</code> so <code>skillctl update</code> skips pinned versions automatically.",
+        desc: "Pin or unpin skills in <code>index.yaml</code> so <code>skillctl update</code> skips pinned versions automatically. Opens an interactive picker in TTY when names are omitted (pass <code>--list</code> to view pinned skills only).",
         examples: [
+          { cmd: "skillctl pin", note: "Interactively pick skills to pin (or --list to view pinned)" },
           { cmd: "skillctl pin vitest --ref v2.0.0", note: "Pin vitest in index.yaml" },
-          { cmd: "skillctl pin", note: "List all currently pinned skills" },
-          { cmd: "skillctl unpin vitest", note: "Resume tracking latest upstream" }
+          { cmd: "skillctl unpin", note: "Interactively unpin pinned skills" }
         ]
       },
       {
@@ -4340,11 +4343,12 @@ jobs:
       },
       {
         base: "skillctl eval",
-        args: ["[skills...]", "init <skill>", "--agent claude|codex", "--timeout <seconds>", "--strict", "--json"],
+        args: ["[skills...]", "init [skill]", "--agent claude|codex", "--timeout <seconds>", "--strict", "--json"],
         copy: "skillctl eval",
         cat: "security",
         desc: "Validate <code>evals.yaml</code> harnesses, score trigger heuristics offline, and optionally run live task assertions via your local authenticated <code>claude</code> or <code>codex</code> CLI in an isolated temp workspace.",
         examples: [
+          { cmd: "skillctl eval init", note: "Pick a skill without evals.yaml interactively" },
           { cmd: "skillctl eval init vitest", note: "Scaffold a starter evals.yaml for vitest" },
           { cmd: "skillctl eval --strict", note: "Validate schemas and trigger heuristics across your library" },
           { cmd: "skillctl eval vitest --agent claude", note: "Execute eval task cases live with Claude Code" }

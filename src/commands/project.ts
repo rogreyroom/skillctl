@@ -15,6 +15,7 @@ import {
   computeDirHash,
   discoverProjectUnmanagedSkills,
   expandSkillTargets,
+  inspectSkillDir,
   listLibrarySkills,
   loadLibraryIndex,
   resolveSkillSourceDir,
@@ -32,9 +33,12 @@ import {
   getProjectAgentsSkillsDir,
   getProjectLocalManifestPath,
   getProjectManifestPath,
+  getProjectTempSkillsDir,
+  isSafeSkillSegment,
   resolveProjectDir,
+  resolveSafeChildPath,
 } from "../paths.js";
-import type { InstallMode, ProjectManifest } from "../types.js";
+import type { InstallMode, ProjectManifest, SkillInfo } from "../types.js";
 import {
   badge,
   formatSkillRow,
@@ -697,6 +701,25 @@ export async function runListCommand(options: {
   const localSkills = existing.local?.skills ?? {};
   const raycastPinned = new Set(config.raycast.pinned);
 
+  // Inspect ephemeral `temp` skills stored in projectTempDir so list -p / --json displays their description and issues
+  const projectTempDir = getProjectTempSkillsDir(projectDir);
+  const tempByName = new Map<string, SkillInfo>();
+  for (const [name, entry] of Object.entries(localSkills)) {
+    if (!entry.temp || !isSafeSkillSegment(name)) continue;
+    const tempSkillDir = resolveSafeChildPath(projectTempDir, name);
+    if (await pathExists(tempSkillDir)) {
+      try {
+        tempByName.set(name, await inspectSkillDir(tempSkillDir));
+      } catch {
+        // ignore unreadable temp skill
+      }
+    }
+  }
+  const getSkillMeta = (name: string): SkillInfo | undefined =>
+    localSkills[name]?.temp
+      ? tempByName.get(name) ?? libraryByName.get(name)
+      : libraryByName.get(name);
+
   if (options.json) {
     const projectSkillNames = [
       ...new Set([...Object.keys(sharedSkills), ...Object.keys(localSkills)]),
@@ -718,7 +741,7 @@ export async function runListCommand(options: {
     }
 
     const skills = names.map((name) => {
-      const meta = libraryByName.get(name);
+      const meta = getSkillMeta(name);
       return {
         name,
         description: meta?.description ?? null,
@@ -793,7 +816,7 @@ export async function runListCommand(options: {
       console.log(pc.dim("  (no project-specific skills)"));
     } else {
       for (const name of projectSkillNames) {
-        const meta = libraryByName.get(name);
+        const meta = getSkillMeta(name);
         const isPrivate = Boolean(
           meta?.isPrivate ||
             sharedSkills[name]?.private ||

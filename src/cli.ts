@@ -107,10 +107,10 @@ program
   .action(lazy(() => import("./commands/project.js").then((m) => m.runPruneCommand)));
 
 program
-  .command("new <name>")
-  .description("Scaffold a new kebab-case skill in your central library")
+  .command("new [name]")
+  .description("Scaffold a new kebab-case skill in your central library (interactive wizard in TTY when flags are omitted)")
   .option("-d, --description <text>", 'Skill description (third person + "Use when...")')
-  .option("--template <type>", "Skill template: basic, workflow, scripted, or reference", "basic")
+  .option("--template <type>", "Skill template: basic, workflow, scripted, or reference (default: basic)")
   .option("--with-scripts", "Also scaffold scripts/run.sh")
   .option("--with-references", "Also scaffold references/guide.md")
   .option("--with-assets", "Also scaffold assets/template.txt")
@@ -119,6 +119,7 @@ program
   .option("--deps <list>", "Comma-separated dependency match rules (e.g. nuxt,vitest)")
   .option("--files <list>", "Comma-separated file match rules (e.g. nuxt.config.*)")
   .option("-g, --global", "Also enable the new skill globally")
+  .option("-y, --yes", "Skip interactive prompts and use defaults")
   .action(lazy(() => import("./commands/library.js").then((m) => m.runNewSkillCommand)));
 
 program
@@ -204,8 +205,8 @@ program
   .action(lazy(() => import("./commands/try.js").then((m) => m.runTryCommand)));
 
 program
-  .command("info <skill>")
-  .description("Show details, rules, and tracked project usage for a skill")
+  .command("info [skill]")
+  .description("Show details, rules, and tracked project usage for a skill (interactive picker in TTY when omitted)")
   .action(lazy(() => import("./commands/library.js").then((m) => m.runInfoCommand)));
 
 program
@@ -259,8 +260,9 @@ program
 
 program
   .command("promote [skill]")
-  .description("Push improvements from copied (--copy) project skill(s) back up to your library")
+  .description("Push improvements from copied (--copy) project skill(s) back up to your library (interactive picker when multiple drifted)")
   .option("--dir <path>", "Target project directory")
+  .option("-y, --yes", "Promote all copied skills without prompting")
   .action(lazy(() => import("./commands/sync-loop.js").then((m) => m.runPromoteCommand)));
 
 const globalCmd = program
@@ -366,6 +368,10 @@ program
   .option("--token <token>", "Access token passed to npm CLI installers (never stored; implies --private; or set SKILLCTL_INSTALL_TOKEN)")
   .option("--allow-unsafe", "Install even if security audit reports critical findings")
   .option("--save-ignore", "With --allow-unsafe, save overridden audit rule codes into auditIgnore in index.yaml")
+  .option("-p, --project", "After installing, link installed skill(s) into the current project (.skillctl.local.json)")
+  .option("-g, --global", "After installing, enable installed skill(s) globally (~/.agents/skills)")
+  .option("-y, --yes", "Keep installed skill(s) in library only without post-install activation prompt")
+  .option("--dir <path>", "Target project directory (with --project)")
   .option(
     "-s, --skill <name>",
     "Install only specific skill name(s) (repeatable or comma-separated)",
@@ -435,14 +441,15 @@ program
 
 program
   .command("pin [skills...]")
-  .description("Pin library skill(s) in index.yaml so `skillctl update` skips them (omit names to list pinned skills)")
+  .description("Pin library skill(s) in index.yaml so `skillctl update` skips them (interactive picker in TTY; pass --list to view pinned)")
   .option("--ref <ref>", "Optional git tag, branch, or commit SHA metadata to record")
+  .option("-l, --list", "List currently pinned skills without opening the picker")
   .option("--json", "Output machine-readable JSON")
   .action(lazy(() => import("./commands/install.js").then((m) => m.runPinCommand)));
 
 program
-  .command("unpin <skills...>")
-  .description("Unpin library skill(s) in index.yaml so `skillctl update` tracks latest upstream again")
+  .command("unpin [skills...]")
+  .description("Unpin library skill(s) in index.yaml so `skillctl update` tracks latest upstream again (interactive picker in TTY)")
   .option("--json", "Output machine-readable JSON")
   .action(lazy(() => import("./commands/install.js").then((m) => m.runUnpinCommand)));
 
@@ -478,11 +485,11 @@ const evalCmd = program
   .action(lazy(() => import("./commands/eval.js").then((m) => m.runEvalCommand)));
 
 evalCmd
-  .command("init <skill>")
-  .description("Scaffold a starter evals.yaml inside a library skill directory")
+  .command("init [skill]")
+  .description("Scaffold a starter evals.yaml inside a library skill directory (interactive picker in TTY when omitted)")
   .option("--overwrite", "Overwrite an existing evals.yaml")
   .option("--json", "Output machine-readable JSON")
-  .action(async (skill: string, opts: { overwrite?: boolean; json?: boolean }, cmd: Command) => {
+  .action(async (skill: string | undefined, opts: { overwrite?: boolean; json?: boolean }, cmd: Command) => {
     const parentJson = Boolean(cmd.parent?.opts?.().json);
     const { runEvalInitCommand } = await import("./commands/eval.js");
     await runEvalInitCommand(skill, {

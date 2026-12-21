@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import path from "node:path";
 import { promisify } from "node:util";
+import * as p from "@clack/prompts";
 import pc from "picocolors";
 import {
   loadConfig,
@@ -17,7 +18,7 @@ import {
   resolveProjectDir,
   resolveSafeChildPath,
 } from "../paths.js";
-import { badge, icons, sectionHeader } from "../ui.js";
+import { badge, icons, sanitizeTerminalText, sectionHeader } from "../ui.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -121,7 +122,7 @@ export async function runDiffCommand(
 
 export async function runPromoteCommand(
   skillName?: string,
-  options: { dir?: string } = {},
+  options: { dir?: string; yes?: boolean } = {},
 ): Promise<void> {
   const projectDir = await resolveProjectDir(options.dir);
   const config = await loadConfig();
@@ -137,7 +138,7 @@ export async function runPromoteCommand(
     .filter(([, entry]) => entry.mode === "copy")
     .map(([name]) => name);
 
-  const targets = skillName ? [skillName] : copySkills;
+  let targets = skillName ? [skillName] : copySkills;
   if (targets.length === 0) {
     console.log(pc.yellow("No copied (--copy) skills found to promote."));
     return;
@@ -145,17 +146,78 @@ export async function runPromoteCommand(
 
   const librarySkillsDir = getLibrarySkillsDir(config.libraryPath);
   const projectSkillsDir = getProjectAgentsSkillsDir(projectDir);
+
+  // In interactive TTY without an explicit skill name, let the user pick which drifted skills to promote
+  if (
+    !skillName &&
+    !options.yes &&
+    copySkills.length > 1 &&
+    Boolean(process.stdout.isTTY && process.stdin.isTTY)
+  ) {
+    const drifted: Array<{ name: string; hint: string }> = [];
+    for (const name of copySkills) {
+      if (!isSafeSkillSegment(name)) continue;
+      const projPath = resolveSafeChildPath(projectSkillsDir, name);
+      if (!(await pathExists(projPath))) continue;
+      const libPath = resolveSafeChildPath(librarySkillsDir, name);
+      if (!(await pathExists(libPath))) {
+        drifted.push({ name, hint: "new in project (missing in library)" });
+        continue;
+      }
+      const [libHash, projHash] = await Promise.all([
+        computeDirHash(libPath),
+        computeDirHash(projPath),
+      ]);
+      if (libHash !== projHash) {
+        drifted.push({ name, hint: `lib:${libHash} → proj:${projHash}` });
+      }
+    }
+
+    if (drifted.length === 0) {
+      console.log(
+        pc.green("All copied (--copy) skills are already in sync with your library."),
+      );
+      return;
+    }
+
+    if (drifted.length > 1) {
+      const chosen = await p.multiselect({
+        message: "Select drifted copied skill(s) to promote back to your library:",
+        options: drifted.map((d) => ({
+          value: d.name,
+          label: sanitizeTerminalText(d.name),
+          hint: d.hint,
+        })),
+        initialValues: drifted.map((d) => d.name),
+        required: false,
+      });
+      if (p.isCancel(chosen)) {
+        p.cancel("Cancelled.");
+        return;
+      }
+      targets = chosen as string[];
+      if (targets.length === 0) {
+        console.log(pc.dim("No skills selected."));
+        return;
+      }
+    } else {
+      targets = [drifted[0]!.name];
+    }
+  }
+
   const promoted: string[] = [];
 
   for (const name of targets) {
     if (!isSafeSkillSegment(name)) {
-      console.error(pc.red(`Unsafe skill name "${name}".`));
+      console.error(pc.red(`Unsafe skill name "${sanitizeTerminalText(name)}".`));
       process.exitCode = 1;
       continue;
     }
     const projPath = resolveSafeChildPath(projectSkillsDir, name);
     if (!(await pathExists(projPath))) {
-      console.error(pc.red(`Skill "${name}" not found in ${projectSkillsDir}.`));
+      console.error(
+        pc.red(`Skill "${sanitizeTerminalText(name)}" not found in ${projectSkillsDir}.`),
+      );
       process.exitCode = 1;
       continue;
     }
@@ -176,7 +238,7 @@ export async function runPromoteCommand(
 
   if (promoted.length > 0) {
     console.log(
-      `${icons.ok} ${pc.green(`Promoted ${promoted.length} skill(s) to library:`)} ${promoted.join(", ")}`,
+      `${icons.ok} ${pc.green(`Promoted ${promoted.length} skill(s) to library:`)} ${promoted.map(sanitizeTerminalText).join(", ")}`,
     );
     console.log(
       pc.dim(

@@ -50,16 +50,50 @@ export interface NewSkillOptions {
   withAssets?: boolean;
   license?: string;
   compatibility?: string;
+  yes?: boolean;
 }
 
 export async function runNewSkillCommand(
-  name: string,
-  options: NewSkillOptions,
+  rawName?: string,
+  options: NewSkillOptions = {},
 ): Promise<void> {
+  const isInteractive = Boolean(
+    !options.yes && process.stdout.isTTY && process.stdin.isTTY,
+  );
+
+  let name = rawName?.trim() ?? "";
+  if (!name) {
+    if (!isInteractive) {
+      console.error(pc.red("Specify a skill name: `skillctl new <name>`"));
+      process.exitCode = 1;
+      return;
+    }
+    const answer = await p.text({
+      message: "Skill name (kebab-case, e.g. db-migrations):",
+      placeholder: "my-new-skill",
+      validate: (val) => {
+        const trimmed = (val ?? "").trim();
+        if (!trimmed) return "Skill name is required.";
+        if (!isValidSkillName(trimmed)) {
+          return "Use kebab-case (lowercase letters, digits, hyphens).";
+        }
+        if (trimmed.length > MAX_SKILL_NAME_LENGTH) {
+          return `Name must be <= ${MAX_SKILL_NAME_LENGTH} characters.`;
+        }
+        return undefined;
+      },
+    });
+    if (p.isCancel(answer)) {
+      p.cancel("Cancelled.");
+      return;
+    }
+    name = answer.trim();
+  }
+
   if (!isValidSkillName(name)) {
     console.error(
       pc.red(
-        `Invalid skill name "${name}". Use kebab-case (lowercase letters, digits, hyphens — e.g. "my-skill").`,
+        `Invalid skill name "${sanitizeTerminalText(name)}". Use kebab-case (lowercase letters, digits, hyphens — e.g. "my-skill").`,
       ),
     );
     process.exitCode = 1;
@@ -68,29 +102,96 @@ export async function runNewSkillCommand(
   if (name.length > MAX_SKILL_NAME_LENGTH) {
     console.error(
       pc.red(
-        `Skill name "${name}" exceeds the ${MAX_SKILL_NAME_LENGTH}-character limit (${name.length}).`,
+        `Skill name "${sanitizeTerminalText(name)}" exceeds the ${MAX_SKILL_NAME_LENGTH}-character limit (${name.length}).`,
       ),
     );
     process.exitCode = 1;
     return;
   }
 
-  const rawTemplate = (options.template ?? "basic").trim().toLowerCase();
-  if (!VALID_TEMPLATES.has(rawTemplate as SkillTemplate)) {
-    console.error(
-      pc.red(
-        `Invalid template "${options.template}". Supported templates: basic, workflow, scripted, reference.`,
-      ),
-    );
-    process.exitCode = 1;
-    return;
+  let template: SkillTemplate;
+  if (options.template) {
+    const rawTemplate = options.template.trim().toLowerCase();
+    if (!VALID_TEMPLATES.has(rawTemplate as SkillTemplate)) {
+      console.error(
+        pc.red(
+          `Invalid template "${sanitizeTerminalText(options.template)}". Supported templates: basic, workflow, scripted, reference.`,
+        ),
+      );
+      process.exitCode = 1;
+      return;
+    }
+    template = rawTemplate as SkillTemplate;
+  } else if (isInteractive) {
+    const chosenTemplate = await p.select<SkillTemplate>({
+      message: "Choose a skill template:",
+      options: [
+        {
+          value: "basic",
+          label: "basic",
+          hint: "Concise instructions, gotchas, and verification",
+        },
+        {
+          value: "workflow",
+          label: "workflow",
+          hint: "Structured Explore → Plan → Implement → Verify playbook",
+        },
+        {
+          value: "scripted",
+          label: "scripted",
+          hint: "Includes executable scripts/run.sh for deterministic steps",
+        },
+        {
+          value: "reference",
+          label: "reference",
+          hint: "Lean SKILL.md + references/guide.md for progressive disclosure",
+        },
+      ],
+    });
+    if (p.isCancel(chosenTemplate)) {
+      p.cancel("Cancelled.");
+      return;
+    }
+    template = chosenTemplate;
+  } else {
+    template = "basic";
   }
-  const template = rawTemplate as SkillTemplate;
-  const includeScripts = Boolean(options.withScripts || template === "scripted");
-  const includeReferences = Boolean(
+
+  let includeScripts = Boolean(options.withScripts || template === "scripted");
+  let includeReferences = Boolean(
     options.withReferences || template === "reference",
   );
-  const includeAssets = Boolean(options.withAssets);
+  let includeAssets = Boolean(options.withAssets);
+
+  if (
+    !options.template &&
+    !options.withScripts &&
+    !options.withReferences &&
+    !options.withAssets &&
+    isInteractive
+  ) {
+    const defaultExtras: string[] = [];
+    if (includeScripts) defaultExtras.push("scripts");
+    if (includeReferences) defaultExtras.push("references");
+    const extras = await p.multiselect({
+      message: "Optional folders to scaffold (space to toggle, enter to continue):",
+      options: [
+        { value: "scripts", label: "scripts/", hint: "executable scripts/run.sh" },
+        { value: "references", label: "references/", hint: "on-demand references/guide.md" },
+        { value: "assets", label: "assets/", hint: "reusable assets/template.txt" },
+      ],
+      initialValues: defaultExtras,
+      required: false,
+    });
+    if (p.isCancel(extras)) {
+      p.cancel("Cancelled.");
+      return;
+    }
+    const chosenSet = new Set(extras as string[]);
+    includeScripts = chosenSet.has("scripts");
+    includeReferences = chosenSet.has("references");
+    includeAssets = chosenSet.has("assets");
+  }
 
   const config = await loadConfig();
   await ensureLibraryScaffold(config.libraryPath);
@@ -401,41 +502,72 @@ export async function runSearchCommand(
   console.log("");
 }
 
-export async function runInfoCommand(skillName: string): Promise<void> {
+export async function runInfoCommand(skillName?: string): Promise<void> {
   const config = await loadConfig();
   const index = await loadLibraryIndex(config.libraryPath);
   const skills = await listLibrarySkills(
     config.libraryPath,
     getPrivateLibraryPath(config),
   );
-  const skill = skills.find((s) => s.name === skillName);
+
+  let targetName = skillName?.trim();
+  if (!targetName) {
+    if (skills.length === 0) {
+      console.log(pc.yellow("No skills found in library."));
+      return;
+    }
+    if (!process.stdout.isTTY || !process.stdin.isTTY) {
+      console.error(pc.red("Specify a skill name: `skillctl info <skill>`"));
+      process.exitCode = 1;
+      return;
+    }
+    const chosen = await p.select({
+      message: "Select a skill to inspect:",
+      options: skills.map((s) => ({
+        value: s.name,
+        label: sanitizeTerminalText(s.name),
+        hint: s.description
+          ? sanitizeTerminalText(s.description).slice(0, 60)
+          : undefined,
+      })),
+    });
+    if (p.isCancel(chosen)) {
+      p.cancel("Cancelled.");
+      return;
+    }
+    targetName = String(chosen);
+  }
+
+  const skill = skills.find((s) => s.name === targetName);
 
   if (!skill) {
-    console.error(pc.red(`Skill "${skillName}" not found in library.`));
+    console.error(
+      pc.red(`Skill "${sanitizeTerminalText(targetName)}" not found in library.`),
+    );
     process.exitCode = 1;
     return;
   }
 
-  const entry = index.skills[skillName];
-  const isGlobal = index.global.includes(skillName);
-  const isRaycastPinned = config.raycast.pinned.includes(skillName);
+  const entry = index.skills[targetName];
+  const isGlobal = index.global.includes(targetName);
+  const isRaycastPinned = config.raycast.pinned.includes(targetName);
   const groups = Object.entries(index.groups ?? {})
-    .filter(([, members]) => members.includes(skillName))
+    .filter(([, members]) => members.includes(targetName))
     .map(([g]) => `@${g}`);
 
   const usedIn: Array<{ projectDir: string; scope: string }> = [];
   for (const projectDir of config.trackedProjects) {
     const existing = await loadMergedProjectManifest(projectDir);
-    if (existing.shared?.skills[skillName]) {
+    if (existing.shared?.skills[targetName]) {
       usedIn.push({
         projectDir,
-        scope: `repo:${existing.shared.skills[skillName].mode}`,
+        scope: `repo:${existing.shared.skills[targetName].mode}`,
       });
     }
-    if (existing.local?.skills[skillName]) {
+    if (existing.local?.skills[targetName]) {
       usedIn.push({
         projectDir,
-        scope: `local:${existing.local.skills[skillName].mode}`,
+        scope: `local:${existing.local.skills[targetName].mode}`,
       });
     }
   }
