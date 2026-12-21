@@ -1,121 +1,124 @@
 ---
 name: skillctl
-description: Manage global, per-project, and Raycast AI agent skills with the skillctl CLI (`@rogreyroom/skillctl`). Use when configuring a dotfiles skill library, linking or copying skills into a repo, syncing manifests, checking health, or exposing project skills to Raycast.
+description: Manage global, per-project, private, temporary, and Raycast AI agent skills with the skillctl CLI (`@rogreyroom/skillctl`). Use when configuring a dotfiles skill library, discovering or trying community skills, linking or copying skills into a repo, auditing security, validating evals, pinning versions, extracting CLAUDE.md/AGENTS.md sections, or syncing agent targets.
 ---
 
 # skillctl
 
-Use `skillctl` to manage AI agent skills (`SKILL.md` directories) from one central dotfiles library across VS Code (Copilot), Cursor, Antigravity, T3 Code (Codex + Claude Code), and Raycast.
+Use `skillctl` to manage AI agent skills (`SKILL.md` directories) from one central dotfiles library across VS Code (Copilot), Cursor, Antigravity, T3 Code (Codex + Claude Code), Windsurf, OpenCode, Gemini CLI, and Raycast.
 
 ## Core Concepts
 
 - **Central library:** `~/dotfiles/agent-skills/` (`skills/<kebab-case>/SKILL.md` + `index.yaml`).
-- **Global skills:** Linked into `~/.agents/skills/` (and optionally `~/.claude/skills/` and `~/.gemini/config/skills/`). Keep global skills lean.
+- **Private / paid skills:** `~/dotfiles/private-skills/` (auto-gitignored, symlink-only — never copied into repos or exported; teammates opt in via `--private-ref`).
+- **Global skills:** Linked into `~/.agents/skills/` (plus enabled Claude Code, Antigravity, and `extraTargets.global`). Keep global skills lean (<= 10 skills / <= 4,000 desc chars).
 - **Personal project skills:** Recorded in `.skillctl.local.json` with `mode: "link"` (symlinked into `.agents/skills/` and excluded via `.git/info/exclude`).
-- **Shared team skills:** Recorded in `.skillctl.json` with `mode: "copy"` (real files committed to git, with SHA-256 drift checks).
-- **Raycast bridge (macOS):** `~/.config/raycast/skills/` exposes the active project's skills (`skillctl raycast use`) without duplicating global skills.
+- **Shared team skills:** Recorded in `.skillctl.json` with `mode: "copy"` (real files committed to git, with SHA-256 hash & commit SHA verification).
+- **Ephemeral tryout skills:** Stored in `~/.config/skillctl/temp/<projectHash>/` (`skillctl try`), tracked in `.skillctl.local.json` (`temp: true`), audited without allowlist, and graduated via `try --keep` or wiped via `try --clean`.
+- **Raycast bridge (macOS):** `~/.config/raycast/skills/` exposes the active project's skills (`skillctl raycast use` / `raycast hook`) without duplicating global skills.
 
 ## Common Workflows
 
 ```bash
-# Inspect current setup (pass --json for scripting)
+# Inspect setup, library, project skills, and metadata (prefer --json programmatically)
 skillctl status --json
+skillctl list --json
+skillctl list -p --json              # active project skills (including temp descriptions & globals)
+skillctl list --private --json
+skillctl info [skill]                # interactive picker in TTY when omitted
+skillctl search <query> [--remote] [--json]
 
-# First-time setup or target configuration
-skillctl setup
+# First-time setup, migration, and target configuration
+skillctl setup                       # supports --yes, --library, --extra-global, --extra-project
+skillctl migrate [--overwrite] [--allow-unsafe]
+skillctl completion <zsh|bash|fish|powershell>
 
-# Detect stack, capture unmanaged repo skills, and sync project skills
+# Detect stack (including monorepo workspaces), capture unmanaged skills, and sync
 skillctl init
 
-# Add personal symlink or shared committed copy (supports @group bundles)
-skillctl add <skill|@group>
-skillctl add <skill|@group> --copy
+# Add/remove project skills or @group bundles
+skillctl add <skill|@group>                 # personal symlink (.skillctl.local.json)
+skillctl add <skill|@group> --copy          # committed team copy (.skillctl.json)
+skillctl add <skill> --temp                 # temporary project-only link
+skillctl add <private-skill> --private-ref  # opt-in reference for licensed teammates
 skillctl rm <skill|@group>
 
-# Re-sync symlinks/copies (supports monorepos & running from subdirectories)
+# Manage globals, @groups, private skills, and git-backed library
+skillctl global list|add|rm|sync
+skillctl group list|add|rm
+skillctl private list|add|rm
+skillctl library sync [--push]
+skillctl library export-plugin
+
+# Re-sync symlinks/copies & maintain tracked projects
 skillctl sync
-skillctl sync --install-missing      # auto-install missing public skills with recorded source
-skillctl sync --from-packages
+skillctl sync --install-missing [--strict]  # restore locked commit SHAs & verify lock hashes
+skillctl sync --from-packages               # link skills bundled in node_modules
 skillctl sync --all
-skillctl prune                       # remove deleted repos from trackedProjects
+skillctl prune [--dry-run] [--json]         # remove deleted repos from trackedProjects
 
 # Compare and push local edits in --copy skills back to the central library
 skillctl diff [skill]
 skillctl promote [skill] [--yes]
 
-# Validate frontmatter, quality lints, context budgets, trigger collisions, broken symlinks, duplicates, and copy drift
+# Health, quality lints, budgets, AGENTS/CLAUDE drift, evals.yaml & trigger collisions
 skillctl doctor --json
 skillctl doctor --all --fix          # audit & repair across all tracked projects
-skillctl doctor --strict --json      # CI mode: fail on warnings & copy drift
+skillctl doctor --strict --json      # CI mode: fail on warnings, copy drift, or hash mismatch
 
-# Security scan for prompt injection, hidden Unicode, credential exfiltration, and unsafe shell patterns
+# Local static security scan (23 rules, 100% offline; prints matched snippets on BLOCKED)
 skillctl audit --json
 skillctl audit --project --ci
-skillctl audit --ignore              # interactively suppress verified false positives in index.yaml
+skillctl audit --ignore              # interactively add exact rule codes to index.yaml auditIgnore
 skillctl audit <skill> --ignore <rule>
-skillctl audit --verbose             # also display info-level and ignored findings
-skillctl audit --no-allowlist        # bypass auditIgnore in index.yaml for a full scan
+skillctl audit <skill> --unignore <rule>
+skillctl audit --verbose             # include INFO and suppressed auditIgnore findings
+skillctl audit --no-allowlist        # bypass auditIgnore for a full raw scan (default in CI action)
 
-# Suggest skills to create/enable (uncovered stack, bloated CLAUDE.md/AGENTS.md, MCP recipes, match rules)
-skillctl suggest --json
+# Suggest, scaffold, edit, and extract skills
+skillctl suggest --json              # stack gaps, bloated docs, MCP recipes, match rules
 skillctl suggest --apply-rules
 skillctl suggest --prompt
+skillctl new [name] --template <basic|workflow|scripted|reference> --deps <pkgs> --files <globs> [--yes]
+skillctl edit [skill]
+skillctl extract CLAUDE.md --section "<heading>" --replace --link [--dry-run] [--json]
 
-# Scaffold a new best-practice skill in the central library (interactive wizard in TTY when flags omitted)
-skillctl new [name] --template workflow --deps <pkgs> --files <globs> [--yes]
-
-# Inspect library usage analytics, unused skills, and global promote/demote candidates
+# Library usage analytics & hygiene
 skillctl stats --json
 skillctl unused --json
 
-# Install git post-checkout/post-merge sync hooks & Raycast auto-switch shell hook
-skillctl hook install
-skillctl raycast hook zsh
+# Discover community skills & try temporarily without modifying dotfiles
+skillctl find <query> --limit 10 [--owner <org>] [--try|--install] [--json]
+skillctl try <owner/repo|https://skills.sh/owner/repo/skill|path> [--skill <name>]
+skillctl try --list [--json]
+skillctl try --keep <name> [--project|--global|--library] [--overwrite] [--allow-unsafe --save-ignore]
+skillctl try --clean
 
-# Import skills from GitHub, skills.sh URLs, offline --bundled companion skills, or tokenized npm installers
+# Import, pin, and update upstream skills
 skillctl install --bundled --global  # install built-in skillctl & extract-skill offline
 skillctl install owner/repo --list
-skillctl install owner/repo --plugin <name> --group <name> [--project|--global|--yes]
-skillctl install @aiforui/install@latest --token=<YOUR_TOKEN>
-skillctl add <private-skill> --private-ref   # reference-only in .skillctl.json for licensed teammates
-skillctl private list
-skillctl update --dry-run
+skillctl install owner/repo --plugin <name> --group <name> [--pin <tag|sha>] [--project|--global|--yes]
+skillctl install @scope/pkg@latest --token=<YOUR_TOKEN>
+skillctl update [skills...] [--dry-run] [--force] [--allow-unsafe --save-ignore] [--json]
+skillctl pin [skill...] [--ref <tag|sha>] [--list] [--json]
+skillctl unpin [skill...] [--json]
 
-# Export your dotfiles library as a Claude Code / Cursor plugin marketplace
-skillctl library export-plugin
+# Skill evaluation harness (evals.yaml)
+skillctl eval init [skill] [--overwrite] [--json]
+skillctl eval [skills...] [--strict] [--json]
+skillctl eval <skill> --agent <claude|codex> [--timeout <seconds>]
 
-# Expose current project skills to Raycast (macOS)
-skillctl raycast use
-
-# Discover remote community skills & try temporarily without adding to dotfiles
-skillctl find <query> --limit 10 [--try|--install]
-skillctl try <owner/repo> --skill <name>
-skillctl try --keep <name> [--project|--global|--library] [--save-ignore]
-skillctl try --clean                 # remove all temporary skills from project
-
-# Pin / unpin upstream versions & verify lockfile hashes on install-missing
-skillctl install <owner/repo> --pin <tag|sha> [--yes]
-skillctl pin [skill...] [--ref <tag|sha>] [--list]
-skillctl unpin [skill...]
-skillctl sync --install-missing --strict
-
-# Extract bloated CLAUDE.md / AGENTS.md sections into on-demand skills
-skillctl extract CLAUDE.md --section "<heading>" --replace --link
-
-# Validate & run skill evals (evals.yaml)
-skillctl eval init [skill]
-skillctl eval --json
-skillctl eval <skill> --agent claude
-
-# Interactive terminal dashboard (or run bare `skillctl` in a TTY)
-skillctl ui
-
-# Upgrade skillctl itself to the latest version from npm
-skillctl upgrade
+# Automation hooks, Raycast bridge (macOS), TUI dashboard, and self-upgrade
+skillctl hook install|uninstall|status
+skillctl raycast use|clear|add|rm|status|hook <zsh|bash|fish>
+skillctl ui                          # interactive TUI dashboard (default bare `skillctl` in TTY)
+skillctl upgrade [--check] [--manager <npm|pnpm|bun>]
 ```
 
-## Rules When Editing Skill Files
+## Rules When Running `skillctl` as an Agent
 
-- Keep skill folder names in `kebab-case` matching the `name` field in `SKILL.md` YAML frontmatter (required by Raycast and validated by `skillctl doctor`).
-- Never commit `.skillctl.local.json` or symlinked personal skills; use `--copy` (`.skillctl.json`) when teammates or CI need a skill in git.
-- Prefer `--json` flags (`status --json`, `list --json`, `doctor --json`) when inspecting state programmatically.
+- Keep skill folder names in `kebab-case` (<= 64 chars) matching the `name` field in `SKILL.md` YAML frontmatter.
+- Never commit `.skillctl.local.json`, symlinked personal skills, or private skills; use `--copy` (`.skillctl.json`) for shared repo skills.
+- Prefer `--json` (`status --json`, `list --json`, `doctor --json`, `audit --json`, `eval --json`) when inspecting state programmatically, and pass `--yes` / explicit arguments (`new`, `install`, `promote`) so commands never wait on interactive TTY prompts.
+- Never pass `--project` or run `skillctl add` with `$HOME` as the project directory (`~/.agents/skills` is global); use `skillctl global add` or `--global` instead.
+- Never pass `--allow-unsafe` blindly: inspect the printed `BLOCKED` line snippets first and confirm with the user.

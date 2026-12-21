@@ -30,32 +30,52 @@ Collect four concrete ingredients before writing:
 3. **Gotchas:** Every dead end, edge case, or project-specific landmine hit during the session.
 4. **Verification:** Concrete command(s) or assertions that prove the task succeeded.
 
-## 4. Scaffold & Populate via `skillctl`
+## 4. Extract or Scaffold via `skillctl`
+
+### Option A: Extracting an existing bloated section from `CLAUDE.md` / `AGENTS.md`
+
+Use `skillctl extract` directly (it audits the extracted markdown, creates the library skill, and optionally leaves a concise pointer behind):
+
+```bash
+# Preview first without writing files
+skillctl extract CLAUDE.md --section "<Heading>" --dry-run --json
+
+# Extract into library, replace section with a pointer, and attach to project (--link or --copy)
+skillctl extract CLAUDE.md --section "<Heading>" --name <kebab-case-name> --replace --link
+```
+
+### Option B: Scaffolding a new skill from session lessons
 
 Choose the right template for the task's fragility:
 
 - `--template basic`: lightweight guidelines (high freedom)
 - `--template workflow`: phased `Explore -> Plan -> Implement -> Verify` procedure
-- `--template scripted`: creates `scripts/` for deterministic steps where ad-hoc shell/code generation is error-prone
+- `--template scripted`: creates executable `scripts/run.sh` for deterministic steps where ad-hoc commands are error-prone
 - `--template reference`: creates `references/guide.md` for progressive disclosure when detailed schemas or docs are needed
+- Optional folders on any template: `--with-scripts`, `--with-references`, `--with-assets`
 
 ```bash
 skillctl new <kebab-case-name> \
   --template workflow \
   --description "<Third-person summary of what it does. Use when ...>" \
   --deps "<pkg1,pkg2>" \
-  --files "<config.*>"
+  --files "<config.*>" \
+  --yes
 ```
 
 Keep `SKILL.md` under 500 lines (~5,000 tokens). Write `description` strictly in the **third person** (never "I can help you...").
 
-## 5. Attach to the Project & Verify
+## 5. Attach, Add Evals & Verify
 
 ```bash
 # Personal symlink (git-excluded) or shared team copy (--copy)
 skillctl add <kebab-case-name>
 
-# Validate frontmatter, relative links, context budget, and trigger collisions
+# Scaffold & validate trigger heuristics (evals.yaml)
+skillctl eval init <kebab-case-name>
+skillctl eval <kebab-case-name> --strict
+
+# Validate frontmatter, relative links, context budget, evals.yaml, and trigger collisions
 skillctl doctor --strict
 
 # Verify no accidental secrets or unsafe patterns
