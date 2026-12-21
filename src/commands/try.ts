@@ -3,10 +3,12 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
+import * as p from "@clack/prompts";
 import pc from "picocolors";
 import {
   auditSkillDir,
   extractBlockedReasons,
+  isValidAuditRuleCode,
   type BlockedAuditReason,
 } from "../audit.js";
 import {
@@ -18,6 +20,7 @@ import {
 } from "../config.js";
 import {
   ensureLibraryScaffold,
+  estimateTokens,
   importSkillDirToLibrary,
   inspectSkillDir,
   loadLibraryIndex,
@@ -29,7 +32,9 @@ import {
   removeProjectSkillFiles,
   syncGitExclude,
   syncGitIgnoreFile,
+  syncGlobal,
   syncProject,
+  syncRaycast,
 } from "../linker.js";
 import {
   getLibrarySkillsDir,
@@ -53,8 +58,12 @@ export interface TryCommandOptions {
   clean?: boolean;
   keep?: string;
   list?: boolean;
+  global?: boolean;
+  library?: boolean;
+  project?: boolean;
   overwrite?: boolean;
   allowUnsafe?: boolean;
+  saveIgnore?: boolean;
   dir?: string;
   json?: boolean;
 }
@@ -179,6 +188,20 @@ export async function runTryCommand(
       process.exitCode = 1;
       return;
     }
+
+    const scopeFlags = [
+      options.project ? "--project" : null,
+      options.global ? "--global" : null,
+      options.library ? "--library" : null,
+    ].filter((f): f is string => f !== null);
+    if (scopeFlags.length > 1) {
+      console.error(
+        pc.red(`Cannot combine ${scopeFlags.join(" with ")} on \`skillctl try --keep\`.`),
+      );
+      process.exitCode = 1;
+      return;
+    }
+
     const localManifest = existing.local;
     const entry = localManifest?.skills[keepName];
     if (!entry?.temp) {
@@ -190,7 +213,11 @@ export async function runTryCommand(
     }
 
     const tempSkillDir = resolveSafeChildPath(projectTempDir, keepName);
-    if (await pathExists(tempSkillDir)) {
+    const hasTempDir = await pathExists(tempSkillDir);
+    let overriddenCritCodes: string[] = [];
+    let descTokens = 0;
+
+    if (hasTempDir) {
       const destLibraryDir = resolveSafeChildPath(
         getLibrarySkillsDir(config.libraryPath),
         keepName,
@@ -221,31 +248,186 @@ export async function runTryCommand(
         process.exitCode = 1;
         return;
       }
-      await ensureLibraryScaffold(config.libraryPath);
-      await importSkillDirToLibrary(tempSkillDir, config.libraryPath, keepName);
-      if (entry.source) {
-        const index = await loadLibraryIndex(config.libraryPath);
-        index.skills[keepName] = {
-          ...(index.skills[keepName] ?? {}),
-          source: entry.source,
-          updatedAt: new Date().toISOString(),
-        };
-        await saveLibraryIndex(config.libraryPath, index);
+      if (audit.criticalCount > 0 && options.allowUnsafe) {
+        overriddenCritCodes = [
+          ...new Set(
+            audit.findings
+              .filter((f) => f.severity === "critical" && isValidAuditRuleCode(f.code))
+              .map((f) => f.code),
+          ),
+        ].sort();
       }
+      try {
+        const info = await inspectSkillDir(tempSkillDir);
+        descTokens = estimateTokens(info.descriptionChars ?? 0);
+      } catch {
+        descTokens = 0;
+      }
+    }
+
+    // Decide destination scope: explicit flag -> interactive menu in TTY -> default "project"
+    type KeepScope = "project" | "global" | "library";
+    let targetScope: KeepScope = options.global
+      ? "global"
+      : options.library
+        ? "library"
+        : options.project
+          ? "project"
+          : "project";
+
+    if (
+      scopeFlags.length === 0 &&
+      !options.json &&
+      Boolean(process.stdout.isTTY && process.stdin.isTTY)
+    ) {
+      const tokenNote = descTokens > 0 ? ` (~${descTokens} desc tokens in every session)` : "";
+      const chosenScope = await p.select<KeepScope>({
+        message: `Where should "${sanitizeTerminalText(keepName)}" be active after saving to your library?`,
+        options: [
+          {
+            value: "project",
+            label: `Keep in this project (${sanitizeTerminalText(path.basename(projectDir))})`,
+            hint: "convert temp to a regular personal link here",
+          },
+          {
+            value: "global",
+            label: "Enable globally (~/.agents/skills)",
+            hint: `active in all projects; detach from this repo${tokenNote}`,
+          },
+          {
+            value: "library",
+            label: "Library only (not active here)",
+            hint: "save in central library and unlink from this project",
+          },
+        ],
+      });
+      if (p.isCancel(chosenScope)) {
+        p.cancel("Cancelled.");
+        return;
+      }
+      targetScope = chosenScope;
+    }
+
+    let shouldSaveIgnore = Boolean(options.saveIgnore);
+    if (
+      overriddenCritCodes.length > 0 &&
+      !shouldSaveIgnore &&
+      !options.json &&
+      Boolean(process.stdout.isTTY && process.stdin.isTTY)
+    ) {
+      const answer = await p.confirm({
+        message: `Save overridden audit rule(s) (${overriddenCritCodes.join(", ")}) to auditIgnore in index.yaml for "${sanitizeTerminalText(keepName)}"? (New rule types will still be blocked.)`,
+        initialValue: false,
+      });
+      if (!p.isCancel(answer)) {
+        shouldSaveIgnore = Boolean(answer);
+      }
+    }
+
+    await ensureLibraryScaffold(config.libraryPath);
+    if (hasTempDir) {
+      await importSkillDirToLibrary(tempSkillDir, config.libraryPath, keepName);
       await fs.rm(tempSkillDir, { recursive: true, force: true });
     }
 
-    delete entry.temp;
-    await saveProjectLocalManifest(projectDir, localManifest!);
-    await syncProject(projectDir, config);
+    const index = await loadLibraryIndex(config.libraryPath);
+    let indexDirty = false;
+    const prevEntry = index.skills[keepName] ?? {};
+    const mergedAuditIgnore =
+      shouldSaveIgnore && overriddenCritCodes.length > 0
+        ? [...new Set([...(prevEntry.auditIgnore ?? []), ...overriddenCritCodes])].sort()
+        : prevEntry.auditIgnore;
+
+    if (entry.source || (shouldSaveIgnore && overriddenCritCodes.length > 0)) {
+      index.skills[keepName] = {
+        ...prevEntry,
+        ...(entry.source ? { source: entry.source } : {}),
+        updatedAt: new Date().toISOString(),
+        ...(mergedAuditIgnore && mergedAuditIgnore.length > 0
+          ? { auditIgnore: mergedAuditIgnore }
+          : {}),
+      };
+      indexDirty = true;
+    }
+
+    if (targetScope === "global") {
+      if (!index.global.includes(keepName)) {
+        index.global = [...index.global, keepName].sort();
+        indexDirty = true;
+      }
+    }
+
+    if (indexDirty) {
+      await saveLibraryIndex(config.libraryPath, index);
+    }
+
+    const useClaude = existing.merged?.claude ?? config.agents.claude;
+    if (targetScope === "project") {
+      delete entry.temp;
+      await saveProjectLocalManifest(projectDir, localManifest!);
+      await syncProject(projectDir, config);
+    } else {
+      // Remove from current project so there is no duplicate with global or leftover temp link
+      delete localManifest!.skills[keepName];
+      await removeProjectSkillFiles(
+        projectDir,
+        keepName,
+        useClaude,
+        config.extraTargets?.project,
+      );
+      await saveProjectLocalManifest(projectDir, localManifest!);
+      await removeManifestIfEmpty(getProjectLocalManifestPath(projectDir));
+      await syncProject(projectDir, config);
+      const remaining = await loadMergedProjectManifest(projectDir);
+      if (!remaining.merged) {
+        await syncGitExclude(projectDir, []);
+        await syncGitIgnoreFile(projectDir, []);
+      }
+      if (targetScope === "global") {
+        await syncGlobal(config, index);
+        await syncRaycast(config, index);
+      }
+    }
 
     if (options.json) {
-      console.log(JSON.stringify({ action: "keep", skill: keepName }, null, 2));
+      console.log(
+        JSON.stringify(
+          {
+            action: "keep",
+            skill: keepName,
+            scope: targetScope,
+            savedAuditIgnore:
+              shouldSaveIgnore && overriddenCritCodes.length > 0
+                ? overriddenCritCodes
+                : [],
+          },
+          null,
+          2,
+        ),
+      );
       return;
     }
-    console.log(
-      `${icons.ok} ${pc.green(`Saved "${sanitizeTerminalText(keepName)}" to your central library and converted it to a regular personal link.`)}`,
-    );
+
+    if (targetScope === "global") {
+      console.log(
+        `${icons.ok} ${pc.green(`Saved "${sanitizeTerminalText(keepName)}" to your central library, enabled it globally (~/.agents/skills), and unlinked it from this project.`)}`,
+      );
+    } else if (targetScope === "library") {
+      console.log(
+        `${icons.ok} ${pc.green(`Saved "${sanitizeTerminalText(keepName)}" to your central library and unlinked it from this project.`)}`,
+      );
+    } else {
+      console.log(
+        `${icons.ok} ${pc.green(`Saved "${sanitizeTerminalText(keepName)}" to your central library and converted it to a regular personal link.`)}`,
+      );
+    }
+    if (shouldSaveIgnore && overriddenCritCodes.length > 0) {
+      console.log(
+        pc.dim(
+          `  Saved auditIgnore rule(s) (${overriddenCritCodes.join(", ")}) to index.yaml (other security checks remain active).`,
+        ),
+      );
+    }
     return;
   }
 

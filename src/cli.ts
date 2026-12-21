@@ -191,10 +191,14 @@ program
     [] as string[],
   )
   .option("--list", "List temporary skills active in this project")
-  .option("--keep <skill>", "Graduate a temporary skill into your central library")
+  .option("--keep <skill>", "Graduate a temporary skill into your central library (prompts for project/global/library in TTY)")
+  .option("-g, --global", "With --keep, enable globally (~/.agents/skills) and detach from this project")
+  .option("--library", "With --keep, save to central library only and detach from this project")
+  .option("-p, --project", "With --keep, keep linked in this project without prompting")
   .option("--overwrite", "With --keep, overwrite an existing library skill of the same name")
   .option("--clean", "Remove all temporary skills from this project")
-  .option("--allow-unsafe", "Allow trying a skill even if security audit reports critical findings")
+  .option("--allow-unsafe", "Allow trying or keeping a skill even if security audit reports critical findings")
+  .option("--save-ignore", "With --keep --allow-unsafe, save overridden audit rule codes into auditIgnore in index.yaml")
   .option("--dir <path>", "Target project directory")
   .option("--json", "Output machine-readable JSON")
   .action(lazy(() => import("./commands/try.js").then((m) => m.runTryCommand)));

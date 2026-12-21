@@ -3792,14 +3792,15 @@ eval "$(skillctl raycast hook zsh)"`,
       },
       {
         base: "skillctl try",
-        args: ["[source]", "--skill <name>", "--list", "--keep <skill>", "--overwrite", "--clean"],
+        args: ["[source]", "--skill <name>", "--list", "--keep <skill>", "--global|--library|--project", "--clean"],
         copy: "skillctl try owner/repo --skill vitest",
         cat: "project",
-        desc: "Test a remote (<code>owner/repo</code>, git URL, or <code>https://skills.sh/owner/repo/skill</code>) or local skill temporarily in the current project (with full security audit) without adding it to your dotfiles library.",
+        desc: "Test a remote (<code>owner/repo</code>, git URL, or <code>https://skills.sh/owner/repo/skill</code>) or local skill temporarily in the current project (with full security audit) without adding it to your dotfiles library. <code>--keep</code> lets you pick whether to keep it in this project, enable it globally, or save to the library only.",
         examples: [
           { cmd: "skillctl try antfu/skills --skill vitest", note: "Try a skill in this project only" },
           { cmd: "skillctl try https://skills.sh/tailscale/tailscale-skill/tailscale", note: "Try directly from a skills.sh skill URL" },
-          { cmd: "skillctl try --keep vitest", note: "Graduate a temporary skill into your dotfiles library" },
+          { cmd: "skillctl try --keep vitest", note: "Save to library and pick scope (project, global, or library only)" },
+          { cmd: "skillctl try --keep tailscale --global", note: "Save to library, enable globally, and detach from this repo" },
           { cmd: "skillctl try --clean", note: "Remove all temporary skills from this project" }
         ]
       },
