@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import YAML from "yaml";
+import { loadSkillEvals } from "./evals.js";
 import {
   getDefaultPrivateLibraryPath,
   getLibraryIndexPath,
@@ -548,11 +549,19 @@ export async function inspectSkillDir(
     });
   }
 
-  const [hasScripts, hasReferences, hasAssets] = await Promise.all([
+  const [hasScripts, hasReferences, hasAssets, loadedEvals] = await Promise.all([
     dirExists(path.join(skillDir, "scripts")),
     dirExists(path.join(skillDir, "references")),
     dirExists(path.join(skillDir, "assets")),
+    loadSkillEvals(skillDir),
   ]);
+  const hasEvals = Boolean(loadedEvals.filePath);
+  for (const evalErr of loadedEvals.errors) {
+    issues.push({
+      code: "invalid-evals-yaml",
+      message: evalErr,
+    });
+  }
 
   let content: string;
   try {
@@ -569,6 +578,7 @@ export async function inspectSkillDir(
       hasScripts,
       hasReferences,
       hasAssets,
+      hasEvals,
       issues,
     };
   }
@@ -696,6 +706,7 @@ export async function inspectSkillDir(
     hasScripts,
     hasReferences,
     hasAssets,
+    hasEvals,
     issues,
   };
 }

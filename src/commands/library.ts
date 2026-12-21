@@ -435,6 +435,7 @@ export async function runInfoCommand(skillName: string): Promise<void> {
   if (skill.hasScripts) extras.push(badge("scripts/", "blue"));
   if (skill.hasReferences) extras.push(badge("references/", "blue"));
   if (skill.hasAssets) extras.push(badge("assets/", "blue"));
+  if (skill.hasEvals) extras.push(badge("evals.yaml", "cyan"));
   rows.push([
     "Context size",
     `${pc.dim(sizeParts.join(" · "))}${extras.length > 0 ? ` ${extras.join(" ")}` : ""}`,

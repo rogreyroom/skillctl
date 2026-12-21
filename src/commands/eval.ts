@@ -1,0 +1,259 @@
+import fs from "node:fs/promises";
+import path from "node:path";
+import pc from "picocolors";
+import { loadConfig } from "../config.js";
+import {
+  buildStarterEvalsYaml,
+  evaluateTriggersHeuristic,
+  findEvalsFile,
+  loadSkillEvals,
+  runLiveEvalCases,
+  type EvalAgentRunner,
+  type EvalCaseRunResult,
+  type TriggerHeuristicCheck,
+} from "../evals.js";
+import { listLibrarySkills } from "../library.js";
+import { getPrivateLibraryPath } from "../paths.js";
+import { badge, icons, sanitizeTerminalText, sectionHeader } from "../ui.js";
+
+export interface EvalCommandOptions {
+  agent?: string;
+  timeout?: number;
+  strict?: boolean;
+  json?: boolean;
+  agentRunner?: EvalAgentRunner;
+}
+
+export async function runEvalInitCommand(
+  skillName: string,
+  options: { overwrite?: boolean; json?: boolean } = {},
+): Promise<void> {
+  const config = await loadConfig();
+  const skills = await listLibrarySkills(
+    config.libraryPath,
+    getPrivateLibraryPath(config),
+  );
+  const skill = skills.find((s) => s.name === skillName);
+  if (!skill) {
+    console.error(
+      pc.red(`Skill "${sanitizeTerminalText(skillName)}" not found in library.`),
+    );
+    process.exitCode = 1;
+    return;
+  }
+
+  const existing = await findEvalsFile(skill.dirPath);
+  if (existing && !options.overwrite) {
+    console.error(
+      pc.red(
+        `${existing} already exists (pass --overwrite to replace).`,
+      ),
+    );
+    process.exitCode = 1;
+    return;
+  }
+
+  const targetPath = path.join(skill.dirPath, "evals.yaml");
+  await fs.writeFile(targetPath, buildStarterEvalsYaml(skill), "utf8");
+
+  if (options.json) {
+    console.log(JSON.stringify({ created: targetPath, skill: skill.name }, null, 2));
+    return;
+  }
+  console.log(
+    `${icons.ok} ${pc.green(`Created starter evals at ${targetPath}`)}`,
+  );
+  console.log(
+    pc.dim(`  Validate with \`skillctl eval ${skill.name}\` or run live with \`--agent claude|codex\`.`),
+  );
+}
+
+export async function runEvalCommand(
+  skillNames: string[],
+  options: EvalCommandOptions = {},
+): Promise<void> {
+  let agent: "claude" | "codex" | undefined;
+  if (options.agent) {
+    const norm = options.agent.trim().toLowerCase();
+    if (norm !== "claude" && norm !== "codex") {
+      console.error(
+        pc.red(
+          `Unsupported --agent "${sanitizeTerminalText(options.agent)}". Supported agents: claude, codex.`,
+        ),
+      );
+      process.exitCode = 1;
+      return;
+    }
+    agent = norm;
+  }
+
+  const timeoutMs =
+    options.timeout && Number.isFinite(options.timeout) && options.timeout > 0
+      ? Math.round(options.timeout * 1000)
+      : 60_000;
+
+  const config = await loadConfig();
+  const librarySkills = await listLibrarySkills(
+    config.libraryPath,
+    getPrivateLibraryPath(config),
+  );
+  const byName = new Map(librarySkills.map((s) => [s.name, s]));
+
+  const missing: string[] = [];
+  const targets =
+    skillNames.length > 0
+      ? skillNames
+          .map((n) => {
+            const s = byName.get(n);
+            if (!s) missing.push(n);
+            return s;
+          })
+          .filter((s): s is NonNullable<typeof s> => Boolean(s))
+      : librarySkills.filter((s) => s.hasEvals);
+
+  if (targets.length === 0 && missing.length === 0) {
+    if (options.json) {
+      console.log(
+        JSON.stringify(
+          { passed: true, evaluated: 0, missing: [], results: [] },
+          null,
+          2,
+        ),
+      );
+      return;
+    }
+    console.log(
+      pc.yellow(
+        "No skills with evals.yaml found in your library. Create one with `skillctl eval init <skill>`.",
+      ),
+    );
+    return;
+  }
+
+  const results: Array<{
+    skill: string;
+    filePath: string | null;
+    schemaErrors: string[];
+    triggerChecks: TriggerHeuristicCheck[];
+    caseResults: EvalCaseRunResult[];
+    passed: boolean;
+  }> = [];
+
+  for (const skill of targets) {
+    const loaded = await loadSkillEvals(skill.dirPath);
+    if (!loaded.filePath) {
+      results.push({
+        skill: skill.name,
+        filePath: null,
+        schemaErrors: [
+          `No evals.yaml found for "${skill.name}". Run \`skillctl eval init ${skill.name}\`.`,
+        ],
+        triggerChecks: [],
+        caseResults: [],
+        passed: false,
+      });
+      continue;
+    }
+
+    const triggerChecks = loaded.evals
+      ? evaluateTriggersHeuristic(skill, loaded.evals)
+      : [];
+    const caseResults =
+      loaded.evals && loaded.errors.length === 0 && agent
+        ? await runLiveEvalCases(skill, loaded.evals, {
+            agent,
+            timeoutMs,
+            agentRunner: options.agentRunner,
+          })
+        : [];
+
+    const triggerFails = triggerChecks.filter((t) => !t.passed).length;
+    const caseFails = caseResults.filter((c) => !c.passed).length;
+    const passed =
+      loaded.errors.length === 0 &&
+      caseFails === 0 &&
+      (!options.strict || triggerFails === 0);
+
+    results.push({
+      skill: skill.name,
+      filePath: loaded.filePath,
+      schemaErrors: loaded.errors,
+      triggerChecks,
+      caseResults,
+      passed,
+    });
+  }
+
+  const overallPassed =
+    missing.length === 0 && results.every((r) => r.passed);
+
+  if (options.json) {
+    console.log(
+      JSON.stringify(
+        {
+          passed: overallPassed,
+          agent: agent ?? null,
+          strict: Boolean(options.strict),
+          evaluated: results.length,
+          missing,
+          results,
+        },
+        null,
+        2,
+      ),
+    );
+    if (!overallPassed) process.exitCode = 1;
+    return;
+  }
+
+  console.log(
+    sectionHeader(
+      "skillctl eval",
+      `${results.length} skill(s)${agent ? ` · live agent: ${agent}` : " · static schema + trigger heuristic"}`,
+    ),
+  );
+
+  if (missing.length > 0) {
+    console.log(
+      `  ${icons.err} ${pc.red(`Skill(s) not found in library: ${missing.join(", ")}`)}`,
+    );
+  }
+
+  for (const r of results) {
+    const statusBadge = r.passed ? badge("PASS", "green") : badge("FAIL", "red");
+    console.log(`\n  ${statusBadge} ${pc.bold(sanitizeTerminalText(r.skill))}`);
+    for (const err of r.schemaErrors) {
+      console.log(`    ${icons.err} ${pc.red(sanitizeTerminalText(err))}`);
+    }
+    if (r.triggerChecks.length > 0) {
+      const trigPassed = r.triggerChecks.filter((t) => t.passed).length;
+      console.log(
+        `    ${pc.dim(`Trigger heuristic: ${trigPassed}/${r.triggerChecks.length} passed`)}`,
+      );
+      for (const t of r.triggerChecks) {
+        if (t.passed) continue;
+        const label =
+          t.expected === "trigger"
+            ? "No description keyword match for should_trigger prompt"
+            : `High keyword overlap (${t.matchedKeywords.join(", ")}) on should_not_trigger prompt`;
+        console.log(
+          `      ${icons.warn} ${pc.yellow(label)}: ${pc.dim(`"${sanitizeTerminalText(t.prompt)}"`)}`,
+        );
+      }
+    }
+    for (const c of r.caseResults) {
+      const cIcon = c.passed ? icons.ok : icons.err;
+      console.log(
+        `    ${cIcon} case ${pc.bold(sanitizeTerminalText(c.name))}`,
+      );
+      for (const fail of c.failures) {
+        console.log(`      ${pc.red("•")} ${sanitizeTerminalText(fail)}`);
+      }
+    }
+  }
+
+  console.log("");
+  if (!overallPassed) {
+    process.exitCode = 1;
+  }
+}

@@ -433,6 +433,22 @@ program
   .option("--json", "Output machine-readable JSON")
   .action(lazy(() => import("./commands/audit.js").then((m) => m.runAuditCommand)));
 
+const evalCmd = program
+  .command("eval [skills...]")
+  .description("Validate evals.yaml harnesses, score trigger heuristics, and optionally run live cases via claude or codex")
+  .option("--agent <claude|codex>", "Run eval task cases live using your local authenticated claude or codex CLI")
+  .option("--timeout <seconds>", "Per-case timeout in seconds (default: 60)", (val: string) => Number.parseFloat(val))
+  .option("--strict", "Exit with code 1 if any heuristic trigger check warns")
+  .option("--json", "Output machine-readable JSON")
+  .action(lazy(() => import("./commands/eval.js").then((m) => m.runEvalCommand)));
+
+evalCmd
+  .command("init <skill>")
+  .description("Scaffold a starter evals.yaml inside a library skill directory")
+  .option("--overwrite", "Overwrite an existing evals.yaml")
+  .option("--json", "Output machine-readable JSON")
+  .action(lazy(() => import("./commands/eval.js").then((m) => m.runEvalInitCommand)));
+
 program
   .command("doctor")
   .description("Check for broken symlinks, duplicates, invalid SKILL.md files, and copy drift")
