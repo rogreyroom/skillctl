@@ -5,6 +5,24 @@ All notable changes to `skillctl` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.12.0] - 2026-12-21
+
+### Added
+- **Interactive DX pickers for missing arguments & flows** — commands invoked in an interactive TTY (outside `CI=true`) now open clean `@clack/prompts` pickers when optional arguments/flags are omitted, while preserving explicit flags and strict exit codes for scripting/CI:
+  - `skillctl info [skill]`: interactive library skill picker when `<skill>` is omitted.
+  - `skillctl eval init [skill]`: interactive picker filtered to library skills without `evals.yaml`.
+  - `skillctl pin [skills...] [--list]` & `skillctl unpin [skills...]`: interactive multiselect pickers for unpinned/pinned skills (`--list` prints pinned skills without prompting).
+  - `skillctl new [name] [--yes]`: interactive template (`basic|workflow|scripted|reference`) and optional folder (`scripts/`, `references/`, `assets/`) wizard when flags are omitted (`--yes` skips all prompts and generates a valid default description).
+  - `skillctl install [source] [--project|--global|--yes|--dir]`: post-install scope prompt in TTY (`Library only`, `Add to current project`, or `Enable globally` with live description token cost hint), plus explicit `--project`/`--global`/`--yes` flags and duplicate-project warnings.
+  - `skillctl promote [skill] [--yes]`: interactive multiselect picker when multiple `--copy` skills have drifted, with missing-on-disk reporting.
+- **Offline built-in companion skills (`skillctl install --bundled`)** — installs `skillctl` and `extract-skill` directly from the installed npm package without cloning GitHub (works with `--global`, `--project`, `--skill`, `--list`, and interactive `skillctl setup`), documented in `README.md` and `docs/index.html` (*Recipe 10*).
+- **Temp skill metadata in `skillctl list -p`** — `list -p` and `list -p --json` now inspect and display descriptions and `SKILL.md` issues for ephemeral `temp` skills stored in `projectTempDir` (while keeping library-mode `list --json` isolated from shadowing temp skills).
+- **Security & Audit transparency docs** — dedicated interactive `#security` section in `docs/index.html` (complete filterable 23-rule catalog, flag & trust-boundary breakdown, `BLOCKED` snippet example), `Temp Tryout` topology tab, Phase 2/3 workflow playbooks, and matching `README.md` Security section.
+
+### Security & Hardening
+- **`$HOME` guardrail on project commands** — refuses `skillctl install --project` and `skillctl add` when the resolved project directory is `$HOME` (where `~/.agents/skills` is the global skill directory), and hides the "Add to current project" post-install option when invoked from `$HOME`.
+- **Shared `isInteractiveTty()` helper (`!process.env.CI`)** — prevents unexpected interactive hangs on CI runners that allocate a pseudo-TTY, validates `--list` / `--ref` conflicts upfront in `pin`, forwards `--dir` from `find --install`, and sanitizes `commit` strings in `pin`/`unpin` picker hints.
+
 ## [0.11.0] - 2026-12-21
 
 ### Added
