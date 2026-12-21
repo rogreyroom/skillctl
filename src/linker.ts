@@ -266,10 +266,11 @@ export async function syncGlobal(
       linked.add(skillName);
     }
 
+    const keepNames = new Set([...desired].filter((s) => !missing.has(s)));
     const stale = await cleanupStaleLibraryLinks(
       targetDir,
       [librarySkillsDir, privateLibraryDir],
-      desired,
+      keepNames,
     );
     for (const s of stale) removed.add(s);
   }
@@ -987,7 +988,7 @@ export async function syncRaycast(
   const removed = await cleanupStaleLibraryLinks(
     raycastDir,
     cleanupRoots,
-    desired,
+    new Set(linked),
   );
 
   return {

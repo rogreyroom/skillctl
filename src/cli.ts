@@ -416,6 +416,13 @@ program
   )
   .action(lazy(() => import("./commands/install.js").then((m) => m.runInstallCommand)));
 
+program
+  .command("uninstall [skills...]")
+  .description("Remove skill(s) from your central public/private library and clean index, groups, and global links")
+  .option("-y, --yes", "Skip confirmation prompt (required in non-interactive shells)")
+  .option("--json", "Output machine-readable JSON")
+  .action(lazy(() => import("./commands/lifecycle.js").then((m) => m.runUninstallSkillCommand)));
+
 const privateCmd = program
   .command("private")
   .description("Manage private/licensed skills stored in git-ignored private-skills/");
@@ -457,6 +464,13 @@ libraryCmd
   .option("--dry-run", "Preview generated manifests without writing files")
   .option("--json", "Output generated manifests as JSON")
   .action(lazy(() => import("./commands/library.js").then((m) => m.runLibraryExportPluginCommand)));
+
+libraryCmd
+  .command("rm [skills...]")
+  .description("Alias for `skillctl uninstall` — remove skill(s) from your central library")
+  .option("-y, --yes", "Skip confirmation prompt (required in non-interactive shells)")
+  .option("--json", "Output machine-readable JSON")
+  .action(lazy(() => import("./commands/lifecycle.js").then((m) => m.runUninstallSkillCommand)));
 
 program
   .command("update [skills...]")

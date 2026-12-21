@@ -2312,7 +2312,7 @@
             />
             <span class="search-kbd" aria-hidden="true">/</span>
           </div>
-          <span class="section-kicker tnum" id="cmd-count">34 COMMANDS</span>
+          <span class="section-kicker tnum" id="cmd-count">35 COMMANDS</span>
         </div>
 
         <div class="cmd-cats" id="cmd-cats" role="group" aria-label="Filter commands by category">
@@ -4309,13 +4309,25 @@ jobs:
       },
       {
         base: "skillctl library",
-        args: ["sync [--push]", "export-plugin"],
+        args: ["sync [--push]", "export-plugin", "rm [skills...]"],
         copy: "skillctl library sync",
         cat: "library",
-        desc: "Pull (and optionally push) your git-backed dotfiles library and re-sync global/Raycast links, or export <code>.claude-plugin/marketplace.json</code> and <code>plugin.json</code> from your <code>@groups</code>.",
+        desc: "Pull (and optionally push) your git-backed dotfiles library and re-sync global/Raycast links, export <code>.claude-plugin/marketplace.json</code> and <code>plugin.json</code> from your <code>@groups</code>, or remove skills from the library (<code>library rm</code>).",
         examples: [
           { cmd: "skillctl library sync --push", note: "Rebase-pull, push dotfiles, and re-sync links" },
-          { cmd: "skillctl library export-plugin", note: "Generate Claude Code / Cursor plugin manifests" }
+          { cmd: "skillctl library export-plugin", note: "Generate Claude Code / Cursor plugin manifests" },
+          { cmd: "skillctl library rm old-skill --yes", note: "Alias for skillctl uninstall" }
+        ]
+      },
+      {
+        base: "skillctl uninstall",
+        args: ["[skills...]", "--yes", "--json"],
+        copy: "skillctl uninstall old-skill --yes",
+        cat: "library",
+        desc: "Permanently remove skill(s) from your central public or private library, prune <code>index.yaml</code>, <code>@groups</code>, global targets, and Raycast pins, and warn about tracked project references (never deletes committed <code>--copy</code> files in external repos).",
+        examples: [
+          { cmd: "skillctl uninstall old-skill", note: "Confirm and remove a skill from dotfiles" },
+          { cmd: "skillctl uninstall old-skill --yes --json", note: "Non-interactive removal for scripts" }
         ]
       },
       {
