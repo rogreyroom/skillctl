@@ -87,16 +87,18 @@ describe("Phase 3 Interactive DX & Ergonomic Polish", () => {
   let tmpHome: string;
   let libraryPath: string;
   let projectDir: string;
-  const origHome = process.env.HOME;
-  const origXdg = process.env.XDG_CONFIG_HOME;
+  let prevHome: string | undefined;
+  let prevConfigDir: string | undefined;
 
   beforeEach(async () => {
     tmpHome = await fs.mkdtemp(path.join(os.tmpdir(), "skillctl-p3-"));
-    process.env.HOME = tmpHome;
-    process.env.XDG_CONFIG_HOME = path.join(tmpHome, ".config");
+    prevHome = process.env.SKILLCTL_HOME;
+    prevConfigDir = process.env.SKILLCTL_CONFIG_DIR;
+    process.env.SKILLCTL_HOME = tmpHome;
+    process.env.SKILLCTL_CONFIG_DIR = path.join(tmpHome, ".config", "skillctl");
     libraryPath = path.join(tmpHome, "dotfiles", "agent-skills");
     projectDir = path.join(tmpHome, "projects", "dx-app");
-    await fs.mkdir(projectDir, { recursive: true });
+    await fs.mkdir(path.join(projectDir, ".git", "info"), { recursive: true });
     const config = createDefaultConfig();
     config.libraryPath = libraryPath;
     config.agents.claude = false;
@@ -106,8 +108,10 @@ describe("Phase 3 Interactive DX & Ergonomic Polish", () => {
   });
 
   afterEach(async () => {
-    process.env.HOME = origHome;
-    process.env.XDG_CONFIG_HOME = origXdg;
+    if (prevHome === undefined) delete process.env.SKILLCTL_HOME;
+    else process.env.SKILLCTL_HOME = prevHome;
+    if (prevConfigDir === undefined) delete process.env.SKILLCTL_CONFIG_DIR;
+    else process.env.SKILLCTL_CONFIG_DIR = prevConfigDir;
     process.exitCode = 0;
     await fs.rm(tmpHome, { recursive: true, force: true });
   });

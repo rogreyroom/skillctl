@@ -74,16 +74,19 @@ describe("Phase 2 features: find, try, pinning/lockfile, evals, extract, AGENTS/
   let libraryPath: string;
   let projectDir: string;
   let prevHome: string | undefined;
+  let prevConfigDir: string | undefined;
 
   beforeEach(async () => {
     tmpHome = await fs.mkdtemp(path.join(os.tmpdir(), "skillctl-p2-"));
     prevHome = process.env.SKILLCTL_HOME;
+    prevConfigDir = process.env.SKILLCTL_CONFIG_DIR;
     process.env.SKILLCTL_HOME = tmpHome;
+    process.env.SKILLCTL_CONFIG_DIR = path.join(tmpHome, ".config", "skillctl");
 
     libraryPath = path.join(tmpHome, "dotfiles", "agent-skills");
     projectDir = path.join(tmpHome, "projects", "acme-app");
     await fs.mkdir(getLibrarySkillsDir(libraryPath), { recursive: true });
-    await fs.mkdir(path.join(projectDir, ".git"), { recursive: true });
+    await fs.mkdir(path.join(projectDir, ".git", "info"), { recursive: true });
   });
 
   afterEach(async () => {
@@ -92,6 +95,11 @@ describe("Phase 2 features: find, try, pinning/lockfile, evals, extract, AGENTS/
       delete process.env.SKILLCTL_HOME;
     } else {
       process.env.SKILLCTL_HOME = prevHome;
+    }
+    if (prevConfigDir === undefined) {
+      delete process.env.SKILLCTL_CONFIG_DIR;
+    } else {
+      process.env.SKILLCTL_CONFIG_DIR = prevConfigDir;
     }
     await fs.rm(tmpHome, { recursive: true, force: true });
   });
@@ -611,7 +619,13 @@ describe("Phase 2 features: find, try, pinning/lockfile, evals, extract, AGENTS/
         "---\nname: legacy-good\ndescription: Safe legacy skill. Use for test.\n---\n# Clean\n",
         "utf8",
       );
-      await fs.symlink("/etc/hosts", path.join(legacyGood, "sneaky-link"));
+      const sneakyTarget = path.join(tmpHome, "sneaky-target");
+      await fs.mkdir(sneakyTarget, { recursive: true });
+      await fs.symlink(
+        sneakyTarget,
+        path.join(legacyGood, "sneaky-link"),
+        process.platform === "win32" ? "junction" : "dir",
+      );
 
       process.exitCode = 0;
       await runMigrateCommand({});
@@ -783,12 +797,24 @@ describe("Phase 2 features: find, try, pinning/lockfile, evals, extract, AGENTS/
       expect(replacedCrlf).toContain("\r\n");
       expect(replacedCrlf).toContain("# Next Top-Level Section");
 
-      // Symlink escaping project dir is blocked
-      const outsideMd = path.join(tmpHome, "outside-secret.md");
-      await fs.writeFile(outsideMd, "## Secret\nSensitive text\n", "utf8");
-      await fs.symlink(outsideMd, path.join(projectDir, "ESCAPE.md"));
+      // Symlink escaping project dir is blocked (uses directory junction on win32 so it runs without admin)
+      const outsideDir = path.join(tmpHome, "outside-secret-dir");
+      await fs.mkdir(outsideDir, { recursive: true });
+      await fs.writeFile(
+        path.join(outsideDir, "secret.md"),
+        "## Secret\nSensitive text\n",
+        "utf8",
+      );
+      await fs.symlink(
+        outsideDir,
+        path.join(projectDir, "escape-link"),
+        process.platform === "win32" ? "junction" : "dir",
+      );
       process.exitCode = 0;
-      await runExtractCommand("ESCAPE.md", { section: "Secret", dir: projectDir });
+      await runExtractCommand("escape-link/secret.md", {
+        section: "Secret",
+        dir: projectDir,
+      });
       expect(process.exitCode).toBe(1);
 
       // Prompt injection inside extracted markdown is blocked without --allow-unsafe

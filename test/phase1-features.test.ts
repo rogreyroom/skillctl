@@ -55,16 +55,19 @@ describe("Phase 1 features: audit, linting, collisions, suggest, new templates, 
   let libraryPath: string;
   let projectDir: string;
   let prevHome: string | undefined;
+  let prevConfigDir: string | undefined;
 
   beforeEach(async () => {
     tmpHome = await fs.mkdtemp(path.join(os.tmpdir(), "skillctl-p1-"));
     prevHome = process.env.SKILLCTL_HOME;
+    prevConfigDir = process.env.SKILLCTL_CONFIG_DIR;
     process.env.SKILLCTL_HOME = tmpHome;
+    process.env.SKILLCTL_CONFIG_DIR = path.join(tmpHome, ".config", "skillctl");
 
     libraryPath = path.join(tmpHome, "dotfiles", "agent-skills");
     projectDir = path.join(tmpHome, "projects", "acme-app");
     await fs.mkdir(getLibrarySkillsDir(libraryPath), { recursive: true });
-    await fs.mkdir(path.join(projectDir, ".git"), { recursive: true });
+    await fs.mkdir(path.join(projectDir, ".git", "info"), { recursive: true });
   });
 
   afterEach(async () => {
@@ -73,6 +76,11 @@ describe("Phase 1 features: audit, linting, collisions, suggest, new templates, 
       delete process.env.SKILLCTL_HOME;
     } else {
       process.env.SKILLCTL_HOME = prevHome;
+    }
+    if (prevConfigDir === undefined) {
+      delete process.env.SKILLCTL_CONFIG_DIR;
+    } else {
+      process.env.SKILLCTL_CONFIG_DIR = prevConfigDir;
     }
     await fs.rm(tmpHome, { recursive: true, force: true });
   });
