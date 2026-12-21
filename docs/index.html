@@ -2470,6 +2470,7 @@
               autocomplete="off"
               spellcheck="false"
             />
+            <span class="search-kbd" aria-hidden="true">/</span>
           </div>
         </div>
 
@@ -4602,15 +4603,24 @@ jobs:
 
     cmdFilterEl.addEventListener("input", renderCommands);
 
-    // Keyboard shortcut: "/" focuses command filter; Escape clears it when focused
+    // Keyboard shortcut: "/" focuses the active section's search input (Security when in view, else Commands); Escape clears it
     document.addEventListener("keydown", (e) => {
       if (e.isComposing) return;
+      const secFilterEl = document.getElementById("sec-rule-filter");
       if (e.key === "/" && !e.metaKey && !e.ctrlKey && !e.altKey) {
         const tag = document.activeElement?.tagName;
         if (tag !== "INPUT" && tag !== "TEXTAREA" && tag !== "SELECT") {
           e.preventDefault();
-          cmdFilterEl.focus();
-          cmdFilterEl.scrollIntoView({ behavior: "smooth", block: "center" });
+          const secEl = document.getElementById("security");
+          const secRect = secEl?.getBoundingClientRect();
+          const secInView =
+            secFilterEl &&
+            secRect &&
+            secRect.top < window.innerHeight * 0.7 &&
+            secRect.bottom > 80;
+          const targetInput = secInView ? secFilterEl : cmdFilterEl;
+          targetInput.focus();
+          targetInput.scrollIntoView({ behavior: "smooth", block: "center" });
         }
       } else if (e.key === "Escape" && document.activeElement === cmdFilterEl) {
         if (cmdFilterEl.value) {
@@ -4618,6 +4628,13 @@ jobs:
           renderCommands();
         } else {
           cmdFilterEl.blur();
+        }
+      } else if (e.key === "Escape" && secFilterEl && document.activeElement === secFilterEl) {
+        if (secFilterEl.value) {
+          secFilterEl.value = "";
+          secFilterEl.dispatchEvent(new Event("input"));
+        } else {
+          secFilterEl.blur();
         }
       }
     });
