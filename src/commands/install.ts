@@ -1740,6 +1740,7 @@ export async function runUnpinCommand(
 
 export async function runMigrateCommand(options: {
   overwrite?: boolean;
+  allowUnsafe?: boolean;
 }): Promise<void> {
   const config = await loadConfig();
   await ensureLibraryScaffold(config.libraryPath);
@@ -1754,6 +1755,7 @@ export async function runMigrateCommand(options: {
   ];
   const migrated: string[] = [];
   const skipped: string[] = [];
+  const blocked: Array<{ name: string; reasons: string[] }> = [];
 
   for (const srcRoot of sources) {
     let entries;
@@ -1766,7 +1768,7 @@ export async function runMigrateCommand(options: {
     }
 
     for (const entry of entries) {
-      if (entry.name.startsWith(".")) continue;
+      if (entry.name.startsWith(".") || !isSafeSkillSegment(entry.name)) continue;
       const fullPath = path.join(srcRoot, entry.name);
       try {
         const lstat = await fs.lstat(fullPath);
@@ -1776,7 +1778,7 @@ export async function runMigrateCommand(options: {
         continue;
       }
 
-      const destDir = path.join(librarySkillsDir, entry.name);
+      const destDir = resolveSafeChildPath(librarySkillsDir, entry.name);
       let exists = false;
       try {
         await fs.access(destDir);
@@ -1790,8 +1792,21 @@ export async function runMigrateCommand(options: {
         continue;
       }
 
-      await fs.rm(destDir, { recursive: true, force: true });
-      await fs.cp(fullPath, destDir, { recursive: true });
+      const audit = await auditSkillDir(fullPath, entry.name);
+      if (audit.criticalCount > 0 && !options.allowUnsafe) {
+        blocked.push({
+          name: entry.name,
+          reasons: audit.findings
+            .filter((f) => f.severity === "critical")
+            .map(
+              (f) =>
+                `[${f.code}] ${f.file}${f.line ? `:${f.line}` : ""}: ${f.message}`,
+            ),
+        });
+        continue;
+      }
+
+      await copySkillDir(fullPath, destDir);
       migrated.push(entry.name);
     }
   }
@@ -1802,10 +1817,24 @@ export async function runMigrateCommand(options: {
         `Migrated ${migrated.length} skill(s) into ${librarySkillsDir}: ${migrated.join(", ")}`,
       ),
     );
-  } else {
+  } else if (blocked.length === 0) {
     console.log(pc.dim("No new skills found to migrate."));
   }
   if (skipped.length > 0) {
     console.log(pc.yellow(`Skipped (already in library): ${skipped.join(", ")}`));
+  }
+  if (blocked.length > 0) {
+    for (const b of blocked) {
+      console.error(
+        `${badge("BLOCKED", "red")} ${pc.red(`Security audit blocked migrating "${sanitizeTerminalText(b.name)}":`)}`,
+      );
+      for (const r of b.reasons) {
+        console.error(`  ${pc.red("•")} ${sanitizeTerminalText(r)}`);
+      }
+    }
+    console.error(
+      pc.dim("  Review the source folder, or pass --allow-unsafe to override."),
+    );
+    process.exitCode = 1;
   }
 }

@@ -125,6 +125,70 @@ async function checkTokenLeaks(
   }
 }
 
+async function checkInstructionFileConsistency(
+  projectDir: string,
+  issues: DoctorIssue[],
+  labelPrefix = "",
+): Promise<void> {
+  const agentsPath = path.join(projectDir, "AGENTS.md");
+  const claudePath = path.join(projectDir, "CLAUDE.md");
+
+  let agentsStat;
+  let claudeStat;
+  try {
+    [agentsStat, claudeStat] = await Promise.all([
+      fs.lstat(agentsPath),
+      fs.lstat(claudePath),
+    ]);
+  } catch {
+    return; // One or both do not exist
+  }
+
+  // Symlinked pair (e.g. CLAUDE.md -> AGENTS.md) is the ideal single-source setup
+  if (agentsStat.isSymbolicLink() || claudeStat.isSymbolicLink()) return;
+  if (!agentsStat.isFile() || !claudeStat.isFile()) return;
+
+  let agentsContent: string;
+  let claudeContent: string;
+  try {
+    [agentsContent, claudeContent] = await Promise.all([
+      fs.readFile(agentsPath, "utf8"),
+      fs.readFile(claudePath, "utf8"),
+    ]);
+  } catch {
+    return;
+  }
+
+  const normA = agentsContent.replace(/\r\n/g, "\n").trim();
+  const normC = claudeContent.replace(/\r\n/g, "\n").trim();
+  if (!normA || !normC) return;
+
+  // If either file explicitly delegates to the other (e.g. `@AGENTS.md` or mentions `AGENTS.md`/`CLAUDE.md`), skip warning
+  if (/\bAGENTS\.md\b/i.test(normC) || /\bCLAUDE\.md\b/i.test(normA)) {
+    return;
+  }
+
+  if (normA === normC) {
+    issues.push({
+      severity: "warn",
+      scope: "project",
+      code: "duplicate-instruction-files",
+      message: `${labelPrefix}AGENTS.md and CLAUDE.md are separate files with identical content. Consider symlinking CLAUDE.md -> AGENTS.md (or using @AGENTS.md) to prevent drift.`,
+      projectDir,
+      fixable: false,
+    });
+  } else {
+    issues.push({
+      severity: "warn",
+      scope: "project",
+      code: "instruction-file-drift",
+      message: `${labelPrefix}Both AGENTS.md and CLAUDE.md exist separately without referencing each other — project instructions may drift across agents.`,
+      projectDir,
+      fixable: false,
+    });
+  }
+}
+
 async function checkProjectDoctorIssues(
   config: AppConfig,
   index: LibraryIndex,
@@ -139,6 +203,8 @@ async function checkProjectDoctorIssues(
   includeProjectLabel: boolean,
 ): Promise<void> {
   const prefix = includeProjectLabel ? `[${path.basename(projectDir)}] ` : "";
+
+  await checkInstructionFileConsistency(projectDir, issues, prefix);
 
   await checkTokenLeaks(
     [

@@ -131,6 +131,28 @@ program
   .action(lazy(() => import("./commands/suggest.js").then((m) => m.runSuggestCommand)));
 
 program
+  .command("extract <file>")
+  .description("Extract a bloated ## / ### section from CLAUDE.md or AGENTS.md into a reusable library skill")
+  .option("--section <heading>", "Heading text (exact or substring) to extract")
+  .option("--name <kebab-case>", "Target skill name (defaults to kebab-case of heading)")
+  .option("-d, --description <text>", "Custom third-person skill description")
+  .option("--replace", "Replace the extracted section in the source file with a concise pointer")
+  .option("--link", "Also attach the extracted skill to the current project as a personal symlink")
+  .option("--copy", "Also attach the extracted skill to the current project as a committed copy")
+  .option("--overwrite", "Overwrite if a skill with the same name already exists in library")
+  .option("--dry-run", "Preview extraction without writing files")
+  .option("--dir <path>", "Target project directory")
+  .option("--json", "Output machine-readable JSON")
+  .action(lazy(() => import("./commands/extract.js").then((m) => m.runExtractCommand)));
+
+program
+  .command("ui")
+  .alias("dashboard")
+  .description("Open interactive terminal dashboard to toggle project/global skills and inspect live token budgets")
+  .option("--dir <path>", "Target project directory")
+  .action(lazy(() => import("./commands/dashboard.js").then((m) => m.runDashboardCommand)));
+
+program
   .command("edit [skill]")
   .description("Open a skill's SKILL.md in $EDITOR and validate frontmatter on save")
   .action(lazy(() => import("./commands/library.js").then((m) => m.runEditCommand)));
@@ -415,8 +437,9 @@ program
 
 program
   .command("migrate")
-  .description("Import existing skills from ~/.agents, ~/.claude, ~/.cursor, and ~/.codegpt into library")
+  .description("Import existing skills from ~/.agents, ~/.claude, ~/.cursor, and ~/.codegpt into library (with security audit & symlink stripping)")
   .option("--overwrite", "Overwrite existing skills with the same name")
+  .option("--allow-unsafe", "Migrate even if security audit reports critical findings")
   .action(lazy(() => import("./commands/install.js").then((m) => m.runMigrateCommand)));
 
 program
@@ -504,8 +527,16 @@ Examples:
 
 const updateNotifier = startUpdateCheck();
 
-program
-  .parseAsync(process.argv)
+const isBareInteractiveRun =
+  process.argv.length <= 2 &&
+  Boolean(process.stdout.isTTY && process.stdin.isTTY) &&
+  !process.env.CI;
+
+const runPromise = isBareInteractiveRun
+  ? import("./commands/dashboard.js").then((m) => m.runDashboardCommand({}))
+  : program.parseAsync(process.argv);
+
+runPromise
   .then(() => updateNotifier.notifyIfAvailable())
   .catch((err) => {
     console.error(err instanceof Error ? err.message : String(err));
