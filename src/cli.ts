@@ -423,6 +423,12 @@ program
   .option("--json", "Output machine-readable JSON")
   .action(lazy(() => import("./commands/lifecycle.js").then((m) => m.runUninstallSkillCommand)));
 
+program
+  .command("rename <oldName> <newName>")
+  .description("Rename a library skill folder, SKILL.md frontmatter name, index/group/global/Raycast refs, and tracked projects")
+  .option("--json", "Output machine-readable JSON")
+  .action(lazy(() => import("./commands/lifecycle.js").then((m) => m.runRenameSkillCommand)));
+
 const privateCmd = program
   .command("private")
   .description("Manage private/licensed skills stored in git-ignored private-skills/");

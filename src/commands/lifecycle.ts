@@ -1,25 +1,46 @@
+import crypto from "node:crypto";
 import fs from "node:fs/promises";
+import path from "node:path";
 import * as p from "@clack/prompts";
 import pc from "picocolors";
+import YAML from "yaml";
 import {
   loadConfig,
   loadMergedProjectManifest,
+  normalizeProjectTargetPath,
   saveConfig,
+  saveProjectLocalManifest,
+  saveProjectManifest,
 } from "../config.js";
 import {
+  computeDirHash,
+  isValidSkillName,
   listLibrarySkills,
   loadLibraryIndex,
+  MAX_SKILL_NAME_LENGTH,
   saveLibraryIndex,
 } from "../library.js";
-import { pathExists, syncGlobal, syncRaycast } from "../linker.js";
 import {
+  pathExists,
+  syncGlobal,
+  syncProject,
+  syncRaycast,
+} from "../linker.js";
+import {
+  expandHome,
   getGlobalAgentsSkillsDir,
+  getGlobalAntigravitySkillsDir,
+  getGlobalClaudeSkillsDir,
   getLibrarySkillsDir,
   getPrivateLibraryPath,
+  getProjectAgentsSkillsDir,
+  getProjectClaudeSkillsDir,
   getProjectTempSkillsDir,
   getRaycastSkillsDir,
+  isPathInside,
   isSafeSkillSegment,
   resolveSafeChildPath,
+  writeFileAtomic,
 } from "../paths.js";
 import {
   badge,
@@ -471,4 +492,725 @@ export async function runUninstallSkillCommand(
     );
     process.exitCode = 1;
   }
+}
+
+const FORBIDDEN_SKILL_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+export interface RenameCommandOptions {
+  json?: boolean;
+}
+
+/**
+ * Format a skill name safely as a YAML string scalar (quoting values like
+ * `123`, `true`, `false`, `null`, `0x10`, `1e5` that YAML would coerce to non-strings).
+ */
+function formatYamlSkillName(name: string): string {
+  try {
+    const parsed = YAML.parse(name);
+    if (typeof parsed === "string" && parsed === name) {
+      return name;
+    }
+  } catch {
+    // fall through to quoted form
+  }
+  return JSON.stringify(name);
+}
+
+/**
+ * Update the top-level (column-0) `name:` field inside SKILL.md YAML frontmatter
+ * while preserving BOM, leading HTML comments, line endings (CRLF/LF), inline comments,
+ * other YAML keys (including nested `metadata.name`), empty frontmatter, `...` closers,
+ * and body text.
+ */
+function updateFrontmatterSkillName(content: string, newName: string): string {
+  const hasBom = content.startsWith("\uFEFF");
+  const raw = hasBom ? content.slice(1) : content;
+  const eol = raw.includes("\r\n") ? "\r\n" : "\n";
+  const yamlVal = formatYamlSkillName(newName);
+
+  // Skip leading whitespace and HTML comments before opening `---`
+  const prefixMatch = raw.match(/^(?:[\s]*(?:<!--[\s\S]*?-->[\s]*)*)/);
+  const prefix = prefixMatch?.[0] ?? "";
+  const rest = raw.slice(prefix.length);
+
+  // Support both empty frontmatter (`---\n---`) and `---` or `...` closing delimiters
+  const fmMatch = rest.match(
+    /^---[ \t]*\r?\n(?:([\s\S]*?)\r?\n)?(---|\.\.\.)(?=[ \t]*(?:\r?\n|$))/,
+  );
+  if (!fmMatch) {
+    return `${hasBom ? "\uFEFF" : ""}---${eol}name: ${yamlVal}${eol}---${eol}${eol}${raw}`;
+  }
+
+  const fmBody = fmMatch[1];
+  const closer = fmMatch[2]!;
+  const afterFm = rest.slice(fmMatch[0].length);
+
+  if (fmBody === undefined || fmBody === "") {
+    return `${hasBom ? "\uFEFF" : ""}${prefix}---${eol}name: ${yamlVal}${eol}${closer}${afterFm}`;
+  }
+
+  const fmLines = fmBody.split(/\r?\n/);
+  const nameLineIdx = fmLines.findIndex((line) => /^name[ \t]*:/.test(line));
+  if (nameLineIdx === -1) {
+    return `${hasBom ? "\uFEFF" : ""}${prefix}---${eol}name: ${yamlVal}${eol}${fmBody}${eol}${closer}${afterFm}`;
+  }
+
+  const origLine = fmLines[nameLineIdx]!;
+  const colonIdx = origLine.indexOf(":");
+  const rawRest = origLine.slice(colonIdx + 1);
+  // Extract optional trailing `# comment` outside quotes on single-line scalars
+  let trailingComment = "";
+  let inSingle = false;
+  let inDouble = false;
+  let escaped = false;
+  for (let i = 0; i < rawRest.length; i++) {
+    const ch = rawRest[i]!;
+    if (escaped) {
+      escaped = false;
+      continue;
+    }
+    if (inDouble && ch === "\\") {
+      escaped = true;
+      continue;
+    }
+    if (!inSingle && ch === '"') inDouble = !inDouble;
+    else if (!inDouble && ch === "'") inSingle = !inSingle;
+    else if (!inSingle && !inDouble && ch === "#" && (i === 0 || /\s/.test(rawRest[i - 1]!))) {
+      trailingComment = ` ${rawRest.slice(i).trimEnd()}`;
+      break;
+    }
+  }
+  const valuePart = (trailingComment
+    ? rawRest.slice(0, rawRest.length - trailingComment.length)
+    : rawRest
+  ).trim();
+  const isMultilineValue =
+    valuePart === "" || /^[|>][-+]?\d*$/.test(valuePart);
+
+  // Drop indented continuation lines belonging to a multiline `name:` value
+  let endIdx = nameLineIdx + 1;
+  if (isMultilineValue) {
+    while (endIdx < fmLines.length) {
+      const nextLine = fmLines[endIdx]!;
+      if (/^[ \t]+/.test(nextLine) || nextLine.trim() === "") {
+        endIdx++;
+      } else {
+        break;
+      }
+    }
+  } else {
+    // Plain folded multi-line scalar continuation (indented lines right after `name: foo`)
+    while (endIdx < fmLines.length && /^[ \t]+\S/.test(fmLines[endIdx]!)) {
+      endIdx++;
+    }
+  }
+
+  const nextFmLines = [
+    ...fmLines.slice(0, nameLineIdx),
+    `name: ${yamlVal}${trailingComment}`,
+    ...fmLines.slice(endIdx),
+  ];
+
+  return `${hasBom ? "\uFEFF" : ""}${prefix}---${eol}${nextFmLines.join(eol)}${eol}${closer}${afterFm}`;
+}
+
+async function renameDirSafe(
+  baseDir: string,
+  oldDir: string,
+  newDir: string,
+  isCaseOnlyRename: boolean,
+): Promise<void> {
+  if (!isCaseOnlyRename) {
+    await fs.rename(oldDir, newDir);
+    return;
+  }
+  const tmpName = `.skillctl-rename-${process.pid}-${crypto.randomBytes(4).toString("hex")}`;
+  const tmpDir = path.join(baseDir, tmpName);
+  if (!isPathInside(tmpDir, baseDir)) {
+    throw new Error("Refusing to create rename temp path outside parent directory.");
+  }
+  await fs.rename(oldDir, tmpDir);
+  try {
+    await fs.rename(tmpDir, newDir);
+  } catch (err) {
+    try {
+      await fs.rename(tmpDir, oldDir);
+    } catch {
+      // best-effort rollback
+    }
+    throw err;
+  }
+}
+
+async function rewriteSkillMdName(
+  skillDir: string,
+  newName: string,
+): Promise<{ updated: boolean; warning?: string }> {
+  for (const candidate of ["SKILL.md", "skill.md"]) {
+    const filePath = path.join(skillDir, candidate);
+    let st;
+    try {
+      st = await fs.lstat(filePath);
+    } catch {
+      continue;
+    }
+    if (st.isSymbolicLink()) {
+      return {
+        updated: false,
+        warning: `${candidate} is a symbolic link and was not rewritten`,
+      };
+    }
+    if (!st.isFile()) continue;
+    const content = await fs.readFile(filePath, "utf8");
+    const updated = updateFrontmatterSkillName(content, newName);
+    if (updated !== content) {
+      await writeFileAtomic(filePath, updated);
+    }
+    return { updated: true };
+  }
+  return { updated: false, warning: "SKILL.md not found in renamed directory" };
+}
+
+export async function runRenameSkillCommand(
+  rawOldName: string,
+  rawNewName: string,
+  options: RenameCommandOptions = {},
+): Promise<void> {
+  const oldName = rawOldName.trim();
+  const newName = rawNewName.trim();
+
+  const fail = (msg: string): void => {
+    if (options.json) {
+      console.log(
+        JSON.stringify(
+          {
+            error: msg,
+            oldName,
+            newName,
+            renamed: false,
+          },
+          null,
+          2,
+        ),
+      );
+    } else {
+      console.error(pc.red(msg));
+    }
+    process.exitCode = 1;
+  };
+
+  if (!oldName || !isSafeSkillSegment(oldName)) {
+    fail(`Invalid source skill name "${sanitizeTerminalText(oldName)}".`);
+    return;
+  }
+  if (
+    !newName ||
+    !isValidSkillName(newName) ||
+    !isSafeSkillSegment(newName) ||
+    newName.length > MAX_SKILL_NAME_LENGTH ||
+    FORBIDDEN_SKILL_KEYS.has(newName)
+  ) {
+    fail(
+      `Invalid target skill name "${sanitizeTerminalText(newName)}". Use kebab-case (<= ${MAX_SKILL_NAME_LENGTH} chars, e.g. "my-skill").`,
+    );
+    return;
+  }
+  if (oldName === newName) {
+    fail(`Source and target skill names are identical ("${sanitizeTerminalText(oldName)}").`);
+    return;
+  }
+
+  const config = await loadConfig();
+  const index = await loadLibraryIndex(config.libraryPath);
+  const librarySkillsDir = getLibrarySkillsDir(config.libraryPath);
+  const privateLibraryDir = getPrivateLibraryPath(config);
+
+  const [hasPubOld, hasPrivOld] = await Promise.all([
+    hasExactSkillEntry(librarySkillsDir, oldName),
+    hasExactSkillEntry(privateLibraryDir, oldName),
+  ]);
+
+  if (!hasPubOld && !hasPrivOld) {
+    fail(`Skill "${sanitizeTerminalText(oldName)}" not found in library.`);
+    return;
+  }
+  if (hasPubOld && hasPrivOld) {
+    fail(
+      `Skill "${sanitizeTerminalText(oldName)}" exists in both public and private libraries. Remove the duplicate copy first before renaming.`,
+    );
+    return;
+  }
+
+  const isPrivate = hasPrivOld;
+  const baseDir = isPrivate ? privateLibraryDir : librarySkillsDir;
+  const otherBaseDir = isPrivate ? librarySkillsDir : privateLibraryDir;
+  const oldDir = resolveSafeChildPath(baseDir, oldName);
+  const newDir = resolveSafeChildPath(baseDir, newName);
+
+  // Refuse renaming symlinked skill entries so we never follow symlinks to mutate external repos
+  try {
+    const oldStat = await fs.lstat(oldDir);
+    if (oldStat.isSymbolicLink()) {
+      fail(
+        `Refusing to rename symlinked skill "${sanitizeTerminalText(oldName)}" in ${baseDir} (rename the symlink target manually).`,
+      );
+      return;
+    }
+  } catch {
+    fail(`Skill "${sanitizeTerminalText(oldName)}" could not be accessed.`);
+    return;
+  }
+
+  // Collision checks across BOTH libraries (including case-only renames on Linux and cross-library shadows)
+  const isCaseOnlyRename = oldName.toLowerCase() === newName.toLowerCase();
+  if (await pathExists(resolveSafeChildPath(otherBaseDir, newName))) {
+    fail(
+      `A skill named "${sanitizeTerminalText(newName)}" already exists in ${otherBaseDir}.`,
+    );
+    return;
+  }
+  if (isCaseOnlyRename) {
+    if (await hasExactSkillEntry(baseDir, newName)) {
+      fail(
+        `A skill named "${sanitizeTerminalText(newName)}" already exists in your library.`,
+      );
+      return;
+    }
+  } else if (await pathExists(newDir)) {
+    fail(
+      `A skill named "${sanitizeTerminalText(newName)}" already exists in your library.`,
+    );
+    return;
+  }
+
+  // Metadata collision checks (case-insensitive for global/raycast to protect macOS/Windows targets)
+  const newLower = newName.toLowerCase();
+  const hasGlobalCollision = index.global.some(
+    (g) => g !== oldName && g.toLowerCase() === newLower,
+  );
+  const hasRaycastCollision = config.raycast.pinned.some(
+    (r) => r !== oldName && r.toLowerCase() === newLower,
+  );
+  if (hasGlobalCollision || hasRaycastCollision) {
+    fail(
+      `Target name "${sanitizeTerminalText(newName)}" is already referenced in global skills or Raycast pins.`,
+    );
+    return;
+  }
+
+  const existingNewMeta = Object.hasOwn(index.skills, newName)
+    ? index.skills[newName]
+    : undefined;
+  const hasActiveNewMeta = Boolean(
+    existingNewMeta &&
+      (existingNewMeta.source ||
+        existingNewMeta.private ||
+        existingNewMeta.pinned ||
+        existingNewMeta.commit ||
+        existingNewMeta.defaultMode ||
+        (existingNewMeta.auditIgnore && existingNewMeta.auditIgnore.length > 0)),
+  );
+  if (hasActiveNewMeta) {
+    fail(
+      `Target name "${sanitizeTerminalText(newName)}" already has active metadata in index.yaml.`,
+    );
+    return;
+  }
+
+  const hasGroupCollision = Object.values(index.groups ?? {}).some(
+    (members) =>
+      Array.isArray(members) &&
+      members.some((m) => m !== oldName && m.toLowerCase() === newLower),
+  );
+  if (hasGroupCollision) {
+    fail(
+      `Target name "${sanitizeTerminalText(newName)}" is already referenced in a @group in index.yaml.`,
+    );
+    return;
+  }
+
+  // Capture pre-rename library hash so we can distinguish clean vs drifted `--copy` project skills
+  const preLibHash = await computeDirHash(oldDir);
+
+  await renameDirSafe(baseDir, oldDir, newDir, isCaseOnlyRename);
+
+  const warnings: string[] = [];
+  const rewriteRes = await rewriteSkillMdName(newDir, newName);
+  if (!rewriteRes.updated && rewriteRes.warning) {
+    warnings.push(rewriteRes.warning);
+  }
+  const newLibHash = await computeDirHash(newDir);
+
+  // Update index.yaml (skills, global, groups)
+  let indexDirty = false;
+  if (Object.hasOwn(index.skills, oldName)) {
+    const prevEntry = index.skills[oldName]!;
+    delete index.skills[oldName];
+    index.skills[newName] = prevEntry;
+    indexDirty = true;
+  } else if (Object.hasOwn(index.skills, newName)) {
+    // Do not silently inherit unrelated starter metadata when old skill had none
+    delete index.skills[newName];
+    indexDirty = true;
+  }
+
+  let updatedGlobal = false;
+  if (index.global.includes(oldName)) {
+    index.global = [
+      ...new Set(index.global.map((g) => (g === oldName ? newName : g))),
+    ].sort();
+    updatedGlobal = true;
+    indexDirty = true;
+  }
+
+  const updatedGroups: string[] = [];
+  if (index.groups) {
+    for (const [groupName, members] of Object.entries(index.groups)) {
+      if (!Array.isArray(members) || !members.includes(oldName)) continue;
+      index.groups[groupName] = [
+        ...new Set(members.map((m) => (m === oldName ? newName : m))),
+      ].sort();
+      updatedGroups.push(groupName);
+      indexDirty = true;
+    }
+  }
+
+  if (indexDirty) {
+    await saveLibraryIndex(config.libraryPath, index);
+  }
+
+  // Update config.raycast.pinned
+  let updatedRaycast = false;
+  if (config.raycast.pinned.includes(oldName)) {
+    config.raycast.pinned = [
+      ...new Set(
+        config.raycast.pinned.map((n) => (n === oldName ? newName : n)),
+      ),
+    ].sort();
+    updatedRaycast = true;
+    await saveConfig(config);
+  }
+
+  // Update tracked projects referencing oldName (isolated per project so one failure never aborts the rest)
+  const updatedProjects: string[] = [];
+  const skippedProjects: Array<{ projectDir: string; reason: string }> = [];
+
+  for (const projectDir of config.trackedProjects) {
+    if (!(await pathExists(projectDir))) {
+      skippedProjects.push({ projectDir, reason: "directory missing" });
+      continue;
+    }
+    let existing;
+    try {
+      existing = await loadMergedProjectManifest(projectDir);
+    } catch (err) {
+      skippedProjects.push({
+        projectDir,
+        reason: `invalid manifest (${err instanceof Error ? err.message : String(err)})`,
+      });
+      continue;
+    }
+
+    const projectTempDir = getProjectTempSkillsDir(projectDir);
+    const hasShared = Boolean(
+      existing.shared && Object.hasOwn(existing.shared.skills, oldName),
+    );
+    const hasLocalRaw = Boolean(
+      existing.local && Object.hasOwn(existing.local.skills, oldName),
+    );
+    const localIsTryTemp =
+      hasLocalRaw &&
+      Boolean(existing.local?.skills[oldName]?.temp) &&
+      (await pathExists(resolveSafeChildPath(projectTempDir, oldName)));
+    const hasLocal = hasLocalRaw && !localIsTryTemp;
+
+    if (!hasShared && !hasLocal) continue;
+
+    // Guard against clobbering an existing entry named newName in this project
+    if (
+      (existing.shared && Object.hasOwn(existing.shared.skills, newName)) ||
+      (existing.local && Object.hasOwn(existing.local.skills, newName))
+    ) {
+      skippedProjects.push({
+        projectDir,
+        reason: `already references "${newName}"`,
+      });
+      continue;
+    }
+
+    const claudeDir = getProjectClaudeSkillsDir(projectDir);
+    const useClaude =
+      Boolean(existing.merged?.claude ?? config.agents.claude) ||
+      Boolean(existing.shared?.claude) ||
+      Boolean(existing.local?.claude) ||
+      (await pathExists(resolveSafeChildPath(claudeDir, oldName)));
+    const targetDirs = [getProjectAgentsSkillsDir(projectDir)];
+    if (useClaude) targetDirs.push(claudeDir);
+    for (const extraRel of config.extraTargets?.project ?? []) {
+      const norm = normalizeProjectTargetPath(extraRel);
+      if (!norm) continue;
+      const resolvedExtra = path.resolve(projectDir, norm);
+      if (isPathInside(resolvedExtra, projectDir)) {
+        targetDirs.push(resolvedExtra);
+      }
+    }
+
+    const sharedEntry = hasShared ? existing.shared!.skills[oldName]! : undefined;
+    const localEntry = hasLocal ? existing.local!.skills[oldName]! : undefined;
+    const isCopyInProject =
+      sharedEntry?.mode === "copy" || localEntry?.mode === "copy";
+    const baselineHash =
+      (localEntry?.mode === "copy" ? localEntry.hash : undefined) ??
+      (sharedEntry?.mode === "copy" ? sharedEntry.hash : undefined);
+
+    try {
+      // Check on-disk collisions for newName across ALL targets (both --copy and --link modes)
+      let targetCollision = false;
+      for (const tDir of targetDirs) {
+        if (isCaseOnlyRename) {
+          if (await hasExactSkillEntry(tDir, newName)) {
+            targetCollision = true;
+            break;
+          }
+        } else if (await pathExists(resolveSafeChildPath(tDir, newName))) {
+          targetCollision = true;
+          break;
+        }
+      }
+      if (targetCollision) {
+        skippedProjects.push({
+          projectDir,
+          reason: `target "${newName}" already exists on disk`,
+        });
+        continue;
+      }
+
+      if (isCopyInProject) {
+        // Determine whether ANY target copy was locally drifted before renaming
+        let projectCopyDrifted = false;
+        for (const tDir of targetDirs) {
+          const oldCopyPath = resolveSafeChildPath(tDir, oldName);
+          try {
+            const st = await fs.lstat(oldCopyPath);
+            if (st.isDirectory() && !st.isSymbolicLink()) {
+              const curHash = await computeDirHash(oldCopyPath);
+              const matchesBaseline =
+                (baselineHash !== undefined && curHash === baselineHash) ||
+                curHash === preLibHash;
+              if (!matchesBaseline) {
+                projectCopyDrifted = true;
+              }
+            }
+          } catch (err) {
+            if ((err as NodeJS.ErrnoException)?.code !== "ENOENT") {
+              throw err;
+            }
+          }
+        }
+
+        // Rename existing copied directories and rewrite their SKILL.md `name:`
+        for (const tDir of targetDirs) {
+          const oldCopyPath = resolveSafeChildPath(tDir, oldName);
+          const newCopyPath = resolveSafeChildPath(tDir, newName);
+          let st;
+          try {
+            st = await fs.lstat(oldCopyPath);
+          } catch (err) {
+            if ((err as NodeJS.ErrnoException)?.code === "ENOENT") continue;
+            throw err;
+          }
+          if (st.isDirectory() && !st.isSymbolicLink()) {
+            await renameDirSafe(tDir, oldCopyPath, newCopyPath, isCaseOnlyRename);
+            await rewriteSkillMdName(newCopyPath, newName);
+          }
+        }
+
+        // Only update lock hash to newLibHash when the project copy was clean;
+        // if drifted, preserve baseline hash so `syncProject` does NOT overwrite user edits!
+        if (hasShared && existing.shared) {
+          const prev = existing.shared.skills[oldName]!;
+          const nextEntry = {
+            ...prev,
+            ...(prev.mode === "copy" && !projectCopyDrifted
+              ? { hash: newLibHash }
+              : {}),
+          };
+          delete existing.shared.skills[oldName];
+          existing.shared.skills[newName] = nextEntry;
+          await saveProjectManifest(projectDir, existing.shared);
+        }
+        if (hasLocal && existing.local) {
+          const prev = existing.local.skills[oldName]!;
+          const nextEntry = {
+            ...prev,
+            ...(prev.mode === "copy" && !projectCopyDrifted
+              ? { hash: newLibHash }
+              : {}),
+          };
+          delete existing.local.skills[oldName];
+          existing.local.skills[newName] = nextEntry;
+          await saveProjectLocalManifest(projectDir, existing.local);
+        }
+      } else {
+        // For --link mode, protect real non-symlink directories at oldName
+        let realDirConflict = false;
+        for (const tDir of targetDirs) {
+          const oldLinkPath = resolveSafeChildPath(tDir, oldName);
+          try {
+            const st = await fs.lstat(oldLinkPath);
+            if (!st.isSymbolicLink()) {
+              realDirConflict = true;
+              break;
+            }
+          } catch {
+            // not present
+          }
+        }
+        if (realDirConflict) {
+          skippedProjects.push({
+            projectDir,
+            reason: `non-symlink directory exists at "${oldName}"`,
+          });
+          continue;
+        }
+
+        if (hasShared && existing.shared) {
+          const nextEntry = { ...existing.shared.skills[oldName]! };
+          delete existing.shared.skills[oldName];
+          existing.shared.skills[newName] = nextEntry;
+          await saveProjectManifest(projectDir, existing.shared);
+        }
+        if (hasLocal && existing.local) {
+          const nextEntry = { ...existing.local.skills[oldName]! };
+          delete existing.local.skills[oldName];
+          existing.local.skills[newName] = nextEntry;
+          await saveProjectLocalManifest(projectDir, existing.local);
+        }
+
+        // Remove only symlinks at oldName across all checked targets (including .claude/skills)
+        for (const tDir of targetDirs) {
+          const oldLinkPath = resolveSafeChildPath(tDir, oldName);
+          try {
+            const st = await fs.lstat(oldLinkPath);
+            if (st.isSymbolicLink()) {
+              await fs.unlink(oldLinkPath);
+            }
+          } catch {
+            // ignore missing
+          }
+        }
+      }
+
+      await syncProject(projectDir, config);
+      updatedProjects.push(projectDir);
+    } catch (err) {
+      skippedProjects.push({
+        projectDir,
+        reason: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+
+  // On case-only renames, unlink old-case symlinks in global/Raycast targets first
+  // so Windows/APFS case-insensitive symlinks get recreated with exact new casing.
+  if (isCaseOnlyRename) {
+    const globalTargetDirs = [getGlobalAgentsSkillsDir()];
+    if (config.agents.claude) globalTargetDirs.push(getGlobalClaudeSkillsDir());
+    if (config.agents.antigravity) {
+      globalTargetDirs.push(getGlobalAntigravitySkillsDir());
+    }
+    for (const extra of config.extraTargets?.global ?? []) {
+      if (extra.trim()) globalTargetDirs.push(expandHome(extra.trim()));
+    }
+    for (const dir of [...globalTargetDirs, getRaycastSkillsDir()]) {
+      const oldLink = resolveSafeChildPath(dir, oldName);
+      try {
+        const st = await fs.lstat(oldLink);
+        if (st.isSymbolicLink()) await fs.unlink(oldLink);
+      } catch {
+        // ignore missing
+      }
+    }
+  }
+
+  // Re-sync global & Raycast targets when affected or already initialized
+  if (updatedGlobal || (await pathExists(getGlobalAgentsSkillsDir()))) {
+    try {
+      await syncGlobal(config, index);
+    } catch {
+      // Do not abort summary/JSON output if target is unmigrated
+    }
+  }
+  if (
+    updatedRaycast ||
+    Boolean(config.raycast.activeProject) ||
+    (await pathExists(getRaycastSkillsDir()))
+  ) {
+    try {
+      await syncRaycast(config, index);
+    } catch {
+      // Do not abort summary/JSON output if Raycast target is unmigrated
+    }
+  }
+
+  if (options.json) {
+    console.log(
+      JSON.stringify(
+        {
+          oldName,
+          newName,
+          renamed: true,
+          isPrivate,
+          updatedGlobal,
+          updatedGroups: updatedGroups.sort(),
+          updatedRaycast,
+          updatedProjects: updatedProjects.sort(),
+          skippedProjects,
+          ...(warnings.length > 0 ? { warnings } : {}),
+        },
+        null,
+        2,
+      ),
+    );
+    return;
+  }
+
+  console.log(
+    `${icons.ok} ${pc.green(`Renamed "${sanitizeTerminalText(oldName)}" → "${sanitizeTerminalText(newName)}"`)}${isPrivate ? ` ${badge("private", "yellow")}` : ""}`,
+  );
+  for (const w of warnings) {
+    console.log(`  ${badge("WARN", "yellow")} ${pc.yellow(sanitizeTerminalText(w))}`);
+  }
+  if (updatedGlobal) {
+    console.log(`  ${pc.dim("Updated global targets.")}`);
+  }
+  if (updatedGroups.length > 0) {
+    console.log(
+      `  ${pc.dim(`Updated @group(s): ${updatedGroups.sort().map((g) => `@${sanitizeTerminalText(g)}`).join(", ")}`)}`,
+    );
+  }
+  if (updatedRaycast) {
+    console.log(`  ${pc.dim("Updated Raycast pin.")}`);
+  }
+  if (updatedProjects.length > 0) {
+    console.log(
+      `  ${pc.dim(`Updated ${updatedProjects.length} tracked project(s):`)}`,
+    );
+    for (const dir of updatedProjects.sort()) {
+      console.log(`    ${icons.bullet} ${pc.dim(sanitizeTerminalText(dir))}`);
+    }
+  }
+  if (skippedProjects.length > 0) {
+    console.log(
+      `  ${badge("WARN", "yellow")} ${pc.yellow(`Skipped ${skippedProjects.length} tracked project(s):`)}`,
+    );
+    for (const item of skippedProjects) {
+      console.log(
+        `    ${icons.bullet} ${pc.dim(sanitizeTerminalText(item.projectDir))} — ${sanitizeTerminalText(item.reason)}`,
+      );
+    }
+  }
+  console.log(
+    `  ${pc.dim("Note: any untracked project checkouts referencing the old name must be updated manually.")}`,
+  );
 }

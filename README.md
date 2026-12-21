@@ -200,6 +200,7 @@ Run `skillctl --help` or `skillctl <command> --help` for all flags.
 | `skillctl library sync [--push]` | Pull (and optionally push) your git-backed library repo and re-sync global & Raycast links |
 | `skillctl library export-plugin` | Export `.claude-plugin/marketplace.json` & `plugin.json` from your library and `@groups` |
 | `skillctl uninstall [skills...]` (`library rm`) | Remove skill(s) from your central public/private library, clean `index.yaml`, `@groups`, global & Raycast links, and warn about tracked projects (`--yes`, `--json`; leaves committed `--copy` files untouched) |
+| `skillctl rename <old> <new>` | Rename a library skill folder, `SKILL.md` frontmatter `name`, `index.yaml`, `@groups`, global/Raycast refs, and tracked project manifests (`--json`) |
 | `skillctl global list\|add\|rm\|sync` | Manage global skills in `~/.agents/skills` (plus `~/.claude/skills`, `~/.gemini/config/skills`, and any `extraTargets.global`) |
 | `skillctl raycast use\|clear\|add\|rm\|status\|hook` | Switch active project, pin skills in `~/.config/raycast/skills`, or print a `chpwd` auto-switch hook (`zsh\|bash\|fish`) |
 | `skillctl hook install\|uninstall\|status` | Install/manage fenced git `post-checkout` and `post-merge` hooks that auto-run `skillctl sync` |

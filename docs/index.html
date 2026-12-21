@@ -2312,7 +2312,7 @@
             />
             <span class="search-kbd" aria-hidden="true">/</span>
           </div>
-          <span class="section-kicker tnum" id="cmd-count">35 COMMANDS</span>
+          <span class="section-kicker tnum" id="cmd-count">36 COMMANDS</span>
         </div>
 
         <div class="cmd-cats" id="cmd-cats" role="group" aria-label="Filter commands by category">
@@ -4328,6 +4328,17 @@ jobs:
         examples: [
           { cmd: "skillctl uninstall old-skill", note: "Confirm and remove a skill from dotfiles" },
           { cmd: "skillctl uninstall old-skill --yes --json", note: "Non-interactive removal for scripts" }
+        ]
+      },
+      {
+        base: "skillctl rename",
+        args: ["<old>", "<new>", "--json"],
+        copy: "skillctl rename old-name new-name",
+        cat: "library",
+        desc: "Rename a library skill folder and its <code>SKILL.md</code> frontmatter <code>name</code>, and update references across <code>index.yaml</code>, <code>@groups</code>, global targets, Raycast pins, and tracked projects.",
+        examples: [
+          { cmd: "skillctl rename old-helper api-helper", note: "Rename a skill and update all tracked references" },
+          { cmd: "skillctl rename old-helper api-helper --json", note: "Machine-readable rename summary" }
         ]
       },
       {

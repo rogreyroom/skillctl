@@ -50,6 +50,7 @@ skillctl private list|add|rm
 skillctl library sync [--push]
 skillctl library export-plugin
 skillctl uninstall <skills...> --yes [--json]  # alias: skillctl library rm (cleans index, groups, global & Raycast)
+skillctl rename <old> <new> [--json]           # rename skill folder, frontmatter name, index/groups/globals & tracked projects
 
 # Re-sync symlinks/copies & maintain tracked projects
 skillctl sync

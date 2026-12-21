@@ -5,8 +5,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createDefaultConfig,
   loadConfig,
+  loadMergedProjectManifest,
   saveConfig,
 } from "../src/config.js";
+import { runDoctor } from "../src/doctor.js";
 import {
   ensureLibraryScaffold,
   loadLibraryIndex,
@@ -21,7 +23,10 @@ import {
   getRaycastSkillsDir,
 } from "../src/paths.js";
 import { generateCompletionScript } from "../src/commands/completion.js";
-import { runUninstallSkillCommand } from "../src/commands/lifecycle.js";
+import {
+  runRenameSkillCommand,
+  runUninstallSkillCommand,
+} from "../src/commands/lifecycle.js";
 import { runProjectAddCommand } from "../src/commands/project.js";
 import { runTryCommand } from "../src/commands/try.js";
 
@@ -326,5 +331,241 @@ describe("Phase 4 (v0.13.0): library lifecycle, doctor auto-fixes, and doctorIgn
     expect(fish).toContain(
       '__fish_seen_subcommand_from uninstall; and not __fish_seen_subcommand_from hook',
     );
+  });
+
+  it("rename updates folder, SKILL.md frontmatter, index, groups, global, Raycast, and tracked projects (link & copy), and validates collisions", async () => {
+    const pubSkillsDir = getLibrarySkillsDir(libraryPath);
+    const config = await loadConfig();
+    const privSkillsDir = getPrivateLibraryPath(config);
+
+    // Public skill with CRLF + leading HTML comment + custom YAML field
+    const oldDir = path.join(pubSkillsDir, "legacy-helper");
+    await fs.mkdir(oldDir, { recursive: true });
+    await fs.writeFile(
+      path.join(oldDir, "SKILL.md"),
+      "<!-- header note -->\r\n---\r\nname: legacy-helper\r\ndescription: Helps run legacy checks. Use when checking legacy flows.\r\nlicense: MIT\r\n---\r\n\r\n# Legacy Helper\r\n",
+      "utf8",
+    );
+    await writeSkill(pubSkillsDir, "existing-target");
+    await writeSkill(privSkillsDir, "priv-old");
+
+    await saveLibraryIndex(libraryPath, {
+      global: ["legacy-helper"],
+      groups: { core: ["existing-target", "legacy-helper"] },
+      skills: {
+        "legacy-helper": { source: "owner/repo", match: { deps: ["vitest"] } },
+        "priv-old": { private: true },
+      },
+    });
+    config.raycast.pinned = ["legacy-helper"];
+    await saveConfig(config);
+    await syncGlobal(config, await loadLibraryIndex(libraryPath));
+    await syncRaycast(config, await loadLibraryIndex(libraryPath));
+
+    // Two tracked projects: projectDir uses --copy, project2 uses --link
+    const project2 = path.join(tmpHome, "projects", "link-app");
+    await fs.mkdir(path.join(project2, ".git", "info"), { recursive: true });
+    await runProjectAddCommand(["legacy-helper"], { copy: true, force: true, dir: projectDir });
+    await runProjectAddCommand(["legacy-helper"], { link: true, force: true, dir: project2 });
+
+    // Invalid names & collision checks
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await runRenameSkillCommand("legacy-helper", "Bad_Name");
+      expect(process.exitCode).toBe(1);
+      process.exitCode = 0;
+
+      await runRenameSkillCommand("legacy-helper", "constructor");
+      expect(process.exitCode).toBe(1);
+      process.exitCode = 0;
+
+      await runRenameSkillCommand("legacy-helper", "existing-target");
+      expect(process.exitCode).toBe(1);
+      process.exitCode = 0;
+
+      await runRenameSkillCommand("does-not-exist", "fresh-name");
+      expect(process.exitCode).toBe(1);
+      process.exitCode = 0;
+    } finally {
+      errSpy.mockRestore();
+    }
+
+    // Valid rename of public skill
+    const jsonLines: string[] = [];
+    const logSpy = vi
+      .spyOn(console, "log")
+      .mockImplementation((...args: unknown[]) => jsonLines.push(args.join(" ")));
+    try {
+      await runRenameSkillCommand("legacy-helper", "modern-helper", { json: true });
+      expect(process.exitCode).toBe(0);
+    } finally {
+      logSpy.mockRestore();
+    }
+
+    const res = JSON.parse(jsonLines.join("\n"));
+    expect(res.renamed).toBe(true);
+    expect(res.isPrivate).toBe(false);
+    expect(res.updatedGlobal).toBe(true);
+    expect(res.updatedGroups).toEqual(["core"]);
+    expect(res.updatedRaycast).toBe(true);
+    expect(res.updatedProjects).toEqual([projectDir, project2].sort());
+
+    // Old dir gone, new dir exists with updated frontmatter preserving CRLF & HTML comment
+    await expect(fs.stat(oldDir)).rejects.toThrow();
+    const newMd = await fs.readFile(
+      path.join(pubSkillsDir, "modern-helper", "SKILL.md"),
+      "utf8",
+    );
+    expect(newMd).toContain("<!-- header note -->\r\n");
+    expect(newMd).toContain("name: modern-helper\r\n");
+    expect(newMd).toContain("license: MIT\r\n");
+
+    // Index, global, Raycast, and both projects updated cleanly
+    const afterIdx = await loadLibraryIndex(libraryPath);
+    expect(afterIdx.global).toEqual(["modern-helper"]);
+    expect(afterIdx.groups?.core).toEqual(["existing-target", "modern-helper"]);
+    expect(afterIdx.skills["legacy-helper"]).toBeUndefined();
+    expect(afterIdx.skills["modern-helper"]?.source).toBe("owner/repo");
+    expect((await loadConfig()).raycast.pinned).toEqual(["modern-helper"]);
+
+    expect(
+      (await fs.lstat(path.join(getGlobalAgentsSkillsDir(), "modern-helper"))).isSymbolicLink(),
+    ).toBe(true);
+    await expect(
+      fs.lstat(path.join(getGlobalAgentsSkillsDir(), "legacy-helper")),
+    ).rejects.toThrow();
+
+    // Copy project has renamed copy with updated frontmatter & matching hash
+    const copyManifest = await loadMergedProjectManifest(projectDir);
+    expect(copyManifest.shared?.skills["legacy-helper"]).toBeUndefined();
+    expect(copyManifest.shared?.skills["modern-helper"]?.mode).toBe("copy");
+    expect(
+      await fs.readFile(
+        path.join(getProjectAgentsSkillsDir(projectDir), "modern-helper", "SKILL.md"),
+        "utf8",
+      ),
+    ).toContain("name: modern-helper");
+
+    // Link project has renamed symlink
+    const linkManifest = await loadMergedProjectManifest(project2);
+    expect(linkManifest.local?.skills["legacy-helper"]).toBeUndefined();
+    expect(linkManifest.local?.skills["modern-helper"]?.mode).toBe("link");
+    expect(
+      (await fs.lstat(path.join(getProjectAgentsSkillsDir(project2), "modern-helper"))).isSymbolicLink(),
+    ).toBe(true);
+
+    // Zero doctor errors on the renamed copy project (no name-mismatch or missing-library-skill)
+    const docIssues = await runDoctor(await loadConfig(), projectDir);
+    expect(docIssues.filter((i) => i.severity === "error")).toEqual([]);
+
+    // Rename a private skill
+    const privJson: string[] = [];
+    const logSpy2 = vi
+      .spyOn(console, "log")
+      .mockImplementation((...args: unknown[]) => privJson.push(args.join(" ")));
+    try {
+      await runRenameSkillCommand("priv-old", "priv-new", { json: true });
+      expect(process.exitCode).toBe(0);
+    } finally {
+      logSpy2.mockRestore();
+    }
+    expect(JSON.parse(privJson.join("\n")).isPrivate).toBe(true);
+    expect(
+      await fs.readFile(path.join(privSkillsDir, "priv-new", "SKILL.md"), "utf8"),
+    ).toContain("name: priv-new");
+  });
+
+  it("rename preserves drifted --copy edits, handles case-only renames, nested/multiline/scalar YAML, symlinks, collisions, and arg-1 completion", async () => {
+    const pubSkillsDir = getLibrarySkillsDir(libraryPath);
+
+    // 1. Drifted --copy user edits must NOT be overwritten on rename!
+    await writeSkill(pubSkillsDir, "drifted-old", "Drifted skill.", "Original body.\n");
+    await runProjectAddCommand(["drifted-old"], { copy: true, dir: projectDir });
+    const projCopyMd = path.join(
+      getProjectAgentsSkillsDir(projectDir),
+      "drifted-old",
+      "SKILL.md",
+    );
+    await fs.writeFile(
+      projCopyMd,
+      "---\nname: drifted-old\ndescription: Drifted skill.\n---\n\nUser custom local edit!\n",
+      "utf8",
+    );
+    const logSpy1 = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      await runRenameSkillCommand("drifted-old", "drifted-new", { json: true });
+      expect(process.exitCode).toBe(0);
+    } finally {
+      logSpy1.mockRestore();
+    }
+    const renamedCopyMd = await fs.readFile(
+      path.join(getProjectAgentsSkillsDir(projectDir), "drifted-new", "SKILL.md"),
+      "utf8",
+    );
+    expect(renamedCopyMd).toContain("name: drifted-new");
+    expect(renamedCopyMd).toContain("User custom local edit!");
+
+    // 2. Case-only rename (`My-Skill` -> `my-skill`) succeeds without dot-prefix error
+    await writeSkill(pubSkillsDir, "My-Skill");
+    const logSpy2 = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      await runRenameSkillCommand("My-Skill", "my-skill", { json: true });
+      expect(process.exitCode).toBe(0);
+    } finally {
+      logSpy2.mockRestore();
+    }
+    const entriesAfterCase = await fs.readdir(pubSkillsDir);
+    expect(entriesAfterCase).toContain("my-skill");
+    expect(
+      await fs.readFile(path.join(pubSkillsDir, "my-skill", "SKILL.md"), "utf8"),
+    ).toContain("name: my-skill");
+
+    // 3. Frontmatter edge cases: nested metadata.name, multiline block scalar, inline comment, YAML scalar target ("123")
+    const nestedDir = path.join(pubSkillsDir, "nested-fm");
+    await fs.mkdir(nestedDir, { recursive: true });
+    await fs.writeFile(
+      path.join(nestedDir, "SKILL.md"),
+      "---\nmetadata:\n  name: Acme Corp\nname: >-\n  nested-fm\ndescription: Nested test.\n...\n\nBody.\n",
+      "utf8",
+    );
+    const logSpy3 = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      await runRenameSkillCommand("nested-fm", "123", { json: true });
+      expect(process.exitCode).toBe(0);
+    } finally {
+      logSpy3.mockRestore();
+    }
+    const scalarMd = await fs.readFile(path.join(pubSkillsDir, "123", "SKILL.md"), "utf8");
+    expect(scalarMd).toContain("  name: Acme Corp"); // nested metadata.name preserved!
+    expect(scalarMd).toContain('name: "123"'); // quoted so YAML keeps it string!
+    expect(scalarMd).not.toContain("nested-fm"); // multiline continuation removed!
+
+    // 4. Symlinked library skill is refused; Windows reserved name `con` fails cleanly via fail()
+    const extTarget = path.join(tmpHome, "ext-rename-target");
+    await fs.mkdir(extTarget, { recursive: true });
+    await fs.writeFile(path.join(extTarget, "SKILL.md"), "---\nname: ext\ndescription: Ext.\n---\n", "utf8");
+    await fs.symlink(
+      extTarget,
+      path.join(pubSkillsDir, "link-skill"),
+      process.platform === "win32" ? "junction" : "dir",
+    );
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await runRenameSkillCommand("link-skill", "link-skill-2");
+      expect(process.exitCode).toBe(1);
+      process.exitCode = 0;
+
+      await runRenameSkillCommand("my-skill", "con");
+      expect(process.exitCode).toBe(1);
+      process.exitCode = 0;
+    } finally {
+      errSpy.mockRestore();
+    }
+    expect(await fs.readFile(path.join(extTarget, "SKILL.md"), "utf8")).toContain("name: ext");
+
+    // 5. Shell completions restrict `rename` to first positional arg only
+    expect(generateCompletionScript("zsh")).toContain("rename)\n      if (( CURRENT == 3 )); then");
+    expect(generateCompletionScript("bash")).toContain("rename)\n      if [[ ${COMP_CWORD} -eq 2 ]]; then");
+    expect(generateCompletionScript("fish")).toContain("rename; and test (count (commandline -opc)) -eq 2");
   });
 });
