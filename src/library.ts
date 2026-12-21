@@ -15,6 +15,7 @@ import {
   isPathInside,
   isSafeSkillSegment,
   pathsEqual,
+  resolvePathThroughExistingAncestor,
   resolveSafeChildPath,
   writeFileAtomic,
 } from "./paths.js";
@@ -1003,28 +1004,6 @@ export async function computeDirHash(dirPath: string): Promise<string> {
   return hash.digest("hex").slice(0, 16);
 }
 
-async function resolvePathThroughExistingAncestor(
-  targetPath: string,
-): Promise<string> {
-  let current = path.resolve(targetPath);
-  const missingParts: string[] = [];
-  while (true) {
-    try {
-      const real = await fs.realpath(current);
-      return missingParts.length > 0
-        ? path.join(real, ...missingParts.reverse())
-        : real;
-    } catch {
-      const parent = path.dirname(current);
-      if (parent === current) {
-        return path.resolve(targetPath);
-      }
-      missingParts.push(path.basename(current));
-      current = parent;
-    }
-  }
-}
-
 /**
  * Atomically copy a skill directory into `destDir`, dereferencing a symlinked
  * root while stripping any nested symlinks, refusing self/descendant copies
@@ -1173,6 +1152,9 @@ export async function discoverProjectUnmanagedSkills(
     path.resolve(getProjectTempSkillsDir(projectDir)),
     path.resolve(path.join(projectDir, "node_modules")),
   ];
+  const canonicalManagedRoots = await Promise.all(
+    managedRoots.map((root) => resolvePathThroughExistingAncestor(root)),
+  );
 
   const scanDirs = [
     getProjectAgentsSkillsDir(projectDir),
@@ -1202,6 +1184,16 @@ export async function discoverProjectUnmanagedSkills(
           if (
             managedRoots.some(
               (root) => pathsEqual(resolved, root) || isPathInside(resolved, root),
+            )
+          ) {
+            continue;
+          }
+          const canonResolved = await resolvePathThroughExistingAncestor(resolved);
+          if (
+            canonicalManagedRoots.some(
+              (root) =>
+                pathsEqual(canonResolved, root) ||
+                isPathInside(canonResolved, root),
             )
           ) {
             continue;

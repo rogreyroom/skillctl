@@ -80,6 +80,8 @@ export async function findSkillDirsRecursive(
 ): Promise<string[]> {
   const maxDepth = opts.maxDepth ?? 5;
   const includeDeprecated = opts.includeDeprecated ?? false;
+  const resolvedRoot = path.resolve(rootDir);
+  const startDir = await fs.realpath(resolvedRoot).catch(() => resolvedRoot);
   const found: string[] = [];
 
   async function walk(dir: string, depth: number): Promise<void> {
@@ -110,7 +112,7 @@ export async function findSkillDirsRecursive(
     }
   }
 
-  await walk(rootDir, 0);
+  await walk(startDir, 0);
   return found.sort();
 }
 
@@ -138,6 +140,7 @@ export async function discoverRepoPlugins(
       }>;
     };
     if (Array.isArray(parsed.plugins)) {
+      const realRoot = await fs.realpath(resolvedRoot).catch(() => resolvedRoot);
       for (const entry of parsed.plugins) {
         if (typeof entry.name !== "string" || !entry.name.trim()) continue;
         const pluginName = entry.name.trim();
@@ -146,12 +149,6 @@ export async function discoverRepoPlugins(
             ? entry.description.trim()
             : undefined;
         let skillDirs: string[] = [];
-        let realRoot = resolvedRoot;
-        try {
-          realRoot = await fs.realpath(resolvedRoot);
-        } catch {
-          realRoot = resolvedRoot;
-        }
 
         if (Array.isArray(entry.skills) && entry.skills.length > 0) {
           for (const rel of entry.skills) {
@@ -422,7 +419,8 @@ export async function resolveLocalSkillSource(
       : path.resolve(trimmed);
   try {
     const stat = await fs.stat(candidate);
-    return stat.isDirectory() ? candidate : null;
+    if (!stat.isDirectory()) return null;
+    return await fs.realpath(candidate).catch(() => candidate);
   } catch {
     return null;
   }

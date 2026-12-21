@@ -35,7 +35,7 @@ export function expandHome(inputPath: string): string {
 export function normalizePathForCompare(p: string): string {
   let cleaned = p;
   if (process.platform === "win32") {
-    if (cleaned.startsWith("\\\\?\\UNC\\")) {
+    if (/^\\\\\?\\UNC\\/i.test(cleaned)) {
       cleaned = "\\\\" + cleaned.slice(8);
     } else if (cleaned.startsWith("\\\\?\\")) {
       cleaned = cleaned.slice(4);
@@ -63,12 +63,46 @@ export function isPathInside(child: string, parent: string): boolean {
   return normChild.startsWith(prefix);
 }
 
+export function realpathSyncCanonical(targetPath: string): string {
+  if (fsSync.realpathSync.native) {
+    try {
+      return fsSync.realpathSync.native(targetPath);
+    } catch {
+      // Fall back to JS realpathSync on virtual/mapped drives where
+      // GetFinalPathNameByHandleW may fail even when the path exists.
+    }
+  }
+  return fsSync.realpathSync(targetPath);
+}
+
+export async function resolvePathThroughExistingAncestor(
+  targetPath: string,
+): Promise<string> {
+  let current = path.resolve(targetPath);
+  const missingParts: string[] = [];
+  while (true) {
+    try {
+      const real = await fs.realpath(current);
+      return missingParts.length > 0
+        ? path.join(real, ...missingParts.reverse())
+        : real;
+    } catch {
+      const parent = path.dirname(current);
+      if (parent === current) {
+        return path.resolve(targetPath);
+      }
+      missingParts.push(path.basename(current));
+      current = parent;
+    }
+  }
+}
+
 function resolvePathThroughExistingAncestorSync(targetPath: string): string {
   let current = path.resolve(targetPath);
   const missingParts: string[] = [];
   while (true) {
     try {
-      const real = fsSync.realpathSync(current);
+      const real = realpathSyncCanonical(current);
       return missingParts.length > 0
         ? path.join(real, ...missingParts.reverse())
         : real;
@@ -339,12 +373,11 @@ export async function resolveProjectDir(
   }
 
   const startDir = path.resolve(cwd);
-  const homeDir = path.resolve(getHomeDir());
   let current = startDir;
   let nearestGitRoot: string | null = null;
 
   while (true) {
-    const isHome = pathsEqual(current, homeDir);
+    const isHome = isHomeDirectory(current);
 
     if (
       (await exists(getProjectManifestPath(current))) ||

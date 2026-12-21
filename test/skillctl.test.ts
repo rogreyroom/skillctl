@@ -675,7 +675,7 @@ describe("skillctl core", () => {
 
     await runInstallCommand(upstreamDir, {});
     const index = await loadLibraryIndex(libraryPath);
-    expect(index.skills["cool-skill"]?.source).toBe(path.resolve(upstreamDir));
+    expect(index.skills["cool-skill"]?.source).toBe(await fs.realpath(upstreamDir));
 
     // Add as copy in tracked project
     await saveProjectManifest(projectDir, {
@@ -1274,6 +1274,12 @@ describe("skillctl core", () => {
     expect(previewNames).not.toContain("old-skill");
     expect(previewNames).not.toContain("starter-skill");
     expect(preview.plugins[0].name).toBe("document-skills");
+    const previewByName = new Map(
+      preview.skills.map((s: { name: string; plugins: string[] }) => [s.name, s]),
+    );
+    expect(previewByName.get("pdf")?.plugins).toEqual(["document-skills"]);
+    expect(previewByName.get("xlsx")?.plugins).toEqual(["document-skills"]);
+    expect(previewByName.get("my-deep-skill")?.plugins).toEqual([]);
 
     // 2. --plugin + --group installs only plugin skills and registers @docs group
     await runInstallCommand(repo, { plugin: "document-skills", group: "docs" });

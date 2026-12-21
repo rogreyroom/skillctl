@@ -20,12 +20,15 @@ import { discoverPackageSkills, discoverWorkspaceDirs, scanProjectFacts } from "
 import { runDoctorCommand } from "../src/commands/doctor.js";
 import {
   copySkillDir,
+  discoverProjectUnmanagedSkills,
   ensureLibraryScaffold,
   loadLibraryIndex,
   saveLibraryIndex,
 } from "../src/library.js";
 import {
   ensureSymlink,
+  findEnclosingGitRepo,
+  isSymlinkToLibrary,
   syncProject,
 } from "../src/linker.js";
 import {
@@ -38,6 +41,7 @@ import {
   getProjectManifestPath,
   getProjectTempSkillsDir,
   redactUrlCredentials,
+  resolveProjectDir,
   writeFileAtomic,
 } from "../src/paths.js";
 import { compareSemver, shouldCheckForUpdates } from "../src/update-check.js";
@@ -475,19 +479,84 @@ describe("Security, data-integrity, and regression hardening", () => {
       "https://github.com/org/repo.git",
     );
 
-    // Local dir named `owner/repo` must NOT shadow GitHub shorthand
+    // Local dir named `owner/repo` must NOT shadow GitHub shorthand,
+    // and explicit local paths (including symlinks/short paths) canonicalize to realpath.
     const shadowDir = path.join(projectDir, "acme", "skills");
     await fs.mkdir(shadowDir, { recursive: true });
+    const realShadowDir = await fs.realpath(shadowDir);
+    const linkedShadowDir = path.join(projectDir, "acme-link");
+    await fs.symlink(shadowDir, linkedShadowDir, LINK_TYPE);
     const prevCwd = process.cwd();
     process.chdir(projectDir);
     try {
       expect(await resolveLocalSkillSource("acme/skills")).toBeNull();
-      expect(await resolveLocalSkillSource("./acme/skills")).toBe(
-        await fs.realpath(shadowDir).catch(() => path.resolve(shadowDir)),
-      );
+      expect(await resolveLocalSkillSource("./acme/skills")).toBe(realShadowDir);
+      expect(await resolveLocalSkillSource("./acme-link")).toBe(realShadowDir);
+      expect(await resolveLocalSkillSource(linkedShadowDir)).toBe(realShadowDir);
     } finally {
       process.chdir(prevCwd);
     }
+
+    // resolveProjectDir and findEnclosingGitRepo recognize SKILLCTL_HOME in both directions
+    // (symlinked home alias vs real cwd, and real home vs cwd under symlinked home alias)
+    // and never treat a dotfiles `.git` at home or a git repo above home as a project/enclosing repo.
+    const outerGitParent = path.join(tmpHome, "outer-git-parent");
+    const fakeHomeReal = path.join(outerGitParent, "fake-home-real");
+    const fakeHomeAlias = path.join(tmpHome, "fake-home-alias");
+    const nestedNoGit = path.join(fakeHomeReal, "no-git-sub", "deep");
+    const nestedViaAlias = path.join(fakeHomeAlias, "no-git-sub", "deep");
+    await fs.mkdir(path.join(outerGitParent, ".git"), { recursive: true });
+    await fs.mkdir(path.join(fakeHomeReal, ".git"), { recursive: true });
+    await fs.mkdir(nestedNoGit, { recursive: true });
+    await fs.symlink(fakeHomeReal, fakeHomeAlias, LINK_TYPE);
+    const savedHome = process.env.SKILLCTL_HOME;
+    try {
+      process.env.SKILLCTL_HOME = fakeHomeAlias;
+      expect(await resolveProjectDir(undefined, nestedNoGit)).toBe(
+        path.resolve(nestedNoGit),
+      );
+      expect(await findEnclosingGitRepo(path.join(fakeHomeReal, "private-skills"))).toEqual({
+        repoRoot: path.resolve(fakeHomeReal),
+        relPath: "private-skills",
+      });
+      // Once home has no .git, findEnclosingGitRepo must stop at home and NOT escape into outerGitParent/.git
+      await fs.rm(path.join(fakeHomeReal, ".git"), { recursive: true, force: true });
+      expect(await findEnclosingGitRepo(path.join(fakeHomeReal, "private-skills"))).toBeNull();
+
+      process.env.SKILLCTL_HOME = fakeHomeReal;
+      expect(await resolveProjectDir(undefined, nestedViaAlias)).toBe(
+        path.resolve(nestedViaAlias),
+      );
+      expect(await findEnclosingGitRepo(path.join(fakeHomeAlias, "private-skills"))).toBeNull();
+    } finally {
+      if (savedHome === undefined) {
+        delete process.env.SKILLCTL_HOME;
+      } else {
+        process.env.SKILLCTL_HOME = savedHome;
+      }
+    }
+
+    // isSymlinkToLibrary & discoverProjectUnmanagedSkills recognize managed library symlinks
+    // even when libraryPath is accessed through a symlink alias.
+    const libAlias = path.join(tmpHome, "dotfiles-alias");
+    await fs.symlink(libraryPath, libAlias, LINK_TYPE);
+    const managedSkillDir = await writeSkill(libraryPath, "aliased-managed-skill");
+    const aliasProjectDir = path.join(tmpHome, "projects", "alias-check");
+    const aliasSkillLink = path.join(
+      getProjectAgentsSkillsDir(aliasProjectDir),
+      "aliased-managed-skill",
+    );
+    await ensureSymlink(managedSkillDir, aliasSkillLink);
+    expect(
+      await isSymlinkToLibrary(aliasSkillLink, getLibrarySkillsDir(libAlias)),
+    ).toBe(true);
+    const unmanagedViaAlias = await discoverProjectUnmanagedSkills(
+      aliasProjectDir,
+      libAlias,
+    );
+    expect(unmanagedViaAlias.map((s) => s.name)).not.toContain(
+      "aliased-managed-skill",
+    );
 
     // Symlink escape inside npm installer sandbox must be ignored
     const sandbox = path.join(tmpHome, "sandbox");

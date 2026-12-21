@@ -53,6 +53,7 @@ import {
   isHomeDirectory,
   isPathInside,
   isSafeSkillSegment,
+  normalizePathForCompare,
   pathsEqual,
   redactUrlCredentials,
   resolveProjectDir,
@@ -395,9 +396,10 @@ export async function runInstallCommand(
     const pluginBySkillDir = new Map<string, string[]>();
     for (const pl of plugins) {
       for (const d of pl.skillDirs) {
-        const list = pluginBySkillDir.get(d) ?? [];
+        const key = normalizePathForCompare(d);
+        const list = pluginBySkillDir.get(key) ?? [];
         list.push(pl.name);
-        pluginBySkillDir.set(d, list);
+        pluginBySkillDir.set(key, list);
       }
     }
 
@@ -478,7 +480,7 @@ export async function runInstallCommand(
         description: info.description,
         descriptionChars: info.descriptionChars,
         estimatedTokens: info.estimatedTokens,
-        plugins: pluginBySkillDir.get(dir) ?? [],
+        plugins: pluginBySkillDir.get(normalizePathForCompare(dir)) ?? [],
       });
     }
 

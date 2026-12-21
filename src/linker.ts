@@ -19,7 +19,6 @@ import {
   getGlobalAgentsSkillsDir,
   getGlobalAntigravitySkillsDir,
   getGlobalClaudeSkillsDir,
-  getHomeDir,
   getLibrarySkillsDir,
   getPrivateLibraryPath,
   getProjectAgentsSkillsDir,
@@ -27,10 +26,12 @@ import {
   getProjectLocalManifestPath,
   getProjectTempSkillsDir,
   getRaycastSkillsDir,
+  isHomeDirectory,
   isPathInside,
   isSafeSkillSegment,
   normalizePathForCompare,
   pathsEqual,
+  resolvePathThroughExistingAncestor,
   resolveSafeChildPath,
 } from "./paths.js";
 import type {
@@ -66,9 +67,19 @@ export async function isSymlinkToLibrary(
     const rawTarget = await fs.readlink(entryPath);
     const resolvedTarget = path.resolve(path.dirname(entryPath), rawTarget);
     const resolvedLib = path.resolve(librarySkillsDir);
-    return (
+    if (
       pathsEqual(resolvedTarget, resolvedLib) ||
       isPathInside(resolvedTarget, resolvedLib)
+    ) {
+      return true;
+    }
+    const [canonTarget, canonLib] = await Promise.all([
+      resolvePathThroughExistingAncestor(resolvedTarget),
+      resolvePathThroughExistingAncestor(resolvedLib),
+    ]);
+    return (
+      pathsEqual(canonTarget, canonLib) ||
+      isPathInside(canonTarget, canonLib)
     );
   } catch {
     return false;
@@ -428,7 +439,6 @@ export async function findEnclosingGitRepo(
   dirPath: string,
 ): Promise<{ repoRoot: string; relPath: string } | null> {
   const resolvedTarget = path.resolve(dirPath);
-  const homeRoot = path.resolve(getHomeDir());
   let current = path.dirname(resolvedTarget);
 
   while (true) {
@@ -443,7 +453,7 @@ export async function findEnclosingGitRepo(
       }
       return null;
     }
-    if (pathsEqual(current, homeRoot)) break;
+    if (isHomeDirectory(current)) break;
     const parent = path.dirname(current);
     if (parent === current) break;
     current = parent;

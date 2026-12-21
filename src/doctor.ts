@@ -1122,11 +1122,11 @@ async function runCoreDoctor(
         fixable: true,
         fix: async () => {
           config.trackedProjects = config.trackedProjects.filter(
-            (p) => path.resolve(p) !== path.resolve(dir),
+            (p) => !pathsEqual(p, dir),
           );
           if (
             config.raycast.activeProject &&
-            path.resolve(config.raycast.activeProject) === path.resolve(dir)
+            pathsEqual(config.raycast.activeProject, dir)
           ) {
             delete config.raycast.activeProject;
             await syncRaycast(config, index);

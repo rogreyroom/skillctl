@@ -1,10 +1,9 @@
 #!/usr/bin/env node
-import fsSync from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Command, InvalidArgumentError } from "commander";
 import pc from "picocolors";
-import { pathsEqual } from "./paths.js";
+import { pathsEqual, realpathSyncCanonical } from "./paths.js";
 import { startUpdateCheck } from "./update-check.js";
 import { PKG_VERSION } from "./version.js";
 
@@ -610,8 +609,8 @@ function isCliEntrypoint(): boolean {
   const argvEntry = process.argv[1];
   if (!argvEntry) return false;
   try {
-    const selfPath = fsSync.realpathSync(fileURLToPath(import.meta.url));
-    const entryPath = fsSync.realpathSync(argvEntry);
+    const selfPath = realpathSyncCanonical(fileURLToPath(import.meta.url));
+    const entryPath = realpathSyncCanonical(argvEntry);
     return pathsEqual(selfPath, entryPath);
   } catch {
     return pathsEqual(
