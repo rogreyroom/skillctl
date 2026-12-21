@@ -5,6 +5,14 @@ All notable changes to `skillctl` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.12.1] - 2026-12-21
+
+### Fixed
+- **CI test environment isolation (`test/phase3-dx.test.ts`)** — clears `process.env.CI` inside the `setTty(true)` test helper (and restores it on cleanup) so interactive TTY unit tests pass cleanly on GitHub Actions runners where `CI=true` is set by default.
+
+### Changed
+- **Refreshed bundled companion skills (`skills/skillctl/SKILL.md` & `skills/extract-skill/SKILL.md`)** — synced both packaged skills with all `v0.12` capabilities (`extract`, `eval`, `find --try`, `try --keep`, `pin`/`unpin`, `install --bundled`, `audit --ignore`, `Windsurf`/`OpenCode`/`Gemini CLI` targets, and agent non-interactive safety guidelines).
+
 ## [0.12.0] - 2026-12-21
 
 ### Added

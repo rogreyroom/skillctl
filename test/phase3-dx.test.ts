@@ -61,6 +61,7 @@ async function writeSkill(
 function setTty(enabled: boolean): () => void {
   const origOut = Object.getOwnPropertyDescriptor(process.stdout, "isTTY");
   const origIn = Object.getOwnPropertyDescriptor(process.stdin, "isTTY");
+  const origCi = process.env.CI;
   Object.defineProperty(process.stdout, "isTTY", {
     value: enabled,
     configurable: true,
@@ -69,11 +70,16 @@ function setTty(enabled: boolean): () => void {
     value: enabled,
     configurable: true,
   });
+  if (enabled) {
+    delete process.env.CI;
+  }
   return () => {
     if (origOut) Object.defineProperty(process.stdout, "isTTY", origOut);
     else delete (process.stdout as { isTTY?: boolean }).isTTY;
     if (origIn) Object.defineProperty(process.stdin, "isTTY", origIn);
     else delete (process.stdin as { isTTY?: boolean }).isTTY;
+    if (origCi === undefined) delete process.env.CI;
+    else process.env.CI = origCi;
   };
 }
 
