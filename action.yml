@@ -59,9 +59,9 @@ runs:
         STRICT_MODE: ${{ inputs.strict }}
       run: |
         if [ "$STRICT_MODE" = "true" ]; then
-          skillctl doctor --ci
+          skillctl doctor --ci --no-allowlist
         else
-          skillctl doctor
+          skillctl doctor --no-allowlist
         fi
 
     - name: Run skillctl audit

@@ -37,6 +37,7 @@ export interface SkillIndexEntry {
   pinned?: boolean;
   updatedAt?: string;
   auditIgnore?: string[];
+  doctorIgnore?: string[];
 }
 
 export interface LibraryIndex {
@@ -83,6 +84,7 @@ export interface SkillValidationIssue {
     | "script-not-executable"
     | "invalid-evals-yaml";
   message: string;
+  relPath?: string;
 }
 
 export interface SkillInfo {

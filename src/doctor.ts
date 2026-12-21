@@ -1,3 +1,4 @@
+import { constants as fsConstants } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { HARDCODED_SECRET_PATTERNS } from "./audit.js";
@@ -15,6 +16,7 @@ import {
   discoverProjectUnmanagedSkills,
   estimateTokens,
   inspectSkillDir,
+  isValidDoctorIgnoreCode,
   listLibrarySkills,
   loadLibraryIndex,
   RECOMMENDED_MAX_GLOBAL_DESC_CHARS,
@@ -22,6 +24,7 @@ import {
   RECOMMENDED_MAX_PROJECT_DESC_CHARS,
   RECOMMENDED_MAX_PROJECT_SKILLS,
   resolveSkillSourceDir,
+  tryFixSingleLineFrontmatterDescription,
   VALIDATION_WARN_CODES,
 } from "./library.js";
 import {
@@ -54,6 +57,7 @@ import {
   isSafeSkillSegment,
   pathsEqual,
   resolveSafeChildPath,
+  writeFileAtomic,
 } from "./paths.js";
 import type {
   AppConfig,
@@ -669,12 +673,42 @@ async function checkProjectDoctorIssues(
   }
 }
 
+export interface DoctorOptions {
+  noAllowlist?: boolean;
+  /** Optional sink populated with issues suppressed by `doctorIgnore`. */
+  ignoredOut?: DoctorIssue[];
+}
+
+function getEffectiveDoctorIgnoreSet(
+  index: LibraryIndex,
+  skillName: string,
+  noAllowlist: boolean,
+): Set<string> {
+  if (noAllowlist) return new Set();
+  const raw = Object.hasOwn(index.skills, skillName)
+    ? index.skills[skillName]?.doctorIgnore
+    : undefined;
+  if (!Array.isArray(raw)) return new Set();
+  const valid = new Set<string>();
+  for (const item of raw) {
+    if (typeof item === "string") {
+      const trimmed = item.trim();
+      if (isValidDoctorIgnoreCode(trimmed)) {
+        valid.add(trimmed);
+      }
+    }
+  }
+  return valid;
+}
+
 async function runCoreDoctor(
   config: AppConfig,
   projectDirs: string[],
   includeProjectLabel: boolean,
   checkTrackedExistence: boolean,
+  options: DoctorOptions = {},
 ): Promise<DoctorIssue[]> {
+  const noAllowlist = Boolean(options.noAllowlist);
   const issues: DoctorIssue[] = [];
   const librarySkillsDir = getLibrarySkillsDir(config.libraryPath);
   const index = await loadLibraryIndex(config.libraryPath);
@@ -749,13 +783,124 @@ async function runCoreDoctor(
   );
 
   for (const skill of librarySkills) {
+    const ignoredCodes = getEffectiveDoctorIgnoreSet(
+      index,
+      skill.name,
+      noAllowlist,
+    );
+    let skillDirIsReal = false;
+    let realSkillDir: string | null = null;
+    try {
+      const skillDirStat = await fs.lstat(skill.dirPath);
+      if (skillDirStat.isDirectory() && !skillDirStat.isSymbolicLink()) {
+        skillDirIsReal = true;
+        realSkillDir = await fs.realpath(skill.dirPath);
+      }
+    } catch {
+      skillDirIsReal = false;
+    }
+
     for (const valIssue of skill.issues) {
+      if (ignoredCodes.has(valIssue.code)) {
+        options.ignoredOut?.push({
+          severity: VALIDATION_WARN_CODES.has(valIssue.code) ? "warn" : "error",
+          scope: "library",
+          code: valIssue.code,
+          message: `[${skill.name}] ${valIssue.message}`,
+          fixable: false,
+        });
+        continue;
+      }
+
+      let fixable = false;
+      let fix: (() => Promise<void>) | undefined;
+
+      if (
+        skillDirIsReal &&
+        realSkillDir &&
+        valIssue.code === "script-not-executable" &&
+        valIssue.relPath &&
+        process.platform !== "win32"
+      ) {
+        const scriptsDirPath = path.join(skill.dirPath, "scripts");
+        const scriptPath = path.resolve(skill.dirPath, valIssue.relPath);
+        if (isPathInside(scriptPath, scriptsDirPath)) {
+          try {
+            const scriptsDirStat = await fs.lstat(scriptsDirPath);
+            const st = await fs.lstat(scriptPath);
+            if (
+              scriptsDirStat.isDirectory() &&
+              !scriptsDirStat.isSymbolicLink() &&
+              st.isFile() &&
+              !st.isSymbolicLink()
+            ) {
+              const realScriptPath = await fs.realpath(scriptPath);
+              if (isPathInside(realScriptPath, realSkillDir)) {
+                fixable = true;
+                fix = async () => {
+                  const dirSt = await fs.lstat(scriptsDirPath);
+                  if (!dirSt.isDirectory() || dirSt.isSymbolicLink()) {
+                    throw new Error(`Refusing to chmod script inside symlinked scripts/ directory: ${scriptsDirPath}`);
+                  }
+                  const flags =
+                    fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0);
+                  const fh = await fs.open(scriptPath, flags);
+                  try {
+                    const fhStat = await fh.stat();
+                    if (!fhStat.isFile()) {
+                      throw new Error(`Target is no longer a regular file: ${scriptPath}`);
+                    }
+                    const mode = fhStat.mode & 0o777;
+                    // Add execute bit wherever read bit is set (e.g. 0644 -> 0755, 0600 -> 0700)
+                    const nextMode = mode | ((mode & 0o444) >> 2) | 0o100;
+                    await fh.chmod(nextMode);
+                  } finally {
+                    await fh.close();
+                  }
+                };
+              }
+            }
+          } catch {
+            // unreadable or symlinked script
+          }
+        }
+      } else if (skillDirIsReal && valIssue.code === "invalid-frontmatter") {
+        try {
+          const st = await fs.lstat(skill.skillMdPath);
+          if (st.isFile() && !st.isSymbolicLink()) {
+            const rawMd = await fs.readFile(skill.skillMdPath, "utf8");
+            if (tryFixSingleLineFrontmatterDescription(rawMd) !== null) {
+              fixable = true;
+              fix = async () => {
+                const dirSt = await fs.lstat(skill.dirPath);
+                if (!dirSt.isDirectory() || dirSt.isSymbolicLink()) {
+                  throw new Error(`Refusing to modify SKILL.md inside symlinked skill directory: ${skill.dirPath}`);
+                }
+                const latestStat = await fs.lstat(skill.skillMdPath);
+                if (!latestStat.isFile() || latestStat.isSymbolicLink()) {
+                  throw new Error(`Refusing to modify non-regular SKILL.md: ${skill.skillMdPath}`);
+                }
+                const freshMd = await fs.readFile(skill.skillMdPath, "utf8");
+                const repaired = tryFixSingleLineFrontmatterDescription(freshMd);
+                if (!repaired) {
+                  throw new Error(`SKILL.md changed and is no longer safely auto-fixable: ${skill.skillMdPath}`);
+                }
+                await writeFileAtomic(skill.skillMdPath, repaired);
+              };
+            }
+          }
+        } catch {
+          // unreadable SKILL.md
+        }
+      }
+
       issues.push({
         severity: VALIDATION_WARN_CODES.has(valIssue.code) ? "warn" : "error",
         scope: "library",
         code: valIssue.code,
         message: `[${skill.name}] ${valIssue.message}`,
-        fixable: false,
+        fixable,
+        ...(fix ? { fix } : {}),
       });
     }
   }
@@ -1013,15 +1158,20 @@ async function runCoreDoctor(
 export async function runDoctor(
   config: AppConfig,
   projectDir?: string,
+  options: DoctorOptions = {},
 ): Promise<DoctorIssue[]> {
   return runCoreDoctor(
     config,
     projectDir ? [projectDir] : [],
     false,
     false,
+    options,
   );
 }
 
-export async function runDoctorAll(config: AppConfig): Promise<DoctorIssue[]> {
-  return runCoreDoctor(config, config.trackedProjects, true, true);
+export async function runDoctorAll(
+  config: AppConfig,
+  options: DoctorOptions = {},
+): Promise<DoctorIssue[]> {
+  return runCoreDoctor(config, config.trackedProjects, true, true, options);
 }

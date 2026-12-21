@@ -36,7 +36,7 @@ export const RECOMMENDED_MAX_PROJECT_DESC_CHARS = 8000;
 export const RECOMMENDED_MAX_SKILL_BODY_LINES = 500;
 export const RECOMMENDED_MAX_SKILL_BODY_TOKENS = 5000;
 
-export const VALIDATION_WARN_CODES = new Set<SkillValidationIssue["code"]>([
+export const DOCTOR_IGNORE_CODES = [
   "missing-description",
   "description-too-long",
   "description-too-short",
@@ -44,7 +44,82 @@ export const VALIDATION_WARN_CODES = new Set<SkillValidationIssue["code"]>([
   "skill-body-too-large",
   "broken-reference-link",
   "script-not-executable",
-]);
+] as const;
+
+export type DoctorIgnoreCode = (typeof DOCTOR_IGNORE_CODES)[number];
+
+export const VALIDATION_WARN_CODES = new Set<SkillValidationIssue["code"]>(
+  DOCTOR_IGNORE_CODES,
+);
+
+const DOCTOR_IGNORE_CODE_SET = new Set<string>(DOCTOR_IGNORE_CODES);
+
+export function isValidDoctorIgnoreCode(code: string): code is DoctorIgnoreCode {
+  return DOCTOR_IGNORE_CODE_SET.has(code);
+}
+
+const YAML_INDICATOR_START_RE = /^["'|>\[{#&*!?\-:,\]}@`%]/;
+
+/**
+ * Safely repair an unambiguous single-line unquoted `description:` scalar that
+ * contains `: ` (the most common cause of YAML "Nested mappings are not allowed"
+ * errors in community SKILL.md files).
+ *
+ * Returns the repaired full SKILL.md string ONLY when the fix produces valid YAML
+ * frontmatter with a string `description`; returns `null` for any ambiguous,
+ * commented, indicator-prefixed, or multiline YAML so complex files are never corrupted.
+ */
+export function tryFixSingleLineFrontmatterDescription(
+  content: string,
+): string | null {
+  const initial = parseSkillFrontmatter(content);
+  if (initial.errorCode !== "invalid-frontmatter") return null;
+
+  const preamble = skipLeadingPreamble(content);
+  if (preamble.error) return null;
+
+  const prefix = content.slice(0, preamble.offset);
+  const rest = content.slice(preamble.offset);
+
+  const fmMatch = rest.match(
+    /^---[ \t]*\r?\n([\s\S]*?)\r?\n(---|\.\.\.)(?=[ \t]*(?:\r?\n|$))/,
+  );
+  if (!fmMatch?.[1]) return null;
+
+  const eol = fmMatch[0].includes("\r\n") ? "\r\n" : "\n";
+  const fmBody = fmMatch[1];
+  const closer = fmMatch[2]!;
+  const afterFm = rest.slice(fmMatch[0].length);
+  const fmLines = fmBody.split(/\r?\n/);
+
+  const descIdx = fmLines.findIndex((line) => /^description[ \t]*:/.test(line));
+  if (descIdx === -1) return null;
+
+  // Reject multiline descriptions (indented continuation right after description:)
+  if (descIdx + 1 < fmLines.length && /^[ \t]+\S/.test(fmLines[descIdx + 1]!)) {
+    return null;
+  }
+
+  const origLine = fmLines[descIdx]!;
+  const colonIdx = origLine.indexOf(":");
+  const rawVal = origLine.slice(colonIdx + 1).trim();
+  if (!rawVal) return null;
+
+  // Only fix plain unquoted single-line scalars containing `: ` without YAML indicator prefixes or inline comments
+  if (YAML_INDICATOR_START_RE.test(rawVal)) return null;
+  if (/[ \t]#/.test(rawVal)) return null;
+  if (!rawVal.includes(": ")) return null;
+
+  const nextFmLines = [...fmLines];
+  nextFmLines[descIdx] = `description: ${JSON.stringify(rawVal)}`;
+  const candidate = `${prefix}---${eol}${nextFmLines.join(eol)}${eol}${closer}${afterFm}`;
+
+  const recheck = parseSkillFrontmatter(candidate);
+  if (recheck.error || typeof recheck.description !== "string") {
+    return null;
+  }
+  return candidate;
+}
 
 const FIRST_OR_SECOND_PERSON_RE =
   /^(?:I|We|You)\s+(?:can|will|help|assist|should|must|handle|manage|provide|am|are)\b|\bI\s+(?:can|will)\s+help\s+you\b/i;
@@ -236,6 +311,25 @@ export async function loadLibraryIndex(
           delete entry.auditIgnore;
         }
       }
+      if (entry.doctorIgnore !== undefined) {
+        if (Array.isArray(entry.doctorIgnore)) {
+          const clean = [
+            ...new Set(
+              entry.doctorIgnore
+                .filter((item): item is string => typeof item === "string")
+                .map((s) => s.trim())
+                .filter(Boolean),
+            ),
+          ];
+          if (clean.length > 0) {
+            entry.doctorIgnore = clean;
+          } else {
+            delete entry.doctorIgnore;
+          }
+        } else {
+          delete entry.doctorIgnore;
+        }
+      }
       normalizedSkills[k] = entry;
     }
   }
@@ -343,6 +437,9 @@ export function parseSkillFrontmatter(content: string): ParsedFrontmatter {
   }
 
   let bodyStart = start + 3;
+  while (content[bodyStart] === " " || content[bodyStart] === "\t") {
+    bodyStart++;
+  }
   if (content[bodyStart] === "\r" && content[bodyStart + 1] === "\n") {
     bodyStart += 2;
   } else if (content[bodyStart] === "\n") {
@@ -548,6 +645,8 @@ async function checkScriptPermissions(
   if (process.platform === "win32") return;
   let entries;
   try {
+    const dirStat = await fs.lstat(scriptsDir);
+    if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) return;
     entries = await fs.readdir(scriptsDir, { withFileTypes: true });
   } catch {
     return;
@@ -574,6 +673,7 @@ async function checkScriptPermissions(
         issues.push({
           code: "script-not-executable",
           message: `Script "scripts/${entry.name}" is not executable (run \`chmod +x scripts/${entry.name}\`).`,
+          relPath: `scripts/${entry.name}`,
         });
       }
     } catch {

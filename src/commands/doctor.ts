@@ -2,6 +2,7 @@ import pc from "picocolors";
 import { loadConfig } from "../config.js";
 import { runDoctor, runDoctorAll } from "../doctor.js";
 import { resolveProjectDir } from "../paths.js";
+import type { DoctorIssue } from "../types.js";
 import { badge, icons, sanitizeTerminalText, sectionHeader } from "../ui.js";
 
 export async function runDoctorCommand(options: {
@@ -9,14 +10,18 @@ export async function runDoctorCommand(options: {
   all?: boolean;
   strict?: boolean;
   ci?: boolean;
+  allowlist?: boolean;
+  noAllowlist?: boolean;
   dir?: string;
   json?: boolean;
 }): Promise<void> {
   const config = await loadConfig();
   const projectDir = options.all ? undefined : await resolveProjectDir(options.dir);
+  const noAllowlist = options.allowlist === false || Boolean(options.noAllowlist);
+  const ignoredIssues: DoctorIssue[] = [];
   const issues = options.all
-    ? await runDoctorAll(config)
-    : await runDoctor(config, projectDir);
+    ? await runDoctorAll(config, { noAllowlist, ignoredOut: ignoredIssues })
+    : await runDoctor(config, projectDir, { noAllowlist, ignoredOut: ignoredIssues });
   const isStrict = Boolean(options.strict || options.ci);
 
   if (options.json) {
@@ -60,6 +65,7 @@ export async function runDoctorCommand(options: {
         {
           healthy: errorCount === 0 && warnCount === 0 && fixFailureCount === 0,
           strict: isStrict,
+          allowlistApplied: !noAllowlist,
           passed: !failed,
           ...(options.all
             ? { checkedProjects: config.trackedProjects.length }
@@ -68,6 +74,7 @@ export async function runDoctorCommand(options: {
           ...(fixFailureCount > 0 ? { fixFailureCount } : {}),
           errorCount,
           warnCount,
+          ignoredCount: ignoredIssues.length,
           issues: serialized,
         },
         null,
@@ -86,8 +93,12 @@ export async function runDoctorCommand(options: {
   console.log(sectionHeader("skillctl doctor", headerSubtitle));
 
   if (issues.length === 0) {
+    const ignoredNote =
+      ignoredIssues.length > 0
+        ? ` ${pc.dim(`(${ignoredIssues.length} ignored via doctorIgnore — use --no-allowlist to show all)`)}`
+        : "";
     console.log(
-      `  ${icons.ok} ${pc.green("No issues found. Everything looks healthy!")}\n`,
+      `  ${icons.ok} ${pc.green("No issues found. Everything looks healthy!")}${ignoredNote}\n`,
     );
     return;
   }
@@ -128,6 +139,11 @@ export async function runDoctorCommand(options: {
     }
   }
 
+  if (ignoredIssues.length > 0) {
+    console.log(
+      `  ${pc.dim(`${ignoredIssues.length} ignored via doctorIgnore (use --no-allowlist to show all)`)}`,
+    );
+  }
   console.log("");
   const failed =
     fixFailureCount > 0 || remainingErrors > 0 || (isStrict && remainingWarns > 0);

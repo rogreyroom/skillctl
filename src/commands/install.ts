@@ -683,6 +683,7 @@ export async function runInstallCommand(
     const skippedPrivateShadow: string[] = [];
     const blocked: Array<{ name: string; reasons: BlockedAuditReason[] }> = [];
     const auditWarnings: Array<{ name: string; count: number }> = [];
+    const frontmatterHints: string[] = [];
     const overriddenAuditCodes = new Map<string, string[]>();
     const preIndex = await loadLibraryIndex(config.libraryPath);
 
@@ -765,6 +766,20 @@ export async function runInstallCommand(
       await copySkillDir(item.dir, destDir);
       if (existingPrivDirToRemove) {
         await fs.rm(existingPrivDirToRemove, { recursive: true, force: true });
+      }
+      try {
+        const postInfo = await inspectSkillDir(destDir);
+        if (
+          postInfo.issues.some(
+            (i) =>
+              i.code === "invalid-frontmatter" ||
+              i.code === "duplicate-frontmatter-key",
+          )
+        ) {
+          frontmatterHints.push(skillName);
+        }
+      } catch {
+        // ignore post-install inspect errors
       }
       installed.push(skillName);
     }
@@ -911,6 +926,9 @@ export async function runInstallCommand(
               findings: b.reasons,
             })),
             auditWarnings,
+            ...(frontmatterHints.length > 0
+              ? { frontmatterWarnings: frontmatterHints.sort() }
+              : {}),
             notFound,
           },
           null,
@@ -978,6 +996,13 @@ export async function runInstallCommand(
       console.log(
         pc.yellow(
           `Security audit warning(s) for: ${auditWarnings.map((w) => `${sanitizeTerminalText(w.name)} (${w.count})`).join(", ")}. Run \`skillctl audit\` for details.`,
+        ),
+      );
+    }
+    if (frontmatterHints.length > 0) {
+      console.log(
+        pc.yellow(
+          `Frontmatter YAML issue(s) detected in: ${frontmatterHints.map(sanitizeTerminalText).join(", ")}. Run \`skillctl doctor --fix\` (auto-quotes unquoted description colons) or \`skillctl edit <skill>\`.`,
         ),
       );
     }

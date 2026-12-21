@@ -211,7 +211,7 @@ Run `skillctl --help` or `skillctl <command> --help` for all flags.
 | `skillctl migrate` | Import existing skills from `~/.agents/skills`, `~/.claude/skills`, `~/.cursor/skills`, `~/.codegpt/skills` with security audit & symlink stripping (`--overwrite`, `--allow-unsafe`) |
 | `skillctl audit [skills...]` | Scan library or current project (`-p`) skills for prompt injection, hidden Unicode, credential exfiltration, and dangerous shell patterns (`--ignore`, `--unignore`, `--no-allowlist`, `--verbose`, `--strict\|--ci`, `--json`) |
 | `skillctl eval [skills...]` | Validate `evals.yaml` harnesses (`eval init [skill]` to scaffold — interactive picker in TTY when omitted), score trigger heuristics (`--strict\|--ci`), and optionally run live task assertions via `--agent claude\|codex` |
-| `skillctl doctor [--all] [--fix] [--strict\|--ci] [--json]` | Audit current or all tracked projects for broken symlinks, duplicates, copy drift, quality lints, `evals.yaml` errors, `AGENTS.md`↔`CLAUDE.md` drift, combined context budgets, and trigger collisions |
+| `skillctl doctor [--all] [--fix] [--no-allowlist] [--strict\|--ci] [--json]` | Audit current or all tracked projects for broken symlinks, duplicates, copy drift, quality lints (`doctorIgnore`), `evals.yaml` errors, `AGENTS.md`↔`CLAUDE.md` drift, combined context budgets, and trigger collisions |
 | `skillctl upgrade [--check] [--manager npm\|pnpm\|bun]` | Check for and install the latest version of `skillctl` itself from npm |
 | `skillctl completion <zsh\|bash\|fish\|powershell>` | Print dynamic shell autocompletion script for subcommands, skills, and `@groups` |
 

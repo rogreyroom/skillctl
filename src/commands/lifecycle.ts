@@ -808,7 +808,8 @@ export async function runRenameSkillCommand(
         existingNewMeta.pinned ||
         existingNewMeta.commit ||
         existingNewMeta.defaultMode ||
-        (existingNewMeta.auditIgnore && existingNewMeta.auditIgnore.length > 0)),
+        (existingNewMeta.auditIgnore && existingNewMeta.auditIgnore.length > 0) ||
+        (existingNewMeta.doctorIgnore && existingNewMeta.doctorIgnore.length > 0)),
   );
   if (hasActiveNewMeta) {
     fail(

@@ -554,6 +554,7 @@ program
   .description("Check for broken symlinks, duplicates, invalid SKILL.md files, and copy drift")
   .option("--fix", "Automatically repair fixable issues")
   .option("-a, --all", "Audit library, globals, Raycast, and every tracked project")
+  .option("--no-allowlist", "Bypass doctorIgnore suppressions in index.yaml and report all findings")
   .option("--strict", "Exit with code 1 on warnings as well as errors (drift, missing links, etc.)")
   .option("--ci", "Alias for --strict (recommended for CI pipelines)")
   .option("--dir <path>", "Target project directory")

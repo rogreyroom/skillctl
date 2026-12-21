@@ -134,6 +134,23 @@
                   "scan-root-unreadable"
                 ]
               }
+            },
+            "doctorIgnore": {
+              "type": "array",
+              "description": "Explicit doctor quality-warning codes suppressed for this skill during `skillctl doctor` (exact warning codes only; wildcards and error codes are not supported).",
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "enum": [
+                  "missing-description",
+                  "description-too-long",
+                  "description-too-short",
+                  "description-person-style",
+                  "skill-body-too-large",
+                  "broken-reference-link",
+                  "script-not-executable"
+                ]
+              }
             }
           }
         }

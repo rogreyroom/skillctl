@@ -4416,13 +4416,13 @@ jobs:
       },
       {
         base: "skillctl doctor",
-        args: ["--all", "--fix", "--strict|--ci", "--json"],
+        args: ["--all", "--fix", "--no-allowlist", "--strict|--ci", "--json"],
         copy: "skillctl doctor --fix",
         cat: "security",
-        desc: "Audit current or all tracked projects for broken links, duplicates, copy drift, quality lints, <code>evals.yaml</code> errors, <code>AGENTS.md</code>↔<code>CLAUDE.md</code> drift, combined context budgets, trigger collisions, and private-skill guardrails.",
+        desc: "Audit current or all tracked projects for broken links, duplicates, copy drift, quality lints (with per-skill <code>doctorIgnore</code> in <code>index.yaml</code>), <code>evals.yaml</code> errors, <code>AGENTS.md</code>↔<code>CLAUDE.md</code> drift, combined context budgets, trigger collisions, and private-skill guardrails.",
         examples: [
-          { cmd: "skillctl doctor --fix", note: "Repair broken links, duplicates, and drifted copies" },
-          { cmd: "skillctl doctor --all", note: "Audit every tracked project on this machine" },
+          { cmd: "skillctl doctor --fix", note: "Repair broken links, duplicates, non-executable scripts, unquoted description colons, and drifted copies" },
+          { cmd: "skillctl doctor --all --no-allowlist", note: "Audit every tracked project bypassing doctorIgnore suppressions" },
           { cmd: "skillctl doctor --strict", note: "Exit non-zero on warnings or copy drift in CI" }
         ]
       },

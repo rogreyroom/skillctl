@@ -13,6 +13,7 @@ import {
   ensureLibraryScaffold,
   loadLibraryIndex,
   saveLibraryIndex,
+  tryFixSingleLineFrontmatterDescription,
 } from "../src/library.js";
 import { syncGlobal, syncRaycast } from "../src/linker.js";
 import {
@@ -23,6 +24,8 @@ import {
   getRaycastSkillsDir,
 } from "../src/paths.js";
 import { generateCompletionScript } from "../src/commands/completion.js";
+import { runDoctorCommand } from "../src/commands/doctor.js";
+import { runInstallCommand } from "../src/commands/install.js";
 import {
   runRenameSkillCommand,
   runUninstallSkillCommand,
@@ -567,5 +570,258 @@ describe("Phase 4 (v0.13.0): library lifecycle, doctor auto-fixes, and doctorIgn
     expect(generateCompletionScript("zsh")).toContain("rename)\n      if (( CURRENT == 3 )); then");
     expect(generateCompletionScript("bash")).toContain("rename)\n      if [[ ${COMP_CWORD} -eq 2 ]]; then");
     expect(generateCompletionScript("fish")).toContain("rename; and test (count (commandline -opc)) -eq 2");
+  });
+
+  it("doctor --fix repairs script-not-executable and unambiguous unquoted description colons, while preserving complex invalid YAML and enforcing doctorIgnore / --no-allowlist", async () => {
+    const pubSkillsDir = getLibrarySkillsDir(libraryPath);
+
+    // 1. Skill with non-executable script in scripts/
+    const scriptSkillDir = await writeSkill(pubSkillsDir, "scripted-skill");
+    const scriptFile = path.join(scriptSkillDir, "scripts", "run.sh");
+    await fs.mkdir(path.dirname(scriptFile), { recursive: true });
+    await fs.writeFile(scriptFile, "#!/usr/bin/env bash\necho ok\n", { mode: 0o600 });
+
+    // 2. Skill with unambiguous single-line unquoted `: ` in description (fixable!)
+    const fixableFmDir = path.join(pubSkillsDir, "fixable-yaml");
+    await fs.mkdir(fixableFmDir, { recursive: true });
+    await fs.writeFile(
+      path.join(fixableFmDir, "SKILL.md"),
+      "---\nname: fixable-yaml\ndescription: Builds apps fast: checks types, runs tests. Use when shipping.\n---\n\n# Body\n",
+      "utf8",
+    );
+
+    // 3. Skill with complex broken YAML (unclosed bracket) — must NOT be marked fixable
+    const complexFmDir = path.join(pubSkillsDir, "complex-broken");
+    await fs.mkdir(complexFmDir, { recursive: true });
+    const complexOrig = "---\nname: complex-broken\ndescription: [unclosed\n---\n\n# Body\n";
+    await fs.writeFile(path.join(complexFmDir, "SKILL.md"), complexOrig, "utf8");
+
+    // 4. Heavy skill suppressed via `doctorIgnore` (plus wildcard `*` and error code which must be ignored)
+    const heavyDir = path.join(pubSkillsDir, "heavy-third-party");
+    await fs.mkdir(heavyDir, { recursive: true });
+    const heavyBody = Array.from({ length: 520 }, (_, i) => `Line ${i + 1}`).join("\n");
+    await fs.writeFile(
+      path.join(heavyDir, "SKILL.md"),
+      `---\nname: heavy-third-party\ndescription: Third-party design guide. Use when designing.\n---\n\n${heavyBody}\n`,
+      "utf8",
+    );
+
+    await saveLibraryIndex(libraryPath, {
+      global: [],
+      skills: {
+        "heavy-third-party": {
+          doctorIgnore: ["skill-body-too-large", "*"],
+        },
+        "complex-broken": {
+          // Error codes and wildcards must NEVER be suppressed by doctorIgnore
+          doctorIgnore: ["invalid-frontmatter", "*"],
+        },
+      },
+    });
+
+    const config = await loadConfig();
+    const issuesDefault = await runDoctor(config);
+
+    // `heavy-third-party` body warning is suppressed by doctorIgnore
+    expect(
+      issuesDefault.some((i) => i.message.includes("[heavy-third-party]") && i.code === "skill-body-too-large"),
+    ).toBe(false);
+    // `complex-broken` error is NOT suppressed and NOT fixable
+    const complexIssue = issuesDefault.find(
+      (i) => i.message.includes("[complex-broken]") && i.code === "invalid-frontmatter",
+    );
+    expect(complexIssue).toBeDefined();
+    expect(complexIssue?.fixable).toBe(false);
+
+    // `fixable-yaml` invalid-frontmatter IS fixable
+    const fixableFmIssue = issuesDefault.find(
+      (i) => i.message.includes("[fixable-yaml]") && i.code === "invalid-frontmatter",
+    );
+    expect(fixableFmIssue?.fixable).toBe(true);
+
+    // `scripted-skill` script-not-executable IS fixable on POSIX
+    if (process.platform !== "win32") {
+      const scriptIssue = issuesDefault.find(
+        (i) => i.message.includes("[scripted-skill]") && i.code === "script-not-executable",
+      );
+      expect(scriptIssue?.fixable).toBe(true);
+    }
+
+    // `--no-allowlist` surfaces the suppressed `heavy-third-party` warning
+    const issuesNoAllow = await runDoctor(config, undefined, { noAllowlist: true });
+    expect(
+      issuesNoAllow.some((i) => i.message.includes("[heavy-third-party]") && i.code === "skill-body-too-large"),
+    ).toBe(true);
+
+    // Run `doctor --fix --json` via command wrapper
+    const docLines: string[] = [];
+    const logSpy = vi
+      .spyOn(console, "log")
+      .mockImplementation((...args: unknown[]) => docLines.push(args.join(" ")));
+    try {
+      await runDoctorCommand({ fix: true, json: true });
+    } finally {
+      logSpy.mockRestore();
+      process.exitCode = 0;
+    }
+    const docReport = JSON.parse(docLines.join("\n"));
+    expect(docReport.fixedCount).toBeGreaterThanOrEqual(process.platform === "win32" ? 1 : 2);
+
+    // Verify `fixable-yaml` now parses cleanly and `complex-broken` was untouched
+    const fixedMd = await fs.readFile(path.join(fixableFmDir, "SKILL.md"), "utf8");
+    expect(fixedMd).toContain('description: "Builds apps fast: checks types, runs tests. Use when shipping."');
+    expect(await fs.readFile(path.join(complexFmDir, "SKILL.md"), "utf8")).toBe(complexOrig);
+
+    // Verify `run.sh` became 0700 (respecting original 0600, NOT world-executable 0711!)
+    if (process.platform !== "win32") {
+      expect((await fs.stat(scriptFile)).mode & 0o777).toBe(0o700);
+    }
+
+    // Verify `runDoctorCommand({ allowlist: false, json: true })` mirrors Commander's `--no-allowlist`
+    const noAllowLines: string[] = [];
+    const logSpy2 = vi
+      .spyOn(console, "log")
+      .mockImplementation((...args: unknown[]) => noAllowLines.push(args.join(" ")));
+    try {
+      await runDoctorCommand({ allowlist: false, json: true });
+    } finally {
+      logSpy2.mockRestore();
+      process.exitCode = 0;
+    }
+    const noAllowReport = JSON.parse(noAllowLines.join("\n"));
+    expect(noAllowReport.allowlistApplied).toBe(false);
+    expect(noAllowReport.ignoredCount).toBe(0);
+    expect(
+      noAllowReport.issues.some(
+        (i: { code: string; message: string }) =>
+          i.code === "skill-body-too-large" && i.message.includes("[heavy-third-party]"),
+      ),
+    ).toBe(true);
+
+    // Verify `doctor --json` with allowlist reports `allowlistApplied: true` & `ignoredCount: 1`
+    const allowLines: string[] = [];
+    const logSpy3 = vi
+      .spyOn(console, "log")
+      .mockImplementation((...args: unknown[]) => allowLines.push(args.join(" ")));
+    try {
+      await runDoctorCommand({ json: true });
+    } finally {
+      logSpy3.mockRestore();
+      process.exitCode = 0;
+    }
+    const allowReport = JSON.parse(allowLines.join("\n"));
+    expect(allowReport.allowlistApplied).toBe(true);
+    expect(allowReport.ignoredCount).toBe(1);
+
+    // Verify `install` prints frontmatter hint (and exposes frontmatterWarnings in --json)
+    const srcBadFm = path.join(tmpHome, "src-bad-fm", "colon-skill");
+    await fs.mkdir(srcBadFm, { recursive: true });
+    await fs.writeFile(
+      path.join(srcBadFm, "SKILL.md"),
+      "---\nname: colon-skill\ndescription: Handles ops: deploys and verifies.\n---\n\n# Ops\n",
+      "utf8",
+    );
+    const instLines: string[] = [];
+    const instSpy = vi
+      .spyOn(console, "log")
+      .mockImplementation((...args: unknown[]) => instLines.push(args.join(" ")));
+    try {
+      await runInstallCommand(srcBadFm, { yes: true });
+    } finally {
+      instSpy.mockRestore();
+      process.exitCode = 0;
+    }
+    expect(instLines.join("\n")).toContain("Frontmatter YAML issue(s) detected");
+
+    const instJsonLines: string[] = [];
+    const instJsonSpy = vi
+      .spyOn(console, "log")
+      .mockImplementation((...args: unknown[]) => instJsonLines.push(args.join(" ")));
+    try {
+      await runInstallCommand(srcBadFm, { yes: true, overwrite: true, json: true });
+    } finally {
+      instJsonSpy.mockRestore();
+      process.exitCode = 0;
+    }
+    expect(JSON.parse(instJsonLines.join("\n")).frontmatterWarnings).toEqual(["colon-skill"]);
+  });
+
+  it("hardens frontmatter auto-fixer against comments/indicators, refuses symlink escapes in doctor --fix, normalizes doctorIgnore, and protects rename doctorIgnore collisions", async () => {
+    const pubSkillsDir = getLibrarySkillsDir(libraryPath);
+
+    // 1. tryFixSingleLineFrontmatterDescription rejects YAML comments and indicator prefixes
+    expect(
+      tryFixSingleLineFrontmatterDescription(
+        "--- \nname: foo\ndescription: # TODO: write this\n---\n",
+      ),
+    ).toBeNull();
+    expect(
+      tryFixSingleLineFrontmatterDescription(
+        "---\nname: foo\ndescription: Builds apps: fast # TODO: refine\n---\n",
+      ),
+    ).toBeNull();
+    expect(
+      tryFixSingleLineFrontmatterDescription(
+        "---\nname: foo\ndescription: &anchor foo: bar\n---\n",
+      ),
+    ).toBeNull();
+    expect(
+      tryFixSingleLineFrontmatterDescription(
+        "---\nname: foo\ndescription: - item: val\n---\n",
+      ),
+    ).toBeNull();
+    // Preserves LF frontmatter even when body contains CRLF + BOM + HTML comment + `...` closer
+    const mixed =
+      "\uFEFF<!-- note -->\n---\nname: foo\ndescription: Fast: clean\n...\n\r\nBody line\r\n";
+    const repairedMixed = tryFixSingleLineFrontmatterDescription(mixed);
+    expect(repairedMixed).toBe(
+      '\uFEFF<!-- note -->\n---\nname: foo\ndescription: "Fast: clean"\n...\n\r\nBody line\r\n',
+    );
+
+    // 2. doctor --fix refuses to chmod scripts inside a symlinked scripts/ directory
+    if (process.platform !== "win32") {
+      const extScriptsDir = path.join(tmpHome, "external-scripts");
+      await fs.mkdir(extScriptsDir, { recursive: true });
+      const extScript = path.join(extScriptsDir, "outside.sh");
+      await fs.writeFile(extScript, "#!/bin/sh\necho hi\n", { mode: 0o600 });
+      const symSkillDir = await writeSkill(pubSkillsDir, "sym-scripts-skill");
+      await fs.symlink(extScriptsDir, path.join(symSkillDir, "scripts"), "dir");
+
+      const docIssues = await runDoctor(await loadConfig());
+      expect(
+        docIssues.some(
+          (i) => i.message.includes("[sym-scripts-skill]") && i.code === "script-not-executable",
+        ),
+      ).toBe(false);
+      expect((await fs.stat(extScript)).mode & 0o777).toBe(0o600);
+    }
+
+    // 3. loadLibraryIndex normalizes malformed / whitespace-padded doctorIgnore
+    await fs.writeFile(
+      path.join(libraryPath, "index.yaml"),
+      [
+        "global: []",
+        "skills:",
+        "  padded-skill:",
+        '    doctorIgnore: [" skill-body-too-large ", "skill-body-too-large", 42]',
+        "  bad-skill:",
+        '    doctorIgnore: "skill-body-too-large"',
+      ].join("\n") + "\n",
+      "utf8",
+    );
+    const loadedIdx = await loadLibraryIndex(libraryPath);
+    expect(loadedIdx.skills["padded-skill"]?.doctorIgnore).toEqual(["skill-body-too-large"]);
+    expect(loadedIdx.skills["bad-skill"]?.doctorIgnore).toBeUndefined();
+
+    // 4. rename refuses clobbering a target name with active doctorIgnore metadata
+    await writeSkill(pubSkillsDir, "src-rename");
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await runRenameSkillCommand("src-rename", "padded-skill");
+      expect(process.exitCode).toBe(1);
+    } finally {
+      errSpy.mockRestore();
+      process.exitCode = 0;
+    }
   });
 });

@@ -12,7 +12,7 @@ import {
   generateCompletionScript,
   TOP_LEVEL_COMMANDS,
 } from "../src/commands/completion.js";
-import { inspectSkillDir } from "../src/library.js";
+import { DOCTOR_IGNORE_CODES, inspectSkillDir } from "../src/library.js";
 
 const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -182,6 +182,7 @@ describe("Contract consistency across CLI, audit rules, schemas, completions, an
             {
               properties?: {
                 auditIgnore?: { items?: { enum?: string[] } };
+                doctorIgnore?: { items?: { enum?: string[] } };
               };
             }
           >;
@@ -195,6 +196,11 @@ describe("Contract consistency across CLI, audit rules, schemas, completions, an
       skillPatternSchema?.properties?.auditIgnore?.items?.enum ?? [];
     expect(new Set(schemaRules).size).toBe(schemaRules.length);
     expect([...schemaRules].sort()).toEqual([...codeRules].sort());
+
+    const schemaDoctorRules =
+      skillPatternSchema?.properties?.doctorIgnore?.items?.enum ?? [];
+    expect(new Set(schemaDoctorRules).size).toBe(schemaDoctorRules.length);
+    expect([...schemaDoctorRules].sort()).toEqual([...DOCTOR_IGNORE_CODES].sort());
 
     // 2. docs/index.html AUDIT_RULES array + severities + UI counters
     const html = readRepoFile("docs/index.html");

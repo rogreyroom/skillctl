@@ -66,8 +66,8 @@ skillctl promote [skill] [--yes] [--allow-unsafe]
 
 # Health, quality lints, budgets, AGENTS/CLAUDE drift, evals.yaml & trigger collisions
 skillctl doctor --json
-skillctl doctor --all --fix          # audit & repair across all tracked projects
-skillctl doctor --strict|--ci --json # CI mode: fail on warnings, copy drift, or hash mismatch
+skillctl doctor --all --fix                  # audit & repair links, scripts, unquoted YAML colons, duplicates
+skillctl doctor --strict|--ci --no-allowlist # CI mode: fail on warnings, bypass doctorIgnore in index.yaml
 
 # Local static security scan (25 rules, 100% offline; prints matched snippets on BLOCKED)
 skillctl audit --json
