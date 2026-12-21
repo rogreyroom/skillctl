@@ -1,6 +1,6 @@
 {
   "name": "@rogreyroom/skillctl",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "description": "Manage global, per-project, and Raycast AI agent skills from a central library",
   "license": "MIT",
   "publishConfig": {
