@@ -1591,17 +1591,6 @@
       color: var(--ink-2);
     }
     .sec-note strong { color: var(--ink); }
-    .sec-rules-bar {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      margin-bottom: 12px;
-    }
-    .sec-rules-bar .cmd-cats {
-      margin-bottom: 0;
-    }
     .sec-rule-head,
     .sec-rule-row {
       display: grid;
@@ -2450,13 +2439,7 @@
           </div>
         </div>
 
-        <div class="sec-rules-bar">
-          <div class="cmd-cats" id="sec-sev-filters" role="group" aria-label="Filter audit rules by severity">
-            <button class="cat-pill" type="button" data-sev="all" data-active aria-pressed="true">All rules (23)</button>
-            <button class="cat-pill" type="button" data-sev="critical" aria-pressed="false">Critical (12)</button>
-            <button class="cat-pill" type="button" data-sev="warn" aria-pressed="false">Warn (9)</button>
-            <button class="cat-pill" type="button" data-sev="info" aria-pressed="false">Info (2)</button>
-          </div>
+        <div class="cmd-toolbar">
           <div class="search-wrap">
             <input
               class="search-input"
@@ -2472,6 +2455,14 @@
             />
             <span class="search-kbd" aria-hidden="true">/</span>
           </div>
+          <span class="section-kicker tnum" id="sec-rule-count">23 RULES</span>
+        </div>
+
+        <div class="cmd-cats" id="sec-sev-filters" role="group" aria-label="Filter audit rules by severity">
+          <button class="seg-btn" type="button" data-sev="all" aria-pressed="true">All rules (23)</button>
+          <button class="seg-btn" type="button" data-sev="critical" aria-pressed="false">Critical (12)</button>
+          <button class="seg-btn" type="button" data-sev="warn" aria-pressed="false">Warn (9)</button>
+          <button class="seg-btn" type="button" data-sev="info" aria-pressed="false">Info (2)</button>
         </div>
 
         <div class="framed" aria-label="Complete security audit rule catalog">
@@ -4767,7 +4758,8 @@ jobs:
 
     const secRuleRowsEl = document.getElementById("sec-rule-rows");
     const secRuleFilterEl = document.getElementById("sec-rule-filter");
-    const secSevBtns = [...document.querySelectorAll("#sec-sev-filters .cat-pill")];
+    const secRuleCountEl = document.getElementById("sec-rule-count");
+    const secSevBtns = [...document.querySelectorAll("#sec-sev-filters .seg-btn")];
     let activeSecSev = "all";
 
     function renderAuditRules() {
@@ -4781,6 +4773,10 @@ jobs:
           r.desc.toLowerCase().includes(q)
         );
       });
+
+      if (secRuleCountEl) {
+        secRuleCountEl.textContent = `${filtered.length} ${filtered.length === 1 ? "RULE" : "RULES"}`;
+      }
 
       if (!filtered.length) {
         secRuleRowsEl.innerHTML = `<div class="cmd-empty">
@@ -4805,9 +4801,7 @@ jobs:
       btn.addEventListener("click", () => {
         activeSecSev = btn.dataset.sev;
         secSevBtns.forEach((b) => {
-          const on = b === btn;
-          b.toggleAttribute("data-active", on);
-          b.setAttribute("aria-pressed", String(on));
+          b.setAttribute("aria-pressed", String(b === btn));
         });
         renderAuditRules();
       });
