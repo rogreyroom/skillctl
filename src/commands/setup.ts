@@ -15,7 +15,8 @@ import {
   loadLibraryIndex,
 } from "../library.js";
 import { pathExists, syncGlobal } from "../linker.js";
-import { getBundledSkillsDir, runInstallCommand } from "./install.js";
+import { getBundledSkillsDir } from "../install/sources.js";
+import { runInstallCommand } from "./install.js";
 import {
   expandHome,
   getDefaultLibraryPath,

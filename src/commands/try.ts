@@ -61,7 +61,7 @@ import {
   formatInvalidSourceHint,
   parseGitSource,
   resolveLocalSkillSource,
-} from "./install.js";
+} from "../install/sources.js";
 
 const execFileAsync = promisify(execFile);
 

@@ -30,7 +30,8 @@ import {
   syncProject,
   syncRaycast,
 } from "../linker.js";
-import { parseNpmInstallSource, runInstallCommand } from "./install.js";
+import { parseNpmInstallSource } from "../install/sources.js";
+import { runInstallCommand } from "./install.js";
 import {
   getPrivateLibraryPath,
   getProjectAgentsSkillsDir,

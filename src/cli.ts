@@ -467,7 +467,7 @@ program
   .option("--allow-unsafe", "Allow updating even if security audit reports critical findings")
   .option("--save-ignore", "With --allow-unsafe, save overridden audit rule codes into auditIgnore in index.yaml")
   .option("--json", "Output machine-readable JSON summary")
-  .action(lazy(() => import("./commands/install.js").then((m) => m.runUpdateCommand)));
+  .action(lazy(() => import("./commands/update.js").then((m) => m.runUpdateCommand)));
 
 program
   .command("pin [skills...]")
@@ -475,20 +475,20 @@ program
   .option("--ref <ref>", "Optional git tag, branch, or commit SHA metadata to record")
   .option("-l, --list", "List currently pinned skills without opening the picker")
   .option("--json", "Output machine-readable JSON")
-  .action(lazy(() => import("./commands/install.js").then((m) => m.runPinCommand)));
+  .action(lazy(() => import("./commands/update.js").then((m) => m.runPinCommand)));
 
 program
   .command("unpin [skills...]")
   .description("Unpin library skill(s) in index.yaml so `skillctl update` tracks latest upstream again (interactive picker in TTY)")
   .option("--json", "Output machine-readable JSON")
-  .action(lazy(() => import("./commands/install.js").then((m) => m.runUnpinCommand)));
+  .action(lazy(() => import("./commands/update.js").then((m) => m.runUnpinCommand)));
 
 program
   .command("migrate")
   .description("Import existing skills from ~/.agents, ~/.claude, ~/.cursor, and ~/.codegpt into library (with security audit & symlink stripping)")
   .option("--overwrite", "Overwrite existing skills with the same name")
   .option("--allow-unsafe", "Migrate even if security audit reports critical findings")
-  .action(lazy(() => import("./commands/install.js").then((m) => m.runMigrateCommand)));
+  .action(lazy(() => import("./commands/update.js").then((m) => m.runMigrateCommand)));
 
 program
   .command("audit [skills...]")
