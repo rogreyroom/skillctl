@@ -115,7 +115,7 @@ export function getLibraryIndexPath(libraryPath: string): string {
   return path.join(expandHome(libraryPath), "index.yaml");
 }
 
-const UNSAFE_NAME_RE = /[/\\\0]|\.\./;
+const UNSAFE_NAME_RE = /[/\\\0]|\.\.|[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/;
 
 export function isSafeSkillSegment(name: string): boolean {
   if (!name || name === "." || name === "..") return false;

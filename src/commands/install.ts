@@ -264,10 +264,13 @@ export interface ParsedGitSource {
   subpath?: string;
 }
 
+const GITHUB_OWNER_REPO_SHORTHAND_RE =
+  /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?\/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}$/;
+
 export function parseGitSource(source: string): ParsedGitSource | null {
   // GitHub browser tree URL: https://github.com/owner/repo/tree/<branch>/<subpath...>
   const treeMatch = source.match(
-    /^https?:\/\/github\.com\/([a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+)\/tree\/([^/\s]+)(?:\/(.+))?$/,
+    /^https?:\/\/github\.com\/([A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?\/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99})\/tree\/([^/\s]+)(?:\/(.+))?$/,
   );
   if (treeMatch) {
     const [, ownerRepo, branch, rawSubpath] = treeMatch;
@@ -286,8 +289,11 @@ export function parseGitSource(source: string): ParsedGitSource | null {
     return { repoUrl: source };
   }
   // GitHub shorthand: owner/repo
-  if (/^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/.test(source)) {
-    return { repoUrl: `https://github.com/${source}.git` };
+  if (GITHUB_OWNER_REPO_SHORTHAND_RE.test(source)) {
+    const [, repo] = source.split("/");
+    if (repo && repo !== "." && repo !== "..") {
+      return { repoUrl: `https://github.com/${source}.git` };
+    }
   }
   return null;
 }
@@ -455,6 +461,12 @@ export interface InstallOptions {
   plugin?: string;
   group?: string;
   pin?: string;
+  /** Internal: when false, checks out `pin` without marking the skill pinned in global index.yaml. */
+  recordPin?: boolean;
+  /** Internal: expected directory hashes per skill (verified before copying into library). */
+  expectedHashes?: Record<string, string>;
+  /** Internal: when true, refuse installing skills whose computed hash mismatches expectedHashes. */
+  strictIntegrity?: boolean;
   list?: boolean;
   dryRun?: boolean;
   all?: boolean;
@@ -531,7 +543,7 @@ export async function runInstallCommand(
         );
       }
       await execFileAsync("git", ["clone", "--", searchRoot, tempDir]);
-      await execFileAsync("git", ["checkout", "--quiet", pinRef], {
+      await execFileAsync("git", ["checkout", "--quiet", "--detach", pinRef], {
         cwd: tempDir,
       });
       repoRootForGit = tempDir;
@@ -539,6 +551,15 @@ export async function runInstallCommand(
     } else if (!isLocal) {
       npmPkgSpec = parseNpmInstallSource(source);
       if (npmPkgSpec) {
+        if (pinRef) {
+          console.error(
+            pc.red(
+              "--pin is only supported for git sources, not npm installer packages (pin the npm package version directly, e.g. @scope/pkg@1.2.3).",
+            ),
+          );
+          process.exitCode = 1;
+          return;
+        }
         tempDir = await fs.mkdtemp(
           path.join(os.tmpdir(), "skillctl-npm-install-"),
         );
@@ -578,13 +599,13 @@ export async function runInstallCommand(
         if (!options.json) {
           console.log(
             pc.dim(
-              `Cloning ${parsed.repoUrl}${pinRef ? ` @ ${pinRef}` : ""}...`,
+              `Cloning ${sanitizeTerminalText(parsed.repoUrl)}${pinRef ? ` @ ${sanitizeTerminalText(pinRef)}` : ""}...`,
             ),
           );
         }
         if (pinRef) {
           await execFileAsync("git", ["clone", "--", parsed.repoUrl, tempDir]);
-          await execFileAsync("git", ["checkout", "--quiet", pinRef], {
+          await execFileAsync("git", ["checkout", "--quiet", "--detach", pinRef], {
             cwd: tempDir,
           });
         } else {
@@ -603,9 +624,30 @@ export async function runInstallCommand(
           searchRoot !== tempDir &&
           !searchRoot.startsWith(tempDir + path.sep)
         ) {
-          console.error(pc.red(`Unsafe subpath "${parsed.subpath}" in URL.`));
+          console.error(
+            pc.red(`Unsafe subpath "${sanitizeTerminalText(parsed.subpath ?? "")}" in URL.`),
+          );
           process.exitCode = 1;
           return;
+        }
+        // Prevent git-committed symlink subpaths from escaping the clone directory
+        try {
+          const [realTemp, realSearch] = await Promise.all([
+            fs.realpath(tempDir),
+            fs.realpath(searchRoot),
+          ]);
+          if (
+            realSearch !== realTemp &&
+            !realSearch.startsWith(realTemp + path.sep)
+          ) {
+            console.error(
+              pc.red(`Unsafe symlink subpath "${sanitizeTerminalText(parsed.subpath ?? "")}" resolves outside cloned repository.`),
+            );
+            process.exitCode = 1;
+            return;
+          }
+        } catch {
+          // Non-existent subpath will report no skills found below
         }
       }
     }
@@ -881,6 +923,26 @@ export async function runInstallCommand(
         auditWarnings.push({ name: skillName, count: audit.warnCount });
       }
 
+      const expectedHash = options.expectedHashes?.[skillName];
+      if (expectedHash) {
+        const actualHash = await computeDirHash(item.dir);
+        if (actualHash !== expectedHash) {
+          console.error(
+            `${badge("HASH MISMATCH", "red")} ${pc.yellow(`Upstream "${sanitizeTerminalText(skillName)}" hash (${actualHash}) differs from manifest lock hash (${sanitizeTerminalText(expectedHash)}).`)}`,
+          );
+          if (options.strictIntegrity) {
+            blocked.push({
+              name: skillName,
+              reasons: [
+                `[hash-mismatch] Expected lock hash ${expectedHash}, got ${actualHash}.`,
+              ],
+            });
+            process.exitCode = 1;
+            continue;
+          }
+        }
+      }
+
       await copySkillDir(item.dir, destDir);
       installed.push(skillName);
     }
@@ -978,7 +1040,9 @@ export async function runInstallCommand(
           source: recordedSource,
           ...(isPrivateInstall ? { private: true } : {}),
           ...(headSha ? { commit: headSha } : {}),
-          ...(pinRef ? { pinned: true, ref: pinRef } : {}),
+          ...(pinRef && options.recordPin !== false
+            ? { pinned: true, ref: pinRef }
+            : {}),
           updatedAt: nowIso,
           ...(mergedAuditIgnore && mergedAuditIgnore.length > 0
             ? { auditIgnore: mergedAuditIgnore }
@@ -1336,6 +1400,27 @@ export async function runUpdateCommand(
             }
             continue;
           }
+          try {
+            const [realTemp, realSearch] = await Promise.all([
+              fs.realpath(tempDir),
+              fs.realpath(searchRoot),
+            ]);
+            if (
+              realSearch !== realTemp &&
+              !realSearch.startsWith(realTemp + path.sep)
+            ) {
+              if (!options.json) {
+                console.error(
+                  pc.red(
+                    `Unsafe symlink subpath "${sanitizeTerminalText(parsed.subpath ?? "")}" resolves outside repository, skipping.`,
+                  ),
+                );
+              }
+              continue;
+            }
+          } catch {
+            continue;
+          }
         }
       }
 
@@ -1435,12 +1520,17 @@ export async function runUpdateCommand(
             await ensurePrivateLibraryIgnored(privateLibraryDir);
           }
           await copySkillDir(dir, destDir);
-          index.skills[name] = {
+          const nextEntry = {
             ...(index.skills[name] ?? {}),
             source,
             ...(upstreamSha ? { commit: upstreamSha } : {}),
             updatedAt: nowIso,
           };
+          // When --force overrides a pinned skill, clear stale tag/ref so metadata matches new HEAD
+          if (options.force && nextEntry.pinned) {
+            delete nextEntry.ref;
+          }
+          index.skills[name] = nextEntry;
           indexDirty = true;
         }
 
@@ -1526,9 +1616,9 @@ export async function runUpdateCommand(
     if (item.status === "unchanged") continue;
     if (item.status === "pinned") {
       const refNote = index.skills[item.name]?.ref
-        ? ` @ ${index.skills[item.name]!.ref}`
+        ? ` @ ${sanitizeTerminalText(index.skills[item.name]!.ref!)}`
         : item.previousCommit
-          ? ` @ ${item.previousCommit.slice(0, 7)}`
+          ? ` @ ${sanitizeTerminalText(item.previousCommit.slice(0, 7))}`
           : "";
       console.log(
         `  ${badge("PINNED", "cyan")} ${pc.bold(sanitizeTerminalText(item.name))}${pc.dim(`${refNote} — skipped (pass --force or run \`skillctl unpin ${sanitizeTerminalText(item.name)}\`)`)}`,
@@ -1556,14 +1646,14 @@ export async function runUpdateCommand(
           : "";
     const tag = dryRun ? badge("UPDATE", "yellow") : badge("UPDATED", "green");
     console.log(
-      `  ${tag} ${pc.bold(item.name)}${shaNote}${parts.length > 0 ? ` ${pc.dim("·")} ${parts.join(", ")}` : ""}`,
+      `  ${tag} ${pc.bold(sanitizeTerminalText(item.name))}${shaNote}${parts.length > 0 ? ` ${pc.dim("·")} ${parts.join(", ")}` : ""}`,
     );
   }
 
   if (blocked.length > 0) {
     console.error(
       pc.red(
-        `Blocked ${blocked.length} unsafe upstream update(s): ${blocked.sort().join(", ")} (pass --allow-unsafe to override).`,
+        `Blocked ${blocked.length} unsafe upstream update(s): ${blocked.sort().map(sanitizeTerminalText).join(", ")} (pass --allow-unsafe to override).`,
       ),
     );
     process.exitCode = 1;
@@ -1573,10 +1663,10 @@ export async function runUpdateCommand(
     console.log(
       dryRun
         ? pc.yellow(
-            `Dry run: ${updated.length} skill(s) have upstream updates: ${updated.sort().join(", ")}`,
+            `Dry run: ${updated.length} skill(s) have upstream updates: ${updated.sort().map(sanitizeTerminalText).join(", ")}`,
           )
         : pc.green(
-            `Updated ${updated.length} skill(s): ${updated.sort().join(", ")}`,
+            `Updated ${updated.length} skill(s): ${updated.sort().map(sanitizeTerminalText).join(", ")}`,
           ),
     );
     if (!dryRun) {
@@ -1697,11 +1787,13 @@ export async function runPinCommand(
 
   if (pinned.length > 0) {
     console.log(
-      `${badge("pinned", "cyan")} ${pc.green(`Pinned ${pinned.length} skill(s): ${pinned.join(", ")}`)}${pinRef ? pc.dim(` (@ ${pinRef})`) : ""}`,
+      `${badge("pinned", "cyan")} ${pc.green(`Pinned ${pinned.length} skill(s): ${pinned.map(sanitizeTerminalText).join(", ")}`)}${pinRef ? pc.dim(` (@ ${sanitizeTerminalText(pinRef)})`) : ""}`,
     );
   }
   if (missing.length > 0) {
-    console.error(pc.red(`Skill(s) not found in library: ${missing.join(", ")}`));
+    console.error(
+      pc.red(`Skill(s) not found in library: ${missing.map(sanitizeTerminalText).join(", ")}`),
+    );
     process.exitCode = 1;
   }
 }
@@ -1748,10 +1840,14 @@ export async function runUnpinCommand(
   }
 
   if (unpinned.length > 0) {
-    console.log(pc.green(`Unpinned ${unpinned.length} skill(s): ${unpinned.join(", ")}`));
+    console.log(
+      pc.green(`Unpinned ${unpinned.length} skill(s): ${unpinned.map(sanitizeTerminalText).join(", ")}`),
+    );
   }
   if (notPinned.length > 0) {
-    console.log(pc.dim(`Not pinned: ${notPinned.join(", ")}`));
+    console.log(
+      pc.dim(`Not pinned: ${notPinned.map(sanitizeTerminalText).join(", ")}`),
+    );
   }
 }
 
@@ -1790,7 +1886,8 @@ export async function runMigrateCommand(options: {
       try {
         const lstat = await fs.lstat(fullPath);
         if (lstat.isSymbolicLink() || !lstat.isDirectory()) continue;
-        await fs.access(path.join(fullPath, "SKILL.md"));
+        const skillMdStat = await fs.lstat(path.join(fullPath, "SKILL.md"));
+        if (!skillMdStat.isFile()) continue;
       } catch {
         continue;
       }
@@ -1831,14 +1928,16 @@ export async function runMigrateCommand(options: {
   if (migrated.length > 0) {
     console.log(
       pc.green(
-        `Migrated ${migrated.length} skill(s) into ${librarySkillsDir}: ${migrated.join(", ")}`,
+        `Migrated ${migrated.length} skill(s) into ${librarySkillsDir}: ${migrated.map(sanitizeTerminalText).join(", ")}`,
       ),
     );
   } else if (blocked.length === 0) {
     console.log(pc.dim("No new skills found to migrate."));
   }
   if (skipped.length > 0) {
-    console.log(pc.yellow(`Skipped (already in library): ${skipped.join(", ")}`));
+    console.log(
+      pc.yellow(`Skipped (already in library): ${skipped.map(sanitizeTerminalText).join(", ")}`),
+    );
   }
   if (blocked.length > 0) {
     for (const b of blocked) {

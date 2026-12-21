@@ -1,8 +1,7 @@
-import { execFile } from "node:child_process";
+import { spawn } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { promisify } from "node:util";
 import YAML from "yaml";
 import { extractDescriptionKeywords } from "./collisions.js";
 import { copySkillDir } from "./linker.js";
@@ -13,7 +12,7 @@ import {
 } from "./paths.js";
 import type { SkillInfo } from "./types.js";
 
-const execFileAsync = promisify(execFile);
+const EVAL_MAX_OUTPUT_BYTES = 4 * 1024 * 1024;
 
 export interface EvalTaskCase {
   name: string;
@@ -141,7 +140,10 @@ export async function loadSkillEvals(
     typeof obj.version === "number" && Number.isInteger(obj.version)
       ? obj.version
       : 1;
-  if (obj.version !== undefined && (typeof obj.version !== "number" || obj.version < 1)) {
+  if (
+    obj.version !== undefined &&
+    (!Number.isInteger(obj.version) || (obj.version as number) < 1)
+  ) {
     errors.push(`"version" must be a positive integer.`);
   }
 
@@ -307,15 +309,102 @@ export const defaultEvalAgentRunner: EvalAgentRunner = async ({
   const bin = agent === "claude" ? "claude" : "codex";
   const args =
     agent === "claude"
-      ? ["-p", prompt, "--output-format", "text"]
-      : ["exec", prompt];
+      ? ["-p", "--output-format", "text", "--", prompt]
+      : ["exec", "--", prompt];
 
-  const { stdout } = await execFileAsync(bin, args, {
-    cwd,
-    timeout: timeoutMs,
-    maxBuffer: 4 * 1024 * 1024,
+  return await new Promise<string>((resolve, reject) => {
+    const useDetached = process.platform !== "win32";
+    const child = spawn(bin, args, {
+      cwd,
+      stdio: ["ignore", "pipe", "pipe"],
+      detached: useDetached,
+    });
+
+    const stdoutChunks: Buffer[] = [];
+    const stderrChunks: Buffer[] = [];
+    let stdoutBytes = 0;
+    let stderrBytes = 0;
+    let settled = false;
+    let timedOut = false;
+    let killEscalation: NodeJS.Timeout | null = null;
+
+    const terminateChild = (signal: NodeJS.Signals) => {
+      try {
+        if (useDetached && child.pid) {
+          process.kill(-child.pid, signal);
+        } else {
+          child.kill(signal);
+        }
+      } catch {
+        // already exited
+      }
+    };
+
+    const timer = setTimeout(() => {
+      timedOut = true;
+      terminateChild("SIGTERM");
+      killEscalation = setTimeout(() => {
+        terminateChild("SIGKILL");
+      }, 2000);
+      killEscalation.unref?.();
+    }, timeoutMs);
+    timer.unref?.();
+
+    const cleanup = () => {
+      clearTimeout(timer);
+      if (killEscalation) clearTimeout(killEscalation);
+    };
+
+    child.stdout.on("data", (chunk: Buffer) => {
+      stdoutBytes += chunk.length;
+      if (stdoutBytes <= EVAL_MAX_OUTPUT_BYTES) {
+        stdoutChunks.push(chunk);
+      } else if (!settled) {
+        settled = true;
+        cleanup();
+        terminateChild("SIGKILL");
+        reject(new Error(`Agent output exceeded ${EVAL_MAX_OUTPUT_BYTES} bytes.`));
+      }
+    });
+
+    child.stderr.on("data", (chunk: Buffer) => {
+      stderrBytes += chunk.length;
+      if (stderrBytes <= EVAL_MAX_OUTPUT_BYTES) {
+        stderrChunks.push(chunk);
+      }
+    });
+
+    child.on("error", (err) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(err);
+    });
+
+    child.on("close", (code, signal) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      if (timedOut) {
+        reject(
+          new Error(
+            `Agent "${bin}" timed out after ${Math.round(timeoutMs / 1000)}s.`,
+          ),
+        );
+        return;
+      }
+      if (code !== 0) {
+        const stderrText = Buffer.concat(stderrChunks).toString("utf8").trim();
+        reject(
+          new Error(
+            `Agent "${bin}" exited with ${code !== null ? `code ${code}` : `signal ${signal ?? "unknown"}`}${stderrText ? `: ${stderrText.slice(0, 300)}` : ""}`,
+          ),
+        );
+        return;
+      }
+      resolve(Buffer.concat(stdoutChunks).toString("utf8"));
+    });
   });
-  return stdout;
 };
 
 export async function runLiveEvalCases(
@@ -333,7 +422,8 @@ export async function runLiveEvalCases(
 
   const tempWork = await fs.mkdtemp(path.join(os.tmpdir(), "skillctl-eval-"));
   try {
-    // Stage the skill in an isolated workspace for both .agents/skills and .claude/skills
+    // Stage the skill in an isolated workspace for both .agents/skills and .claude/skills,
+    // stripping evals.yaml / evals.yml so the agent under test cannot read its own rubric.
     const agentsDest = resolveSafeChildPath(
       getProjectAgentsSkillsDir(tempWork),
       skill.name,
@@ -344,6 +434,11 @@ export async function runLiveEvalCases(
     );
     await copySkillDir(skill.dirPath, agentsDest);
     await copySkillDir(skill.dirPath, claudeDest);
+    for (const dest of [agentsDest, claudeDest]) {
+      for (const evalFile of ["evals.yaml", "evals.yml"]) {
+        await fs.rm(path.join(dest, evalFile), { force: true });
+      }
+    }
 
     const results: EvalCaseRunResult[] = [];
     for (const c of evals.cases) {

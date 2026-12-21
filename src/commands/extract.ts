@@ -1,8 +1,10 @@
 import fs from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import * as p from "@clack/prompts";
 import pc from "picocolors";
 import YAML from "yaml";
+import { auditSkillDir } from "../audit.js";
 import { loadConfig } from "../config.js";
 import {
   ensureLibraryScaffold,
@@ -18,7 +20,7 @@ import {
   resolveProjectDir,
   resolveSafeChildPath,
 } from "../paths.js";
-import { icons, sanitizeTerminalText, sectionHeader } from "../ui.js";
+import { badge, icons, sanitizeTerminalText, sectionHeader } from "../ui.js";
 import { runProjectAddCommand } from "./project.js";
 
 export interface ParsedMarkdownSection {
@@ -38,6 +40,7 @@ export interface ExtractCommandOptions {
   link?: boolean;
   copy?: boolean;
   overwrite?: boolean;
+  allowUnsafe?: boolean;
   dryRun?: boolean;
   dir?: string;
   json?: boolean;
@@ -46,21 +49,24 @@ export interface ExtractCommandOptions {
 export function parseMarkdownSections(content: string): ParsedMarkdownSection[] {
   const lines = content.split(/\r?\n/);
   const headers: Array<{ heading: string; level: number; lineIdx: number }> = [];
-  let inFence: string | null = null;
+  let inFence: { char: "`" | "~"; len: number } | null = null;
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!;
-    const trimmed = line.trimStart();
     if (!inFence) {
-      if (trimmed.startsWith("```")) {
-        inFence = "```";
-        continue;
+      const openMatch = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
+      if (openMatch) {
+        const marker = openMatch[1]!;
+        const info = openMatch[2] ?? "";
+        const char = marker[0] as "`" | "~";
+        // CommonMark: backtick fence info strings cannot contain backticks (also avoids inline ```code```)
+        if (char === "~" || !info.includes("`")) {
+          inFence = { char, len: marker.length };
+          continue;
+        }
       }
-      if (trimmed.startsWith("~~~")) {
-        inFence = "~~~";
-        continue;
-      }
-      const match = line.match(/^(#{2,3})\s+(.+)$/);
+      // Track all H1..H6 headings so higher-level headings (e.g. H1) properly terminate H2/H3 sections
+      const match = line.match(/^(#{1,6})\s+(.+)$/);
       if (match) {
         headers.push({
           level: match[1]!.length,
@@ -68,14 +74,20 @@ export function parseMarkdownSections(content: string): ParsedMarkdownSection[] 
           lineIdx: i,
         });
       }
-    } else if (trimmed.startsWith(inFence)) {
-      inFence = null;
+    } else {
+      const closeRe = new RegExp(
+        `^ {0,3}${inFence.char}{${inFence.len},}\\s*$`,
+      );
+      if (closeRe.test(line)) {
+        inFence = null;
+      }
     }
   }
 
   const sections: ParsedMarkdownSection[] = [];
   for (let idx = 0; idx < headers.length; idx++) {
     const curr = headers[idx]!;
+    if (curr.level !== 2 && curr.level !== 3) continue;
     // Section ends at the next heading of equal or higher level (smaller or equal `#` count)
     let endLine = lines.length;
     for (let next = idx + 1; next < headers.length; next++) {
@@ -103,7 +115,8 @@ function toSkillName(raw: string): string {
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "")
-    .slice(0, MAX_SKILL_NAME_LENGTH);
+    .slice(0, MAX_SKILL_NAME_LENGTH)
+    .replace(/-+$/, "");
 }
 
 export async function runExtractCommand(
@@ -116,17 +129,38 @@ export async function runExtractCommand(
     ? path.resolve(fileArg)
     : path.resolve(resolvedProjectDir, fileArg);
 
-  // Prevent accidentally reading outside the project when passed a relative traversal path
-  if (
-    !path.isAbsolute(fileArg) &&
-    targetFile !== resolvedProjectDir &&
-    !targetFile.startsWith(resolvedProjectDir + path.sep)
-  ) {
-    console.error(
-      pc.red(`Refusing to extract from path outside project: "${sanitizeTerminalText(fileArg)}".`),
-    );
-    process.exitCode = 1;
-    return;
+  // Prevent accidentally reading/overwriting outside the project via traversal or symlinks
+  if (!path.isAbsolute(fileArg)) {
+    if (
+      targetFile !== resolvedProjectDir &&
+      !targetFile.startsWith(resolvedProjectDir + path.sep)
+    ) {
+      console.error(
+        pc.red(`Refusing to extract from path outside project: "${sanitizeTerminalText(fileArg)}".`),
+      );
+      process.exitCode = 1;
+      return;
+    }
+    try {
+      const [realProject, realTarget] = await Promise.all([
+        fs.realpath(resolvedProjectDir),
+        fs.realpath(targetFile),
+      ]);
+      if (
+        realTarget !== realProject &&
+        !realTarget.startsWith(realProject + path.sep)
+      ) {
+        console.error(
+          pc.red(
+            `Refusing to extract from symlink resolving outside project: "${sanitizeTerminalText(fileArg)}".`,
+          ),
+        );
+        process.exitCode = 1;
+        return;
+      }
+    } catch {
+      // Missing file handled cleanly below
+    }
   }
 
   let content: string;
@@ -154,13 +188,23 @@ export async function runExtractCommand(
   let chosenSection: ParsedMarkdownSection | undefined;
   if (options.section) {
     const needle = options.section.trim().toLowerCase();
-    chosenSection =
-      sections.find((s) => s.heading.toLowerCase() === needle) ??
-      sections.find((s) => s.heading.toLowerCase().includes(needle));
+    const exactMatches = sections.filter((s) => s.heading.toLowerCase() === needle);
+    const partialMatches =
+      exactMatches.length > 0
+        ? exactMatches
+        : sections.filter((s) => s.heading.toLowerCase().includes(needle));
+    chosenSection = partialMatches[0];
+    if (partialMatches.length > 1 && !options.json) {
+      console.error(
+        pc.yellow(
+          `Note: ${partialMatches.length} sections matched "${sanitizeTerminalText(options.section)}"; extracting the first match ("${sanitizeTerminalText(chosenSection!.heading)}" at line ${chosenSection!.startLine + 1}).`,
+        ),
+      );
+    }
     if (!chosenSection) {
       console.error(
         pc.red(
-          `Section "${sanitizeTerminalText(options.section)}" not found in ${path.basename(targetFile)}.`,
+          `Section "${sanitizeTerminalText(options.section)}" not found in ${sanitizeTerminalText(path.basename(targetFile))}.`,
         ),
       );
       console.error(
@@ -173,7 +217,7 @@ export async function runExtractCommand(
     }
   } else if (!options.json && process.stdout.isTTY && process.stdin.isTTY) {
     const selected = await p.select({
-      message: `Select a section from ${path.basename(targetFile)} to extract into a skill:`,
+      message: `Select a section from ${sanitizeTerminalText(path.basename(targetFile))} to extract into a skill:`,
       options: sections.map((s, idx) => ({
         value: idx,
         label: `${"#".repeat(s.level)} ${sanitizeTerminalText(s.heading)}`,
@@ -188,7 +232,7 @@ export async function runExtractCommand(
   } else {
     console.error(
       pc.red(
-        `Specify --section "<heading>" when running non-interactively. Available: ${sections.map((s) => s.heading).join(", ")}`,
+        `Specify --section "<heading>" when running non-interactively. Available: ${sections.map((s) => sanitizeTerminalText(s.heading)).join(", ")}`,
       ),
     );
     process.exitCode = 1;
@@ -235,6 +279,7 @@ export async function runExtractCommand(
   }).trimEnd();
   const skillMdContent = `---\n${frontmatter}\n---\n\n# ${chosenSection.heading}\n\n${chosenSection.body}\n`;
 
+  const eol = content.includes("\r\n") ? "\r\n" : "\n";
   const lines = content.split(/\r?\n/);
   const headingLine = lines[chosenSection.startLine]!;
   const pointerBlock = [
@@ -247,9 +292,33 @@ export async function runExtractCommand(
     ...lines.slice(0, chosenSection.startLine),
     ...pointerBlock,
     ...lines.slice(chosenSection.endLine),
-  ].join("\n");
+  ].join(eol);
 
   if (!options.dryRun) {
+    // Audit extracted markdown in a temp dir before writing into the central library
+    const stageDir = await fs.mkdtemp(path.join(os.tmpdir(), "skillctl-extract-"));
+    try {
+      await fs.writeFile(path.join(stageDir, "SKILL.md"), skillMdContent, "utf8");
+      const audit = await auditSkillDir(stageDir, skillName);
+      if (audit.criticalCount > 0 && !options.allowUnsafe) {
+        console.error(
+          `${badge("BLOCKED", "red")} ${pc.red(`Security audit blocked extracting "${sanitizeTerminalText(skillName)}" from ${sanitizeTerminalText(path.basename(targetFile))}:`)}`,
+        );
+        for (const f of audit.findings.filter((x) => x.severity === "critical")) {
+          console.error(
+            `  ${pc.red("•")} ${sanitizeTerminalText(`[${f.code}] ${f.file}${f.line ? `:${f.line}` : ""}: ${f.message}`)}`,
+          );
+        }
+        console.error(
+          pc.dim("  Review the extracted section, or pass --allow-unsafe to override."),
+        );
+        process.exitCode = 1;
+        return;
+      }
+    } finally {
+      await fs.rm(stageDir, { recursive: true, force: true });
+    }
+
     await ensureLibraryScaffold(config.libraryPath);
     await fs.mkdir(skillDir, { recursive: true });
     await fs.writeFile(skillMdPath, skillMdContent, "utf8");

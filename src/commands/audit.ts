@@ -21,6 +21,7 @@ import { pathExists } from "../linker.js";
 import {
   getPrivateLibraryPath,
   getProjectAgentsSkillsDir,
+  getProjectTempSkillsDir,
   isSafeSkillSegment,
   resolveProjectDir,
   resolveSafeChildPath,
@@ -344,12 +345,23 @@ export async function runAuditCommand(
 
     const seen = new Set<string>();
     const projectAgentsDir = getProjectAgentsSkillsDir(resolvedProjectDir);
+    const projectTempDir = getProjectTempSkillsDir(resolvedProjectDir);
 
     const addProjectSkill = async (
       name: string,
       mode?: "link" | "copy",
+      isTemp = false,
     ): Promise<void> => {
       if (seen.has(name)) return;
+      // Ephemeral tryout skills override library skills of the same name and are never allowlisted
+      if (isTemp && isSafeSkillSegment(name)) {
+        const tempDirPath = resolveSafeChildPath(projectTempDir, name);
+        if (await pathExists(tempDirPath)) {
+          seen.add(name);
+          targets.push({ name, dirPath: tempDirPath, allowIgnore: false });
+          return;
+        }
+      }
       const found = skillByName.get(name);
       if (mode === "copy" && isSafeSkillSegment(name)) {
         const onDisk = resolveSafeChildPath(projectAgentsDir, name);
@@ -381,11 +393,11 @@ export async function runAuditCommand(
       }
     };
 
-    for (const [name, entry] of Object.entries(existing.shared?.skills ?? {})) {
-      await addProjectSkill(name, entry.mode);
-    }
     for (const [name, entry] of Object.entries(existing.local?.skills ?? {})) {
-      await addProjectSkill(name, entry.mode);
+      await addProjectSkill(name, entry.mode, Boolean(entry.temp));
+    }
+    for (const [name, entry] of Object.entries(existing.shared?.skills ?? {})) {
+      await addProjectSkill(name, entry.mode, Boolean(entry.temp));
     }
     for (const name of index.global) {
       await addProjectSkill(name, "link");

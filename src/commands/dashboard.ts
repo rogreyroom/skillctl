@@ -22,6 +22,8 @@ import {
 } from "../library.js";
 import {
   removeProjectSkillFiles,
+  syncGitExclude,
+  syncGitIgnoreFile,
   syncGlobal,
   syncProject,
   syncRaycast,
@@ -53,7 +55,9 @@ export async function runDashboardCommand(options: {
 
   const projectDir = await resolveProjectDir(options.dir);
 
-  p.intro(pc.cyan(`◆ skillctl dashboard — ${path.basename(projectDir)}`));
+  p.intro(
+    pc.cyan(`◆ skillctl dashboard — ${sanitizeTerminalText(path.basename(projectDir))}`),
+  );
 
   while (true) {
     const config = await loadConfig();
@@ -109,7 +113,7 @@ export async function runDashboardCommand(options: {
       ],
       [
         "Project",
-        `${path.basename(projectDir)} (${Object.keys(sharedSkills).length} repo · ${Object.keys(localSkills).length} local · ${unmanaged.length} unmanaged)`,
+        `${sanitizeTerminalText(path.basename(projectDir))} (${Object.keys(sharedSkills).length} repo · ${Object.keys(localSkills).length} local · ${unmanaged.length} unmanaged)`,
       ],
       [
         "Active budget",
@@ -172,14 +176,15 @@ export async function runDashboardCommand(options: {
         ...Object.keys(sharedSkills),
         ...Object.keys(localSkills),
       ]);
+      const offeredNames = new Set(nonGlobal.map((s) => s.name));
       const chosen = await p.multiselect({
         message: "Select project skills (space to toggle, enter to apply):",
         options: nonGlobal.map((s) => ({
           value: s.name,
-          label: `${s.name}${sharedSkills[s.name] ? pc.dim(" [repo]") : ""}`,
+          label: `${sanitizeTerminalText(s.name)}${sharedSkills[s.name] ? pc.dim(" [repo]") : ""}`,
           hint: `~${estimateTokens(s.descriptionChars ?? 0)}t${s.description ? ` — ${sanitizeTerminalText(s.description).slice(0, 50)}` : ""}`,
         })),
-        initialValues: [...currentActive].filter((n) => !globalSet.has(n)),
+        initialValues: [...currentActive].filter((n) => offeredNames.has(n)),
         required: false,
       });
       if (p.isCancel(chosen)) continue;
@@ -193,9 +198,9 @@ export async function runDashboardCommand(options: {
       };
       const useClaude = existing.merged?.claude ?? config.agents.claude;
 
-      // Remove deselected
+      // Only remove skills that were actually offered in the multiselect (preserve temp, missing, private-ref, global-dup entries)
       for (const name of currentActive) {
-        if (selectedSet.has(name)) continue;
+        if (!offeredNames.has(name) || selectedSet.has(name)) continue;
         delete sharedManifest.skills[name];
         delete localManifest.skills[name];
         await removeProjectSkillFiles(
@@ -214,16 +219,25 @@ export async function runDashboardCommand(options: {
 
       if (Object.keys(sharedManifest.skills).length > 0) {
         await saveProjectManifest(projectDir, sharedManifest);
-      } else {
+      } else if (existing.shared) {
+        await saveProjectManifest(projectDir, sharedManifest);
         await removeManifestIfEmpty(getProjectManifestPath(projectDir));
       }
       if (Object.keys(localManifest.skills).length > 0) {
         await saveProjectLocalManifest(projectDir, localManifest);
-      } else {
+      } else if (existing.local) {
+        await saveProjectLocalManifest(projectDir, localManifest);
         await removeManifestIfEmpty(getProjectLocalManifestPath(projectDir));
       }
       await trackProject(config, projectDir);
       const res = await syncProject(projectDir, config);
+      if (
+        Object.keys(sharedManifest.skills).length === 0 &&
+        Object.keys(localManifest.skills).length === 0
+      ) {
+        await syncGitExclude(projectDir, []);
+        await syncGitIgnoreFile(projectDir, []);
+      }
       p.log.success(
         `Synced project: ${res.linked.length} linked, ${res.copied.length} copied, ${res.removed.length} removed.`,
       );
@@ -239,7 +253,7 @@ export async function runDashboardCommand(options: {
         message: "Select always-on global skills:",
         options: librarySkills.map((s) => ({
           value: s.name,
-          label: s.name,
+          label: sanitizeTerminalText(s.name),
           hint: `~${estimateTokens(s.descriptionChars ?? 0)}t`,
         })),
         initialValues: index.global.filter((n) => skillMap.has(n)),

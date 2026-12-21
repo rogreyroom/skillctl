@@ -338,8 +338,29 @@ export async function runSearchCommand(
     return haystack.includes(needle);
   });
 
+  if (options.json) {
+    console.log(
+      JSON.stringify(
+        {
+          query,
+          count: matches.length,
+          results: matches.map((s) => ({
+            name: s.name,
+            description: s.description ?? null,
+            private: Boolean(s.isPrivate),
+            global: globalSet.has(s.name),
+            groups: skillGroups.get(s.name) ?? [],
+          })),
+        },
+        null,
+        2,
+      ),
+    );
+    return;
+  }
+
   if (matches.length === 0) {
-    console.log(pc.yellow(`No skills matching "${query}".`));
+    console.log(pc.yellow(`No skills matching "${sanitizeTerminalText(query)}".`));
     return;
   }
 

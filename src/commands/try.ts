@@ -23,9 +23,12 @@ import {
   copySkillDir,
   pathExists,
   removeProjectSkillFiles,
+  syncGitExclude,
+  syncGitIgnoreFile,
   syncProject,
 } from "../linker.js";
 import {
+  getLibrarySkillsDir,
   getProjectLocalManifestPath,
   getProjectTempSkillsDir,
   isSafeSkillSegment,
@@ -45,6 +48,7 @@ export interface TryCommandOptions {
   clean?: boolean;
   keep?: string;
   list?: boolean;
+  overwrite?: boolean;
   allowUnsafe?: boolean;
   dir?: string;
   json?: boolean;
@@ -54,13 +58,29 @@ export async function runTryCommand(
   source: string | undefined,
   options: TryCommandOptions = {},
 ): Promise<void> {
+  const activeModes = [
+    options.list ? "--list" : null,
+    options.clean ? "--clean" : null,
+    options.keep ? "--keep" : null,
+    source ? "<source>" : null,
+  ].filter((m): m is string => m !== null);
+  if (activeModes.length > 1) {
+    console.error(
+      pc.red(
+        `Conflicting options for \`skillctl try\`: cannot combine ${activeModes.join(" with ")}.`,
+      ),
+    );
+    process.exitCode = 1;
+    return;
+  }
+
   const projectDir = await resolveProjectDir(options.dir);
   const config = await loadConfig();
   const projectTempDir = getProjectTempSkillsDir(projectDir);
   const existing = await loadMergedProjectManifest(projectDir);
 
   // Mode 1: `skillctl try --list`
-  if (options.list && !source) {
+  if (options.list) {
     const tempEntries = Object.entries(existing.local?.skills ?? {})
       .filter(([, entry]) => Boolean(entry.temp))
       .map(([name, entry]) => ({
@@ -80,7 +100,12 @@ export async function runTryCommand(
       return;
     }
 
-    console.log(sectionHeader("Temporary skills", path.basename(projectDir)));
+    console.log(
+      sectionHeader(
+        "Temporary skills",
+        sanitizeTerminalText(path.basename(projectDir)),
+      ),
+    );
     if (tempEntries.length === 0) {
       console.log(`  ${pc.dim("No temporary skills active in this project.")}\n`);
       return;
@@ -120,6 +145,11 @@ export async function runTryCommand(
 
     await fs.rm(projectTempDir, { recursive: true, force: true });
     await syncProject(projectDir, config);
+    const remaining = await loadMergedProjectManifest(projectDir);
+    if (!remaining.merged) {
+      await syncGitExclude(projectDir, []);
+      await syncGitIgnoreFile(projectDir, []);
+    }
 
     if (options.json) {
       console.log(JSON.stringify({ action: "clean", removed: removed.sort() }, null, 2));
@@ -128,7 +158,7 @@ export async function runTryCommand(
 
     if (removed.length > 0) {
       console.log(
-        `${icons.ok} ${pc.green(`Removed ${removed.length} temporary skill(s): ${removed.sort().join(", ")}`)}`,
+        `${icons.ok} ${pc.green(`Removed ${removed.length} temporary skill(s): ${removed.sort().map(sanitizeTerminalText).join(", ")}`)}`,
       );
     } else {
       console.log(pc.dim("No temporary skills to clean in this project."));
@@ -156,6 +186,35 @@ export async function runTryCommand(
 
     const tempSkillDir = resolveSafeChildPath(projectTempDir, keepName);
     if (await pathExists(tempSkillDir)) {
+      const destLibraryDir = resolveSafeChildPath(
+        getLibrarySkillsDir(config.libraryPath),
+        keepName,
+      );
+      if ((await pathExists(destLibraryDir)) && !options.overwrite) {
+        console.error(
+          pc.red(
+            `Skill "${sanitizeTerminalText(keepName)}" already exists in your central library. Pass --overwrite to replace it.`,
+          ),
+        );
+        process.exitCode = 1;
+        return;
+      }
+      const audit = await auditSkillDir(tempSkillDir, keepName);
+      if (audit.criticalCount > 0 && !options.allowUnsafe) {
+        console.error(
+          `${badge("BLOCKED", "red")} ${pc.red(`Security audit blocked saving "${sanitizeTerminalText(keepName)}" to your central library:`)}`,
+        );
+        for (const f of audit.findings.filter((x) => x.severity === "critical")) {
+          console.error(
+            `  ${pc.red("•")} ${sanitizeTerminalText(`[${f.code}] ${f.file}${f.line ? `:${f.line}` : ""}: ${f.message}`)}`,
+          );
+        }
+        console.error(
+          pc.dim("  Review the temporary skill, or pass --allow-unsafe to override."),
+        );
+        process.exitCode = 1;
+        return;
+      }
       await ensureLibraryScaffold(config.libraryPath);
       await importSkillDirToLibrary(tempSkillDir, config.libraryPath, keepName);
       if (entry.source) {
@@ -220,7 +279,9 @@ export async function runTryCommand(
       }
       cloneTempDir = await fs.mkdtemp(path.join(os.tmpdir(), "skillctl-try-"));
       if (!options.json) {
-        console.log(pc.dim(`Fetching ${parsed.repoUrl} for temporary tryout...`));
+        console.log(
+          pc.dim(`Fetching ${sanitizeTerminalText(parsed.repoUrl)} for temporary tryout...`),
+        );
       }
       const cloneArgs = ["clone", "--depth", "1"];
       if (parsed.branch) {
@@ -240,6 +301,24 @@ export async function runTryCommand(
         );
         process.exitCode = 1;
         return;
+      }
+      try {
+        const [realClone, realSearch] = await Promise.all([
+          fs.realpath(cloneTempDir),
+          fs.realpath(searchRoot),
+        ]);
+        if (
+          realSearch !== realClone &&
+          !realSearch.startsWith(realClone + path.sep)
+        ) {
+          console.error(
+            pc.red(`Unsafe symlink subpath "${sanitizeTerminalText(parsed.subpath ?? "")}" resolves outside cloned repository.`),
+          );
+          process.exitCode = 1;
+          return;
+        }
+      } catch {
+        // Non-existent subpath will report no skills found below
       }
     }
 
@@ -338,7 +417,7 @@ export async function runTryCommand(
 
     if (tried.length > 0) {
       console.log(
-        `${badge("temp", "yellow")} ${pc.green(`Linked ${tried.length} temporary skill(s) in ${path.basename(projectDir)}: ${tried.sort().join(", ")}`)}`,
+        `${badge("temp", "yellow")} ${pc.green(`Linked ${tried.length} temporary skill(s) in ${sanitizeTerminalText(path.basename(projectDir))}: ${tried.sort().map(sanitizeTerminalText).join(", ")}`)}`,
       );
       console.log(
         pc.dim(

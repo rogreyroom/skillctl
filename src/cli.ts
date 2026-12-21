@@ -140,6 +140,7 @@ program
   .option("--link", "Also attach the extracted skill to the current project as a personal symlink")
   .option("--copy", "Also attach the extracted skill to the current project as a committed copy")
   .option("--overwrite", "Overwrite if a skill with the same name already exists in library")
+  .option("--allow-unsafe", "Extract even if security audit reports critical findings")
   .option("--dry-run", "Preview extraction without writing files")
   .option("--dir <path>", "Target project directory")
   .option("--json", "Output machine-readable JSON")
@@ -163,7 +164,7 @@ program
   .option("-r, --remote", "Search the public skills.sh registry instead of your local library")
   .option("--limit <n>", "Maximum remote results (1-50)", (val: string) => Number.parseInt(val, 10))
   .option("--owner <owner>", "Filter remote results by GitHub owner")
-  .option("--json", "Output machine-readable JSON (with --remote)")
+  .option("--json", "Output machine-readable JSON")
   .action(lazy(() => import("./commands/library.js").then((m) => m.runSearchCommand)));
 
 program
@@ -186,6 +187,7 @@ program
   )
   .option("--list", "List temporary skills active in this project")
   .option("--keep <skill>", "Graduate a temporary skill into your central library")
+  .option("--overwrite", "With --keep, overwrite an existing library skill of the same name")
   .option("--clean", "Remove all temporary skills from this project")
   .option("--allow-unsafe", "Allow trying a skill even if security audit reports critical findings")
   .option("--dir <path>", "Target project directory")
@@ -458,6 +460,7 @@ program
 
 const evalCmd = program
   .command("eval [skills...]")
+  .enablePositionalOptions()
   .description("Validate evals.yaml harnesses, score trigger heuristics, and optionally run live cases via claude or codex")
   .option("--agent <claude|codex>", "Run eval task cases live using your local authenticated claude or codex CLI")
   .option("--timeout <seconds>", "Per-case timeout in seconds (default: 60)", (val: string) => Number.parseFloat(val))
@@ -470,7 +473,14 @@ evalCmd
   .description("Scaffold a starter evals.yaml inside a library skill directory")
   .option("--overwrite", "Overwrite an existing evals.yaml")
   .option("--json", "Output machine-readable JSON")
-  .action(lazy(() => import("./commands/eval.js").then((m) => m.runEvalInitCommand)));
+  .action(async (skill: string, opts: { overwrite?: boolean; json?: boolean }, cmd: Command) => {
+    const parentJson = Boolean(cmd.parent?.opts?.().json);
+    const { runEvalInitCommand } = await import("./commands/eval.js");
+    await runEvalInitCommand(skill, {
+      ...opts,
+      json: Boolean(opts.json || parentJson),
+    });
+  });
 
 program
   .command("doctor")

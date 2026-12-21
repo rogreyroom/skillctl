@@ -11,6 +11,7 @@ import {
   getProjectAgentsSkillsDir,
   getProjectClaudeSkillsDir,
   getProjectCursorSkillsDir,
+  getProjectTempSkillsDir,
   isSafeSkillSegment,
   resolveSafeChildPath,
 } from "./paths.js";
@@ -848,6 +849,7 @@ export async function discoverProjectUnmanagedSkills(
   const privateDir = path.resolve(
     privateLibraryPath ?? getDefaultPrivateLibraryPath(libraryPath),
   );
+  const projectTempDir = path.resolve(getProjectTempSkillsDir(projectDir));
 
   const scanDirs = [
     getProjectAgentsSkillsDir(projectDir),
@@ -876,7 +878,8 @@ export async function discoverProjectUnmanagedSkills(
           const resolved = path.resolve(path.dirname(fullPath), rawTarget);
           if (
             resolved.startsWith(librarySkillsDir + path.sep) ||
-            resolved.startsWith(privateDir + path.sep)
+            resolved.startsWith(privateDir + path.sep) ||
+            resolved.startsWith(projectTempDir + path.sep)
           ) {
             continue;
           }

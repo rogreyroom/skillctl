@@ -336,16 +336,22 @@ async function installMissingProjectSkills(
   projectDir: string,
   config: Awaited<ReturnType<typeof loadConfig>>,
   strictIntegrity = false,
-): Promise<string[]> {
+): Promise<{ attempted: string[]; integrityFailed: boolean }> {
   const { merged } = await loadMergedProjectManifest(projectDir);
-  if (!merged) return [];
+  if (!merged) return { attempted: [], integrityFailed: false };
 
   const index = await loadLibraryIndex(config.libraryPath);
   const bySourceAndCommit = new Map<
     string,
-    { source: string; commit?: string; names: string[] }
+    {
+      source: string;
+      commit?: string;
+      names: string[];
+      expectedHashes: Record<string, string>;
+    }
   >();
   const expectedHashes = new Map<string, string>();
+  let integrityFailed = false;
 
   for (const [skillName, entry] of Object.entries(merged.skills)) {
     const resolved = await resolveSkillSourceDir(config, skillName);
@@ -359,28 +365,51 @@ async function installMissingProjectSkills(
     const source = entry.source ?? index.skills[skillName]?.source;
     if (!source || parseNpmInstallSource(source)) continue;
 
-    const commit =
-      entry.commit && HEX_SHA_RE.test(entry.commit) ? entry.commit : undefined;
+    let commit: string | undefined;
+    if (entry.commit) {
+      if (HEX_SHA_RE.test(entry.commit)) {
+        commit = entry.commit;
+      } else {
+        console.error(
+          `${badge("INVALID COMMIT", "yellow")} ${pc.yellow(`Manifest commit "${sanitizeTerminalText(entry.commit)}" for "${sanitizeTerminalText(skillName)}" is not a valid hex SHA.${strictIntegrity ? " Refusing unpinned install under --strict." : " Falling back to default branch HEAD."}`)}`,
+        );
+        if (strictIntegrity) {
+          integrityFailed = true;
+          process.exitCode = 1;
+          continue;
+        }
+      }
+    }
     const key = `${source}\0${commit ?? ""}`;
-    const bucket = bySourceAndCommit.get(key) ?? { source, commit, names: [] };
+    const bucket = bySourceAndCommit.get(key) ?? {
+      source,
+      commit,
+      names: [],
+      expectedHashes: {},
+    };
     bucket.names.push(skillName);
-    bySourceAndCommit.set(key, bucket);
-
     if (entry.hash) {
+      bucket.expectedHashes[skillName] = entry.hash;
       expectedHashes.set(skillName, entry.hash);
     }
+    bySourceAndCommit.set(key, bucket);
   }
 
   const attempted: string[] = [];
-  for (const { source, commit, names } of bySourceAndCommit.values()) {
+  for (const { source, commit, names, expectedHashes: bucketHashes } of bySourceAndCommit.values()) {
     console.log(
       pc.cyan(
-        `Installing missing skill(s) from ${sanitizeTerminalText(source)}${commit ? ` @ ${commit.slice(0, 7)}` : ""}: ${names.join(", ")}...`,
+        `Installing missing skill(s) from ${sanitizeTerminalText(source)}${commit ? ` @ ${sanitizeTerminalText(commit.slice(0, 7))}` : ""}: ${names.map(sanitizeTerminalText).join(", ")}...`,
       ),
     );
     await runInstallCommand(source, {
       skill: names,
       overwrite: false,
+      recordPin: false,
+      strictIntegrity,
+      ...(Object.keys(bucketHashes).length > 0
+        ? { expectedHashes: bucketHashes }
+        : {}),
       ...(commit ? { pin: commit } : {}),
     });
     attempted.push(...names);
@@ -388,23 +417,33 @@ async function installMissingProjectSkills(
 
   for (const [skillName, expected] of expectedHashes) {
     const resolved = await resolveSkillSourceDir(config, skillName);
-    if (!resolved) continue;
+    if (!resolved) {
+      if (strictIntegrity) {
+        integrityFailed = true;
+        process.exitCode = 1;
+      }
+      continue;
+    }
     try {
       const actual = await computeDirHash(resolved.dir);
       if (actual !== expected) {
         console.error(
-          `${badge("HASH MISMATCH", "red")} ${pc.yellow(`Installed "${sanitizeTerminalText(skillName)}" hash (${actual}) differs from manifest lock hash (${expected}).`)}`,
+          `${badge("HASH MISMATCH", "red")} ${pc.yellow(`Installed "${sanitizeTerminalText(skillName)}" hash (${actual}) differs from manifest lock hash (${sanitizeTerminalText(expected)}).`)}`,
         );
         if (strictIntegrity) {
+          integrityFailed = true;
           process.exitCode = 1;
         }
       }
     } catch {
-      // ignore unreadable dir
+      if (strictIntegrity) {
+        integrityFailed = true;
+        process.exitCode = 1;
+      }
     }
   }
 
-  return attempted;
+  return { attempted, integrityFailed };
 }
 
 export async function runProjectSyncCommand(options: {
@@ -435,7 +474,19 @@ export async function runProjectSyncCommand(options: {
       const { merged } = await loadMergedProjectManifest(dir);
       if (!merged && !options.fromPackages) continue;
       if (options.installMissing) {
-        await installMissingProjectSkills(dir, config, Boolean(options.strict));
+        const res = await installMissingProjectSkills(
+          dir,
+          config,
+          Boolean(options.strict),
+        );
+        if (res.integrityFailed && options.strict) {
+          console.error(
+            pc.red(
+              `Aborted syncing ${sanitizeTerminalText(path.basename(dir))} due to lockfile integrity failure (--strict).`,
+            ),
+          );
+          continue;
+        }
       }
       const result = await syncProject(dir, config, undefined, syncOpts);
       syncedCount++;
@@ -482,7 +533,19 @@ export async function runProjectSyncCommand(options: {
   }
 
   if (options.installMissing) {
-    await installMissingProjectSkills(projectDir, config, Boolean(options.strict));
+    const installRes = await installMissingProjectSkills(
+      projectDir,
+      config,
+      Boolean(options.strict),
+    );
+    if (installRes.integrityFailed && options.strict) {
+      console.error(
+        pc.red(
+          "Aborted project sync due to lockfile integrity failure (--strict). Manifest and project files were not modified.",
+        ),
+      );
+      return;
+    }
   }
 
   await trackProject(config, projectDir);

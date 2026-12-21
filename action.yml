@@ -45,7 +45,7 @@ runs:
         SKILLCTL_VERSION: ${{ inputs.version }}
       run: |
         if ! [[ "$SKILLCTL_VERSION" =~ ^[A-Za-z0-9._-]+$ ]]; then
-          echo "::error::Invalid skillctl version input: $SKILLCTL_VERSION"
+          echo "::error::Invalid skillctl version input (expected semver or dist-tag matching ^[A-Za-z0-9._-]+$)."
           exit 1
         fi
         npm install -g "@rogreyroom/skillctl@${SKILLCTL_VERSION}"

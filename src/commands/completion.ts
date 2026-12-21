@@ -106,6 +106,7 @@ _skillctl() {
     'suggest:Analyze project for stack gaps, bloated docs, MCP recipes, and match rules'
     'extract:Extract a bloated section from CLAUDE.md or AGENTS.md into a skill'
     'ui:Open interactive terminal dashboard for skills and token budgets'
+    'dashboard:Alias for ui (interactive terminal dashboard)'
     'stats:Show library usage analytics, unused skills, and global recommendations'
     'unused:List unused skills in your library'
     'group:Manage @group skill bundles in index.yaml'
@@ -317,7 +318,8 @@ complete -c skillctl -f
 complete -c skillctl -n "__fish_use_subcommand" -a "${TOP_LEVEL_COMMANDS.join(" ")}"
 complete -c skillctl -n "__fish_seen_subcommand_from add rm" -a "(skillctl __complete targets 2>/dev/null)"
 complete -c skillctl -n "__fish_seen_subcommand_from edit info update diff promote audit pin unpin" -a "(skillctl __complete skills 2>/dev/null)"
-complete -c skillctl -n "__fish_seen_subcommand_from eval" -a "init (skillctl __complete skills 2>/dev/null)"
+complete -c skillctl -n "__fish_seen_subcommand_from eval; and not __fish_seen_subcommand_from init" -a "init (skillctl __complete skills 2>/dev/null)"
+complete -c skillctl -n "__fish_seen_subcommand_from eval; and __fish_seen_subcommand_from init" -a "(skillctl __complete skills 2>/dev/null)"
 complete -c skillctl -n "__fish_seen_subcommand_from global; and not __fish_seen_subcommand_from list add rm sync" -a "list add rm sync"
 complete -c skillctl -n "__fish_seen_subcommand_from global; and __fish_seen_subcommand_from add rm" -a "(skillctl __complete targets 2>/dev/null)"
 complete -c skillctl -n "__fish_seen_subcommand_from raycast; and not __fish_seen_subcommand_from use clear add rm status hook" -a "use clear add rm status hook"

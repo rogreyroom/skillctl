@@ -215,7 +215,7 @@ export async function runEvalCommand(
 
   if (missing.length > 0) {
     console.log(
-      `  ${icons.err} ${pc.red(`Skill(s) not found in library: ${missing.join(", ")}`)}`,
+      `  ${icons.err} ${pc.red(`Skill(s) not found in library: ${missing.map(sanitizeTerminalText).join(", ")}`)}`,
     );
   }
 

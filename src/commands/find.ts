@@ -21,8 +21,16 @@ export interface FindCommandOptions {
 }
 
 const DEFAULT_REGISTRY_BASE = "https://skills.sh";
-const GITHUB_OWNER_REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
-const SAFE_SEGMENT_RE = /^[A-Za-z0-9_.-]+$/;
+const GITHUB_OWNER_REPO_RE =
+  /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?\/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}$/;
+const SAFE_REMOTE_SKILL_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
+const MAX_REGISTRY_RESPONSE_BYTES = 2 * 1024 * 1024;
+
+function isValidGitHubOwnerRepo(value: string): boolean {
+  if (!GITHUB_OWNER_REPO_RE.test(value)) return false;
+  const [, repo] = value.split("/");
+  return Boolean(repo && repo !== "." && repo !== "..");
+}
 
 function getRegistryBaseUrl(): string {
   const raw = (
@@ -32,10 +40,19 @@ function getRegistryBaseUrl(): string {
   ).trim();
   try {
     const parsed = new URL(raw);
-    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+    const isLocalHost =
+      parsed.hostname === "localhost" ||
+      parsed.hostname === "127.0.0.1" ||
+      parsed.hostname === "::1" ||
+      parsed.hostname === "[::1]";
+    if (
+      parsed.protocol !== "https:" &&
+      !(parsed.protocol === "http:" && isLocalHost)
+    ) {
       return DEFAULT_REGISTRY_BASE;
     }
-    return parsed.origin;
+    const cleanPath = parsed.pathname.replace(/\/+$/, "");
+    return `${parsed.origin}${cleanPath}`;
   } catch {
     return DEFAULT_REGISTRY_BASE;
   }
@@ -52,6 +69,12 @@ export async function searchRemoteSkills(
   query: string,
   options: { limit?: number; owner?: string; fetchImpl?: typeof fetch } = {},
 ): Promise<{ results: RemoteSkillResult[]; registry: string }> {
+  if (
+    options.limit !== undefined &&
+    (!Number.isFinite(options.limit) || options.limit < 1)
+  ) {
+    throw new Error("Invalid --limit value. Must be a positive integer.");
+  }
   const base = getRegistryBaseUrl();
   const requestedLimit = Math.max(1, Math.min(50, Math.floor(options.limit ?? 15)));
   const fetchLimit = options.owner ? Math.min(50, requestedLimit * 3) : requestedLimit;
@@ -63,6 +86,7 @@ export async function searchRemoteSkills(
       accept: "application/json",
       "user-agent": "skillctl-cli",
     },
+    redirect: "error",
     signal: AbortSignal.timeout(8000),
   });
 
@@ -70,7 +94,7 @@ export async function searchRemoteSkills(
     throw new Error(`Registry search failed (HTTP ${res.status})`);
   }
 
-  const data = (await res.json()) as {
+  let data: {
     skills?: Array<{
       id?: unknown;
       name?: unknown;
@@ -79,6 +103,15 @@ export async function searchRemoteSkills(
       installs?: unknown;
     }>;
   };
+  if (typeof res.text === "function") {
+    const rawText = await res.text();
+    if (Buffer.byteLength(rawText, "utf8") > MAX_REGISTRY_RESPONSE_BYTES) {
+      throw new Error("Registry response exceeded size limit.");
+    }
+    data = JSON.parse(rawText);
+  } else {
+    data = (await res.json()) as typeof data;
+  }
 
   const rawSkills = Array.isArray(data?.skills) ? data.skills : [];
   const ownerNeedle = options.owner?.trim().toLowerCase();
@@ -100,7 +133,7 @@ export async function searchRemoteSkills(
 
     if (!name || !source) continue;
 
-    const isGitHubRepo = GITHUB_OWNER_REPO_RE.test(source);
+    const isGitHubRepo = isValidGitHubOwnerRepo(source);
     if (ownerNeedle) {
       const repoOwner = isGitHubRepo ? source.split("/")[0]!.toLowerCase() : "";
       if (repoOwner !== ownerNeedle) continue;
@@ -162,7 +195,7 @@ export async function runFindCommand(
           results: results.map((r) => ({
             ...r,
             installCommand:
-              r.isGitHubRepo && SAFE_SEGMENT_RE.test(r.name)
+              r.isGitHubRepo && SAFE_REMOTE_SKILL_RE.test(r.name)
                 ? `skillctl install ${r.source} --skill ${r.name}`
                 : null,
           })),
@@ -200,7 +233,8 @@ export async function runFindCommand(
     if (r.installs > 0) {
       badges.push(badge(`${formatInstallCount(r.installs)} installs`, "dim"));
     }
-    const hint = r.isGitHubRepo
+    const safeInstallable = r.isGitHubRepo && SAFE_REMOTE_SKILL_RE.test(r.name);
+    const hint = safeInstallable
       ? `${r.source}  →  skillctl install ${r.source} --skill ${r.name}`
       : `${r.source}  (${r.url})`;
     console.log(
@@ -215,7 +249,7 @@ export async function runFindCommand(
 
   if (options.install) {
     const installable = results.filter(
-      (r) => r.isGitHubRepo && SAFE_SEGMENT_RE.test(r.name),
+      (r) => r.isGitHubRepo && SAFE_REMOTE_SKILL_RE.test(r.name),
     );
     if (installable.length === 0) {
       console.log(
@@ -247,7 +281,8 @@ export async function runFindCommand(
       return;
     }
     const [src, skillName] = String(chosen).split("\0") as [string, string];
-    await runInstallCommand(src, { skill: [skillName] });
+    // Pass full HTTPS GitHub URL so a matching local `owner/repo` directory cannot shadow remote install
+    await runInstallCommand(`https://github.com/${src}.git`, { skill: [skillName] });
     return;
   }
 

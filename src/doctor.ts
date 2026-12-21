@@ -13,6 +13,7 @@ import {
   computeDirHash,
   discoverProjectUnmanagedSkills,
   estimateTokens,
+  inspectSkillDir,
   listLibrarySkills,
   loadLibraryIndex,
   RECOMMENDED_MAX_GLOBAL_DESC_CHARS,
@@ -355,18 +356,22 @@ async function checkProjectDoctorIssues(
       });
     }
 
-    // Missing in library (skip optional private refs and ephemeral temp skills present in projectTempDir)
-    if (!availableNames.has(skillName)) {
-      if (entry.temp) {
-        const tempPath = resolveSafeChildPath(
-          getProjectTempSkillsDir(projectDir),
-          skillName,
-        );
-        if (await pathExists(tempPath)) {
-          continue;
-        }
+  const libraryExists = await pathExists(librarySkillsDir);
+  // Missing in library (skip optional private refs, ephemeral temp skills, and committed repo copies in stateless CI without a local library)
+  if (!availableNames.has(skillName)) {
+    if (entry.temp) {
+      const tempPath = resolveSafeChildPath(
+        getProjectTempSkillsDir(projectDir),
+        skillName,
+      );
+      if (await pathExists(tempPath)) {
+        continue;
       }
-      if (!isPrivateSkill) {
+    }
+    if (!isPrivateSkill) {
+      if (!libraryExists && entry.mode === "copy") {
+        // Stateless CI runner without central dotfiles library: validate committed copy on disk below
+      } else {
         issues.push({
           severity: "error",
           scope: "project",
@@ -375,9 +380,12 @@ async function checkProjectDoctorIssues(
           projectDir,
           fixable: false,
         });
+        continue;
       }
+    } else {
       continue;
     }
+  }
 
     // Duplicate with global
     if (globalSet.has(skillName)) {
@@ -456,61 +464,90 @@ async function checkProjectDoctorIssues(
       }
     }
 
-    // Drift detection for copied skills
+    // Drift detection for copied skills (or hash + metadata verification in stateless CI)
     if (entry.mode === "copy") {
       const librarySkillDir = path.join(librarySkillsDir, skillName);
-      try {
-        const libHash = await computeDirHash(librarySkillDir);
-        const localHash = await computeDirHash(installedPath);
-        if (libHash !== localHash) {
-          issues.push({
-            severity: "warn",
-            scope: "project",
-            code: "copied-skill-drift",
-            message: `${prefix}Copied skill "${skillName}" differs from the library version (local: ${localHash}, library: ${libHash}).`,
-            projectDir,
-            fixable: true,
-            fix: async () => {
-              const newHash = await copySkillDir(
-                librarySkillDir,
-                installedPath,
-              );
-              if (useClaude) {
-                await copySkillDir(
+      if (!availableNames.has(skillName) && !libraryExists) {
+        try {
+          const localHash = await computeDirHash(installedPath);
+          if (entry.hash && localHash !== entry.hash) {
+            issues.push({
+              severity: "error",
+              scope: "project",
+              code: "copied-skill-hash-mismatch",
+              message: `${prefix}Copied skill "${skillName}" on disk (${localHash}) does not match .skillctl.json lock hash (${entry.hash}).`,
+              projectDir,
+              fixable: false,
+            });
+          }
+          const diskInfo = await inspectSkillDir(installedPath);
+          for (const issue of diskInfo.issues) {
+            issues.push({
+              severity: VALIDATION_WARN_CODES.has(issue.code) ? "warn" : "error",
+              scope: "project",
+              code: issue.code,
+              message: `${prefix}Committed skill "${skillName}": ${issue.message}`,
+              projectDir,
+              fixable: false,
+            });
+          }
+        } catch {
+          // ignore hash errors on unreadable dir
+        }
+      } else {
+        try {
+          const libHash = await computeDirHash(librarySkillDir);
+          const localHash = await computeDirHash(installedPath);
+          if (libHash !== localHash) {
+            issues.push({
+              severity: "warn",
+              scope: "project",
+              code: "copied-skill-drift",
+              message: `${prefix}Copied skill "${skillName}" differs from the library version (local: ${localHash}, library: ${libHash}).`,
+              projectDir,
+              fixable: true,
+              fix: async () => {
+                const newHash = await copySkillDir(
                   librarySkillDir,
-                  path.join(
-                    getProjectClaudeSkillsDir(projectDir),
-                    skillName,
-                  ),
+                  installedPath,
                 );
-              }
-              for (const extraRel of config.extraTargets?.project ?? []) {
-                const normalizedRel = normalizeProjectTargetPath(extraRel);
-                if (!normalizedRel) continue;
-                const resolvedExtra = path.resolve(projectDir, normalizedRel);
-                if (
-                  resolvedExtra.startsWith(path.resolve(projectDir) + path.sep)
-                ) {
+                if (useClaude) {
                   await copySkillDir(
                     librarySkillDir,
-                    resolveSafeChildPath(resolvedExtra, skillName),
+                    path.join(
+                      getProjectClaudeSkillsDir(projectDir),
+                      skillName,
+                    ),
                   );
                 }
-              }
-              const latest = await loadMergedProjectManifest(projectDir);
-              if (latest.shared?.skills[skillName]) {
-                latest.shared.skills[skillName].hash = newHash;
-                await saveProjectManifest(projectDir, latest.shared);
-              }
-              if (latest.local?.skills[skillName]) {
-                latest.local.skills[skillName].hash = newHash;
-                await saveProjectLocalManifest(projectDir, latest.local);
-              }
-            },
-          });
+                for (const extraRel of config.extraTargets?.project ?? []) {
+                  const normalizedRel = normalizeProjectTargetPath(extraRel);
+                  if (!normalizedRel) continue;
+                  const resolvedExtra = path.resolve(projectDir, normalizedRel);
+                  if (
+                    resolvedExtra.startsWith(path.resolve(projectDir) + path.sep)
+                  ) {
+                    await copySkillDir(
+                      librarySkillDir,
+                      resolveSafeChildPath(resolvedExtra, skillName),
+                    );
+                  }
+                }
+                const latest = await loadMergedProjectManifest(projectDir);
+                if (latest.shared?.skills[skillName]) {
+                  latest.shared.skills[skillName].hash = newHash;
+                  await saveProjectManifest(projectDir, latest.shared);
+                }
+                if (latest.local?.skills[skillName]) {
+                  latest.local.skills[skillName].hash = newHash;
+                  await saveProjectLocalManifest(projectDir, latest.local);
+                }
+              },
+            });
+          }
+        } catch {
+          // ignore hash errors on unreadable dir
         }
-      } catch {
-        // ignore hash errors on unreadable dir
       }
     }
   }

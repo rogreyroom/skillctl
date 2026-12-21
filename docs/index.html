@@ -3637,10 +3637,10 @@ eval "$(skillctl raycast hook zsh)"`,
       },
       {
         base: "skillctl add",
-        args: ["[skills...|@group]", "--link", "--copy", "--private-ref"],
+        args: ["[skills...|@group]", "--link", "--copy", "--temp", "--private-ref"],
         copy: "skillctl add",
         cat: "project",
-        desc: "Add skills or <code>@group</code> bundles to the current project as personal symlinks (<code>--link</code>), committed team copies (<code>--copy</code>), or opt-in private references (<code>--private-ref</code>).",
+        desc: "Add skills or <code>@group</code> bundles to the current project as personal symlinks (<code>--link</code>), committed team copies (<code>--copy</code>), ephemeral tryouts (<code>--temp</code>), or opt-in private references (<code>--private-ref</code>).",
         examples: [
           { cmd: "skillctl add vitest @nuxt", note: "Link personal skills and a group bundle" },
           { cmd: "skillctl add drizzle-migration --copy", note: "Commit a shared copy in .skillctl.json" },
@@ -3660,10 +3660,10 @@ eval "$(skillctl raycast hook zsh)"`,
       },
       {
         base: "skillctl sync",
-        args: ["--all", "--install-missing", "--from-packages", "--gitignore"],
+        args: ["--all", "--install-missing", "--strict", "--from-packages", "--gitignore"],
         copy: "skillctl sync",
         cat: "project",
-        desc: "Rebuild symlinks and copies from any subdirectory, auto-install missing public skills from recorded sources, link <code>node_modules</code> bundled skills, and update git ignores.",
+        desc: "Rebuild symlinks and copies from any subdirectory, auto-install missing public skills at locked commits with <code>--strict</code> hash verification, link <code>node_modules</code> bundled skills, and update git ignores.",
         examples: [
           { cmd: "skillctl sync --install-missing", note: "Restore links and fetch missing public skills" },
           { cmd: "skillctl sync --all", note: "Re-sync every tracked project on this machine" },
@@ -3727,10 +3727,10 @@ eval "$(skillctl raycast hook zsh)"`,
       },
       {
         base: "skillctl extract",
-        args: ["<file>", "--section <heading>", "--replace", "--link|--copy", "--dry-run"],
+        args: ["<file>", "--section <heading>", "--replace", "--link|--copy", "--allow-unsafe", "--dry-run"],
         copy: "skillctl extract CLAUDE.md --replace --link",
         cat: "library",
-        desc: "Extract a bloated <code>##</code> / <code>###</code> section from <code>CLAUDE.md</code> or <code>AGENTS.md</code> directly into a central-library skill and optionally leave a concise pointer behind.",
+        desc: "Extract a bloated <code>##</code> / <code>###</code> section from <code>CLAUDE.md</code> or <code>AGENTS.md</code> directly into a central-library skill (audited automatically) and optionally leave a concise pointer behind.",
         examples: [
           { cmd: 'skillctl extract CLAUDE.md --section "Database Migrations" --replace --link', note: "Move a procedural section into an on-demand skill" },
           { cmd: "skillctl extract AGENTS.md", note: "Interactively pick which section to extract" }
@@ -3738,7 +3738,7 @@ eval "$(skillctl raycast hook zsh)"`,
       },
       {
         base: "skillctl ui",
-        args: ["(or bare `skillctl` in TTY)"],
+        args: ["(or bare skillctl in TTY)"],
         copy: "skillctl ui",
         cat: "project",
         desc: "Open an interactive terminal dashboard to toggle project and global skills while inspecting live description token budgets.",
@@ -3894,7 +3894,7 @@ eval "$(skillctl raycast hook zsh)"`,
       },
       {
         base: "skillctl eval",
-        args: ["[skills...]", "init <skill>", "--agent claude|codex", "--strict", "--json"],
+        args: ["[skills...]", "init <skill>", "--agent claude|codex", "--timeout <seconds>", "--strict", "--json"],
         copy: "skillctl eval",
         cat: "security",
         desc: "Validate <code>evals.yaml</code> harnesses, score trigger heuristics offline, and optionally run live task assertions via your local authenticated <code>claude</code> or <code>codex</code> CLI in an isolated temp workspace.",
@@ -3951,12 +3951,13 @@ eval "$(skillctl raycast hook zsh)"`,
       },
       {
         base: "skillctl migrate",
-        args: [],
+        args: ["--overwrite", "--allow-unsafe"],
         copy: "skillctl migrate",
         cat: "setup",
-        desc: "Import existing skills from <code>~/.agents/skills</code>, <code>~/.claude/skills</code>, <code>~/.cursor/skills</code>, and <code>~/.codegpt/skills</code> into your central library.",
+        desc: "Import existing skills from <code>~/.agents/skills</code>, <code>~/.claude/skills</code>, <code>~/.cursor/skills</code>, and <code>~/.codegpt/skills</code> into your central library with security audit gating and symlink stripping.",
         examples: [
-          { cmd: "skillctl migrate", note: "Scan legacy agent folders and import skills into dotfiles" }
+          { cmd: "skillctl migrate", note: "Scan legacy agent folders and import verified skills into dotfiles" },
+          { cmd: "skillctl migrate --overwrite", note: "Re-import and overwrite existing library copies" }
         ]
       },
       {
