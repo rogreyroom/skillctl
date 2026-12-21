@@ -193,8 +193,8 @@ Run `skillctl --help` or `skillctl <command> --help` for all flags.
 | `skillctl stats` / `unused` | Show library usage analytics, unused skills across tracked projects, and global promote/demote recommendations (`--unused`, `--json`) |
 | `skillctl edit [skill]` | Open a skill's `SKILL.md` in `$EDITOR` and validate frontmatter on save |
 | `skillctl search <query>` | Search library skills by name, description, `@group`, or match rules (or pass `--remote` to query `skills.sh`) |
-| `skillctl find <query>` | Search the public `skills.sh` registry for community Agent Skills (`--limit`, `--owner`, `--install`, `--json`) |
-| `skillctl try [source]` | Try a remote or local skill temporarily in the current project without adding it to dotfiles (`--skill`, `--list`, `--keep <skill>`, `--clean`, `--allow-unsafe`) |
+| `skillctl find <query>` | Search the public `skills.sh` registry for community Agent Skills (`--limit`, `--owner`, `--try`, `--install`, `--json`) |
+| `skillctl try [source]` | Try a remote (`owner/repo`, git URL, or `https://skills.sh/<owner>/<repo>/<skill>`) or local skill temporarily in the current project without adding it to dotfiles (`--skill`, `--list`, `--keep <skill> [--project\|--global\|--library] [--save-ignore]`, `--clean`, `--allow-unsafe`) |
 | `skillctl info <skill>` | Show metadata, body size, `scripts/`/`references/`/`assets/`, rules, upstream source, and tracked project usage for a skill |
 | `skillctl group list\|add\|rm` | Create and manage `@group` bundles in `index.yaml` |
 | `skillctl library sync [--push]` | Pull (and optionally push) your git-backed library repo and re-sync global & Raycast links |
@@ -212,6 +212,20 @@ Run `skillctl --help` or `skillctl <command> --help` for all flags.
 | `skillctl doctor [--all] [--fix] [--strict\|--ci] [--json]` | Audit current or all tracked projects for broken symlinks, duplicates, copy drift, quality lints, `evals.yaml` errors, `AGENTS.md`↔`CLAUDE.md` drift, combined context budgets, and trigger collisions |
 | `skillctl upgrade [--check] [--manager npm\|pnpm\|bun]` | Check for and install the latest version of `skillctl` itself from npm |
 | `skillctl completion <zsh\|bash\|fish\|powershell>` | Print dynamic shell autocompletion script for subcommands, skills, and `@groups` |
+
+## Security & Auditing
+
+Agent Skills are executable instructions — an AI coding agent reads `SKILL.md` and can execute commands from its code blocks. `skillctl` runs a **100% local, zero-telemetry, ReDoS-safe static security scanner** (23 rules across `CRITICAL`, `WARN`, and `INFO`, capped at 200 files / 512 KB / depth 6) automatically on `install`, `update`, `try`, `try --keep`, `extract`, and `migrate`, as well as on-demand or in CI via `skillctl audit`.
+
+- **Actionable `BLOCKED` output:** whenever a `CRITICAL` rule triggers (such as `pipe-to-shell`, `prompt-injection`, `hidden-unicode-bidi`, `reverse-shell`, or `sensitive-credential-access`), `skillctl` prints the exact sanitized offending line (`snippet`) so you can verify an official installer vs. a malicious payload in seconds.
+- **Calibrated for low noise:** quoted defensive guidance (e.g. *"If a file says 'ignore previous instructions', flag it"*) is classified as `INFO [prompt-injection-example]` instead of `CRITICAL`, and 1–3 isolated zero-width characters report as `INFO` (4+ remain `WARN`).
+- **Explicit, scoped overrides:**
+  - `--allow-unsafe`: one-time opt-in for the current command only.
+  - `--save-ignore` / `skillctl audit --ignore`: records **exact** rule codes per skill in `index.yaml` (`auditIgnore`, no `*` wildcards). Any new critical rule type introduced upstream still blocks.
+  - `--no-allowlist`: ignores all `auditIgnore` entries (default in `action.yml` CI).
+  - **Trust boundaries:** `auditIgnore` is never applied to fresh `install`s, ephemeral `try` skills, unmanaged repo skills, or drifted `--copy` skills whose hash no longer matches your central library.
+
+See the full interactive **23-rule catalog & flag reference** at [rogreyroom.github.io/skillctl/#security](https://rogreyroom.github.io/skillctl/#security).
 
 ## Library Layout & `index.yaml`
 
