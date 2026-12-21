@@ -3438,6 +3438,44 @@ jobs:
           <span class="tok-key">doctor:</span> <span class="tok-ok">"true"</span>
           <span class="tok-key">audit:</span> <span class="tok-ok">"true"</span>
           <span class="tok-key">strict:</span> <span class="tok-ok">"true"</span>`
+      },
+      {
+        id: "bundled-skills",
+        idx: "Recipe 10",
+        title: "Built-in companion skills",
+        tag: "install --bundled · skillctl · extract-skill",
+        summary:
+          "skillctl ships two companion skills offline inside the npm package: `skillctl` (teaches agents to run skillctl cleanly with --json and manifest guardrails) and `extract-skill` (a session-retrospective playbook for turning debugging workflows into reusable skills).",
+        steps: [
+          {
+            cmd: "skillctl install --bundled --global",
+            note: "Installs both `skillctl` and `extract-skill` offline from the package into your library and enables them globally."
+          },
+          {
+            cmd: "skillctl install --bundled --skill extract-skill",
+            note: "Install just the session-retrospective meta-skill and pick its scope (library, project, or global) interactively."
+          },
+          {
+            cmd: "skillctl info extract-skill",
+            note: "Inspect its triggers, context token cost, and tracked project usage."
+          },
+          {
+            cmd: "skillctl doctor --strict && skillctl audit --strict",
+            note: "After an agent extracts a new skill at the end of a session, verify frontmatter, budgets, collisions, and security."
+          }
+        ],
+        artifactTitle: "Using extract-skill at the end of an agent session",
+        artifactCopy: `skillctl install --bundled --global`,
+        artifactHtml: `<span class="tok-muted">$</span> <span class="tok-accent">skillctl install --bundled --global</span>
+<span class="tok-ok">Installed 2 skill(s) into library:</span> <span class="tok-key">extract-skill, skillctl</span>
+<span class="tok-accent">Enabled 2 skill(s) globally:</span> <span class="tok-key">extract-skill, skillctl</span>
+
+<span class="tok-muted"># Later, at the end of a tricky debugging or release session in your AI agent:</span>
+<span class="tok-key">You:</span> "Save this migration debugging workflow as a reusable skill."
+<span class="tok-ok">Agent</span> <span class="tok-muted">(triggers extract-skill):</span>
+  1. Checks <span class="tok-key">skillctl list --json</span> &amp; <span class="tok-key">suggest --json</span> for overlap
+  2. Runs <span class="tok-key">skillctl new db-migration-debug --template workflow</span>
+  3. Writes triggers, steps, gotchas &amp; verifies with <span class="tok-key">doctor</span> + <span class="tok-key">audit</span>`
       }
     ];
 
@@ -4284,11 +4322,12 @@ jobs:
       },
       {
         base: "skillctl install",
-        args: ["<source>", "--list", "--plugin", "--group", "--pin <ref>", "--project|--global", "--yes", "--private", "--token", "--allow-unsafe", "--save-ignore"],
+        args: ["[source]", "--bundled", "--list", "--plugin", "--group", "--pin <ref>", "--project|--global", "--yes", "--private", "--token", "--allow-unsafe", "--save-ignore"],
         copy: "skillctl install owner/repo --list",
         cat: "library",
-        desc: "Import skills from GitHub (<code>owner/repo</code>, tree URLs, <code>skills.sh</code> URLs), plugin repos, local folders, or tokenized npm installers (<code>@scope/pkg --token=...</code>) with automatic security auditing, optional version pinning, and post-install scope activation (library, project, or global).",
+        desc: "Import skills from GitHub (<code>owner/repo</code>, tree URLs, <code>skills.sh</code> URLs), plugin repos, local folders, tokenized npm installers, or offline built-in skills (<code>--bundled</code>: <code>skillctl</code> &amp; <code>extract-skill</code>) with automatic security auditing, version pinning, and scope activation.",
         examples: [
+          { cmd: "skillctl install --bundled --global", note: "Install built-in skillctl & extract-skill offline and enable globally" },
           { cmd: "skillctl install owner/repo --list", note: "Preview available skills without installing" },
           { cmd: "skillctl install owner/repo --pin v1.2.0 --project", note: "Install pinned version and link into current project" },
           { cmd: "skillctl install @scope/pack@latest --token=$TOKEN", note: "Install paid pack into private-skills/" }

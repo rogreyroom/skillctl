@@ -352,8 +352,9 @@ hookCmd
   .action(lazy(() => import("./commands/hook.js").then((m) => m.runHookStatusCommand)));
 
 program
-  .command("install <source>")
-  .description("Import skill(s) from GitHub (owner/repo, tree URL, git URL), npm installer (@scope/pkg or npm:<pkg>), or local folder")
+  .command("install [source]")
+  .description("Import skill(s) from GitHub (owner/repo, tree URL, skills.sh URL), npm installer, local folder, or --bundled")
+  .option("--bundled", "Install skillctl's built-in companion skills (skillctl, extract-skill) offline from this package")
   .option("--overwrite", "Overwrite existing skills with the same name")
   .option("--select", "Interactively pick which skills to install from a multi-skill repo")
   .option("--all", "Install all discovered skills without interactive selection")

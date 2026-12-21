@@ -10,6 +10,7 @@ import {
 } from "../config.js";
 import { ensureLibraryScaffold, loadLibraryIndex } from "../library.js";
 import { pathExists, syncGlobal } from "../linker.js";
+import { getBundledSkillsDir, runInstallCommand } from "./install.js";
 import {
   expandHome,
   getDefaultLibraryPath,
@@ -351,6 +352,30 @@ export async function runSetupCommand(options: SetupOptions): Promise<void> {
     }
   }
 
+  // Offer to install skillctl's built-in companion skills (`skillctl`, `extract-skill`) if not already present
+  const bundledDir = getBundledSkillsDir();
+  if (await pathExists(bundledDir)) {
+    const missingBundled: string[] = [];
+    for (const bundledName of ["skillctl", "extract-skill"]) {
+      if (!(await pathExists(path.join(librarySkillsDir, bundledName)))) {
+        missingBundled.push(bundledName);
+      }
+    }
+    if (missingBundled.length > 0) {
+      const shouldInstallBundled = await p.confirm({
+        message: `Install skillctl's built-in companion skill(s) (${missingBundled.join(", ")}) into your library?`,
+        initialValue: true,
+      });
+      if (!p.isCancel(shouldInstallBundled) && shouldInstallBundled) {
+        await runInstallCommand(undefined, {
+          bundled: true,
+          skill: missingBundled,
+          yes: true,
+        });
+      }
+    }
+  }
+
   const index = await loadLibraryIndex(libraryPath);
   if (index.global.length > 0) {
     await syncGlobal(config, index);
@@ -358,6 +383,6 @@ export async function runSetupCommand(options: SetupOptions): Promise<void> {
 
   p.outro(
     `${pc.green("Setup complete!")} Library: ${pc.dim(libraryPath)}\n` +
-      `  Next: run ${pc.cyan("skillctl global add")} to pick global skills, or ${pc.cyan("skillctl init")} inside a project.`,
+      `  Next: run ${pc.cyan("skillctl global add")} to pick global skills (e.g. ${pc.cyan("skillctl")}, ${pc.cyan("extract-skill")}), or ${pc.cyan("skillctl init")} inside a project.`,
   );
 }

@@ -72,7 +72,8 @@ skillctl unused --json
 skillctl hook install
 skillctl raycast hook zsh
 
-# Import skills from GitHub, skills.sh URLs, or tokenized npm installers (auto-marked PRIVATE in git-ignored private-skills/)
+# Import skills from GitHub, skills.sh URLs, offline --bundled companion skills, or tokenized npm installers
+skillctl install --bundled --global  # install built-in skillctl & extract-skill offline
 skillctl install owner/repo --list
 skillctl install owner/repo --plugin <name> --group <name> [--project|--global|--yes]
 skillctl install @aiforui/install@latest --token=<YOUR_TOKEN>

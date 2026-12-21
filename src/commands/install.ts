@@ -2,6 +2,7 @@ import { execFile, spawn } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import * as p from "@clack/prompts";
 import pc from "picocolors";
@@ -520,7 +521,17 @@ export function isValidGitRef(ref: string): boolean {
   return SAFE_GIT_REF_RE.test(trimmed);
 }
 
+export function getBundledSkillsDir(): string {
+  return path.resolve(
+    path.dirname(fileURLToPath(import.meta.url)),
+    "..",
+    "..",
+    "skills",
+  );
+}
+
 export interface InstallOptions {
+  bundled?: boolean;
   overwrite?: boolean;
   select?: boolean;
   skill?: string[];
@@ -552,9 +563,50 @@ export interface InstallOptions {
 }
 
 export async function runInstallCommand(
-  source: string,
+  rawSource: string | undefined,
   options: InstallOptions,
 ): Promise<void> {
+  if (options.bundled && rawSource) {
+    console.error(
+      pc.red(
+        "Cannot combine --bundled with an explicit <source>. Use `skillctl install --bundled`.",
+      ),
+    );
+    process.exitCode = 1;
+    return;
+  }
+  if (!options.bundled && !rawSource?.trim()) {
+    console.error(
+      pc.red(
+        "Specify a <source> (owner/repo, git URL, skills.sh URL, npm package, or local path) or pass --bundled.",
+      ),
+    );
+    process.exitCode = 1;
+    return;
+  }
+
+  let source = rawSource?.trim() ?? "";
+  if (options.bundled) {
+    if (options.pin?.trim()) {
+      console.error(
+        pc.red("--pin cannot be used with --bundled (bundled skills match your installed skillctl version)."),
+      );
+      process.exitCode = 1;
+      return;
+    }
+    const bundledDir = getBundledSkillsDir();
+    if (!(await pathExists(bundledDir))) {
+      console.error(
+        pc.red(
+          `Bundled skills directory not found (${bundledDir}). Install directly from GitHub instead: \`skillctl install rogreyroom/skillctl\`.`,
+        ),
+      );
+      process.exitCode = 1;
+      return;
+    }
+    source = bundledDir;
+  }
+
   const isPreviewOnly = Boolean(options.list || options.dryRun);
   const effectiveToken = options.token ?? process.env.SKILLCTL_INSTALL_TOKEN;
   const isPrivateInstall = Boolean(options.private || effectiveToken);
@@ -1135,11 +1187,13 @@ export async function runInstallCommand(
 
     if (installed.length > 0 || (groupName && allowedSelected.length > 0)) {
       const index = await loadLibraryIndex(config.libraryPath);
-      const recordedSource = npmPkgSpec
-        ? `npm:${npmPkgSpec}`
-        : isLocal
-          ? path.resolve(source)
-          : parsedCanonicalSource ?? source;
+      const recordedSource = options.bundled
+        ? "rogreyroom/skillctl"
+        : npmPkgSpec
+          ? `npm:${npmPkgSpec}`
+          : isLocal
+            ? path.resolve(source)
+            : parsedCanonicalSource ?? source;
       for (const skillName of installed) {
         const extraIgnores = overriddenAuditCodes.get(skillName);
         const mergedAuditIgnore = extraIgnores
