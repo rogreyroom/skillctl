@@ -5,6 +5,21 @@ All notable changes to `skillctl` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.0] - 2026-12-21
+
+### Added
+- **Remote registry discovery (`skillctl find` & `skillctl search --remote`)** — search community Agent Skills on `skills.sh` with `--owner`, `--limit`, `--try` (interactive temporary tryout picker), `--install` (interactive install picker), and `--json` (also supported on local `skillctl search`), plus direct `https://skills.sh/<owner>/<repo>/<skill>` URL support in `install` and `try`.
+- **Ephemeral project tryout (`skillctl try` & `skillctl add --temp`)** — test remote or local skills inside the current project without polluting your dotfiles library (`~/.config/skillctl/temp/<projectHash>`, git-excluded via `.skillctl.local.json`), audited automatically before linking. Includes `--list`, `--clean`, and `--keep <skill>` with an interactive destination menu (`--project`, `--global`, or `--library`, showing description token cost) plus `--overwrite` and `--save-ignore`.
+- **Version pinning & lockfile integrity (`skillctl pin` / `unpin` / `install --pin` / `update --force` / `sync --strict`)** — pin skills in `index.yaml` (`pinned: true`, `ref`, `commit`) so `skillctl update` skips them unless `--force` is passed. Records upstream `commit` SHAs in `.skillctl.json` for `--copy` skills and verifies locked commit + directory `hash` before installing or syncing under `skillctl sync --install-missing --strict`.
+- **Skill evaluation harness (`skillctl eval` & `evals.yaml`)** — convention for per-skill `evals.yaml` (`should_trigger`, `should_not_trigger`, task `cases` with `expect_contains` / `expect_not_contains`), `skillctl eval init <skill>` scaffolding, `doctor` validation (`invalid-evals-yaml`) & `info` badge, offline trigger heuristics (`--strict`), and optional live agent execution (`--agent claude|codex`, `--timeout`) in an isolated temp workspace with `evals.yaml` stripped.
+- **Automated section extraction (`skillctl extract`)** — extract bloated `##` / `###` sections from `CLAUDE.md` or `AGENTS.md` directly into audited central-library skills with `--section`, `--replace`, `--link`/`--copy`, `--allow-unsafe`, `--dry-run`, and `--json` (preserving CRLF and handling CommonMark fences and H1 boundaries).
+- **Interactive terminal dashboard (`skillctl ui` / `dashboard` / bare `skillctl` in TTY)** — live overview card with global/project description token budgets and one-key access to toggle project/global skills, `doctor`, `audit`, `suggest`, and `stats`.
+- **Official GitHub Composite Action (`action.yml`) & stateless CI `doctor`** — reusable GitHub Action running `skillctl doctor` and `skillctl audit --project --no-allowlist`, backed by stateless CI validation in `doctor` for committed `--copy` skills (including lock hash verification via `copied-skill-hash-mismatch`) and `AGENTS.md` ↔ `CLAUDE.md` duplication/drift hints (`duplicate-instruction-files`, `instruction-file-drift`).
+- **Actionable `BLOCKED` security snippets** — displays sanitized matched line snippets under every `BLOCKED` audit gate (`try`, `install`, `update`, `migrate`, `extract`) so users can verify official installers vs malicious payloads at a glance.
+
+### Security
+- **Hardened `skillctl migrate` & Phase 2 security review fixes** — `migrate` now enforces `isSafeSkillSegment`, `resolveSafeChildPath`, `lstat().isFile()` on `SKILL.md`, `auditSkillDir` gating (`--allow-unsafe`), and symlink stripping. Hardened `eval` agent runner (`--` flag separation, `stdin: "ignore"`, 4 MB cap, `SIGTERM`→`SIGKILL` process-group timeout), strict lockfile verification (aborts before library install or `.skillctl.json` overwrite), shadowing temp-skill audit coverage (never allowlisted), `fs.realpath` containment checks in `extract`/`install`/`try`, and stricter `find` registry/URL validation (`redirect: "error"`, 2 MB response cap, control/Bidi rejection in `isSafeSkillSegment`).
+
 ## [0.10.1] - 2026-12-18
 
 ### Added
