@@ -1599,6 +1599,9 @@
       gap: 12px;
       margin-bottom: 12px;
     }
+    .sec-rules-bar .cmd-cats {
+      margin-bottom: 0;
+    }
     .sec-rule-head,
     .sec-rule-row {
       display: grid;
@@ -2455,11 +2458,13 @@
             <button class="cat-pill" type="button" data-sev="info" aria-pressed="false">Info (2)</button>
           </div>
           <div class="search-wrap">
-            <span class="search-icon" aria-hidden="true">/</span>
             <input
               class="search-input"
               id="sec-rule-filter"
               type="search"
+              autocapitalize="none"
+              autocorrect="off"
+              enterkeyhint="search"
               placeholder="Filter rules by code or threat…"
               aria-label="Filter security audit rules"
               autocomplete="off"
