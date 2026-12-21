@@ -5,6 +5,19 @@ All notable changes to `skillctl` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.12.2] - 2026-12-21
+
+### Security & Hardening
+- **Expanded static security scanner to 25 rules** — added `scan-depth-limit-exceeded` and `scan-root-unreadable` rule codes (12 critical, 11 warn, 2 info), updated `docs/schemas/index.schema.json`, `docs/index.html`, `README.md`, and bundled `skills/skillctl/SKILL.md`.
+- **Audit bypass & false-positive fixes (`src/audit.ts`)** — anchored `LOCALHOST_URL_GLOBAL_RE` host boundaries and added `EXTERNAL_HOST_RE` so `http://localhost.evil.com`, `http://localhost@evil.com`, and `http://localhost:8080/?next=https://evil.com` are no longer suppressed; hardened `pipe-to-shell` / `encoded-shell-exec` (covers `/usr/local/bin/`, `/opt/homebrew/bin/`, `sudo -u`, `|&`, excludes `python3 -m json.tool` and Markdown tables); added CommonMark backtick-info fence tracking, original-line offset mapping for multiline continuations, UTF-8 continuation-byte alignment on tail scans, unclosed-paren `allowed-tools` tokenization, and broader multi-arg `allowed-tools` grants.
+- **Private-skill leak prevention** — deferred removing an existing private skill during `install --overwrite` until audit, hash check, and copy succeed; refused `try --keep --overwrite` over an existing private skill; prevented `doctor --fix` from copying private skills on `copied-skill-drift` and checked `.claude/skills/` and unmanaged folders for real private directories; blocked promoting private skills in `promote`; skipped private skills during `setup` migration.
+- **Pinned GitHub Actions to verified commit SHAs** — pinned `actions/checkout` (`v7.0.1`), `pnpm/action-setup` (`v6.1.1`), and `actions/setup-node` (`v7.2.0`) across `.github/workflows/*.yml` and `action.yml`.
+
+### Fixed
+- **Data integrity & atomic writes** — preserved symlink targets and existing file modes in `writeFileAtomic`; rejected non-existent `copySkillDir` targets under symlinked parents pointing at the source directory; pre-checked all project targets before copying in `syncProject` so drift in any target preserves all targets and baseline `entry.hash`; replaced global `force: true` with scoped `replaceRealDirSkills` when converting skills from `copy` to `link` in `project` and `init`; preserved explicit `claude` opt-outs in `removeManifestIfEmpty`; guarded `syncRaycast`, `doctor`, `sync --all`, and `info` against malformed project manifests.
+- **Cross-platform & shell compatibility** — replaced `mapfile` with Bash 3.2-compatible loops in `completion bash`, fixed zsh colon escaping and PowerShell `eval` completion, guarded empty `PROMPT_COMMAND` arrays under `set -u` in `raycast hook bash`, parsed Windows `.cmd` npm shims in `evals.ts` to spawn Node directly without `shell: true` (`EINVAL` / CVE-2024-27980), quoted Windows fallback arguments in `edit` and `smoke-test.mjs`, and replaced `AbortSignal.any` with Node 20.0+ compatible timeout aborting.
+- **CLI, parser & CI polish** — quote-aware TOML comment stripping and strict `[project].dependencies` scoping in `detect.ts`; redacted query tokens and `@` in passwords in `redactUrlCredentials`; omitted `--branch` when `--pin` is set in `install`; unified `install --json` output with `notFound`; added `"skipped"` status for auth-skipped private npm updates; expanded minimal agent/npm sandbox env allowlists; removed unconditional `registry-url` from `release.yml` for pure OIDC Trusted Publishing and gated npm upgrade to `< 11.5.1`; added regression suite in `test/review-hardening.test.ts`.
+
 ## [0.12.1] - 2026-12-21
 
 ### Fixed
