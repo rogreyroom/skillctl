@@ -45,6 +45,7 @@ import {
   getProjectClaudeSkillsDir,
   getProjectLocalManifestPath,
   getProjectManifestPath,
+  getProjectTempSkillsDir,
   getRaycastSkillsDir,
   isSafeSkillSegment,
   resolveSafeChildPath,
@@ -288,8 +289,17 @@ async function checkProjectDoctorIssues(
       });
     }
 
-    // Missing in library (skip optional private refs for teammates without a token/license)
+    // Missing in library (skip optional private refs and ephemeral temp skills present in projectTempDir)
     if (!availableNames.has(skillName)) {
+      if (entry.temp) {
+        const tempPath = resolveSafeChildPath(
+          getProjectTempSkillsDir(projectDir),
+          skillName,
+        );
+        if (await pathExists(tempPath)) {
+          continue;
+        }
+      }
       if (!isPrivateSkill) {
         issues.push({
           severity: "error",

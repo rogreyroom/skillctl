@@ -33,6 +33,8 @@ export interface SkillIndexEntry {
   source?: string;
   private?: boolean;
   commit?: string;
+  ref?: string;
+  pinned?: boolean;
   updatedAt?: string;
   auditIgnore?: string[];
 }
@@ -46,7 +48,9 @@ export interface LibraryIndex {
 export interface ProjectSkillEntry {
   mode: InstallMode;
   hash?: string;
+  commit?: string;
   private?: boolean;
+  temp?: boolean;
   source?: string;
 }
 
@@ -74,7 +78,8 @@ export interface SkillValidationIssue {
     | "skill-body-too-large"
     | "broken-reference-link"
     | "path-traversal-link"
-    | "script-not-executable";
+    | "script-not-executable"
+    | "invalid-evals-yaml";
   message: string;
 }
 
@@ -96,6 +101,7 @@ export interface SkillInfo {
   hasScripts?: boolean;
   hasReferences?: boolean;
   hasAssets?: boolean;
+  hasEvals?: boolean;
   issues: SkillValidationIssue[];
 }
 

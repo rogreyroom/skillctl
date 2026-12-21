@@ -73,6 +73,7 @@ program
   .description("Add one or more library skills to the current project")
   .option("--copy", "Copy skill files instead of symlinking")
   .option("--link", "Symlink skill from library")
+  .option("--temp", "Add as a temporary personal symlink (removable with `skillctl try --clean`)")
   .option(
     "--private-ref",
     "Record an optional reference-only private skill in .skillctl.json (no files/tokens committed; auto-links for teammates with their own token)",
@@ -135,8 +136,38 @@ program
 
 program
   .command("search <query>")
-  .description("Search library skills by name, description, group, or match rules")
+  .description("Search library skills by name, description, group, or match rules (or pass --remote for skills.sh)")
+  .option("-r, --remote", "Search the public skills.sh registry instead of your local library")
+  .option("--limit <n>", "Maximum remote results (1-50)", (val: string) => Number.parseInt(val, 10))
+  .option("--owner <owner>", "Filter remote results by GitHub owner")
+  .option("--json", "Output machine-readable JSON (with --remote)")
   .action(lazy(() => import("./commands/library.js").then((m) => m.runSearchCommand)));
+
+program
+  .command("find <query>")
+  .description("Search the public skills.sh registry for community Agent Skills")
+  .option("--limit <n>", "Maximum results to show (1-50)", (val: string) => Number.parseInt(val, 10))
+  .option("--owner <owner>", "Filter results by GitHub owner")
+  .option("--install", "Interactively pick a result to install into your library")
+  .option("--json", "Output machine-readable JSON")
+  .action(lazy(() => import("./commands/find.js").then((m) => m.runFindCommand)));
+
+program
+  .command("try [source]")
+  .description("Try a remote or local skill temporarily in this project without adding it to your dotfiles library")
+  .option(
+    "-s, --skill <name>",
+    "Try only specific skill name(s) from source (repeatable or comma-separated)",
+    (val: string, prev: string[]) => [...prev, val],
+    [] as string[],
+  )
+  .option("--list", "List temporary skills active in this project")
+  .option("--keep <skill>", "Graduate a temporary skill into your central library")
+  .option("--clean", "Remove all temporary skills from this project")
+  .option("--allow-unsafe", "Allow trying a skill even if security audit reports critical findings")
+  .option("--dir <path>", "Target project directory")
+  .option("--json", "Output machine-readable JSON")
+  .action(lazy(() => import("./commands/try.js").then((m) => m.runTryCommand)));
 
 program
   .command("info <skill>")

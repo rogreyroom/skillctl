@@ -20,6 +20,7 @@ import { pathExists, resolveGitInfo, syncGlobal, syncRaycast } from "../linker.j
 
 const execFileAsync = promisify(execFile);
 import { getLibrarySkillsDir, getPrivateLibraryPath } from "../paths.js";
+import { runFindCommand } from "./find.js";
 import {
   badge,
   formatSkillRow,
@@ -292,7 +293,18 @@ export async function runNewSkillCommand(
   }
 }
 
-export async function runSearchCommand(query: string): Promise<void> {
+export async function runSearchCommand(
+  query: string,
+  options: { remote?: boolean; limit?: number; owner?: string; json?: boolean } = {},
+): Promise<void> {
+  if (options.remote) {
+    await runFindCommand(query, {
+      limit: options.limit,
+      owner: options.owner,
+      json: options.json,
+    });
+    return;
+  }
   const config = await loadConfig();
   const index = await loadLibraryIndex(config.libraryPath);
   const skills = await listLibrarySkills(

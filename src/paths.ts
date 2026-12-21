@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -34,6 +35,19 @@ export function getConfigDir(): string {
 
 export function getConfigPath(): string {
   return path.join(getConfigDir(), "config.json");
+}
+
+export function getTempSkillsRootDir(): string {
+  return path.join(getConfigDir(), "temp");
+}
+
+export function getProjectTempSkillsDir(projectDir: string): string {
+  const hash = crypto
+    .createHash("sha256")
+    .update(path.resolve(projectDir))
+    .digest("hex")
+    .slice(0, 12);
+  return path.join(getTempSkillsRootDir(), hash);
 }
 
 export function getDefaultLibraryPath(): string {

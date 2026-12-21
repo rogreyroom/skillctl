@@ -23,6 +23,7 @@ import {
   getProjectAgentsSkillsDir,
   getProjectClaudeSkillsDir,
   getProjectLocalManifestPath,
+  getProjectTempSkillsDir,
   getRaycastSkillsDir,
   isSafeSkillSegment,
   resolveSafeChildPath,
@@ -488,6 +489,7 @@ export async function syncProject(
 
   const librarySkillsDir = getLibrarySkillsDir(config.libraryPath);
   const privateLibraryDir = getPrivateLibraryPath(config);
+  const projectTempDir = getProjectTempSkillsDir(projectDir);
   const libraryIndex = await loadLibraryIndex(config.libraryPath);
   const nodeModulesDir = path.join(projectDir, "node_modules");
   const useClaude = manifest.claude ?? config.agents.claude;
@@ -551,7 +553,13 @@ export async function syncProject(
           `Refusing to sync unsafe skill name "${skillName}" from project manifest.`,
         );
       }
-      const resolved = await resolveSkillSourceDir(config, skillName);
+      let resolved = await resolveSkillSourceDir(config, skillName);
+      if (entry.temp) {
+        const tempCandidate = resolveSafeChildPath(projectTempDir, skillName);
+        if (await pathExists(tempCandidate)) {
+          resolved = { dir: tempCandidate, isPrivate: false };
+        }
+      }
       const isPrivateSkill = Boolean(
         resolved?.isPrivate ||
           entry.private ||
@@ -617,7 +625,7 @@ export async function syncProject(
 
     const staleLib = await cleanupStaleLibraryLinks(
       target.dir,
-      [librarySkillsDir, privateLibraryDir],
+      [librarySkillsDir, privateLibraryDir, projectTempDir],
       desired,
     );
     for (const s of staleLib) removed.add(s);

@@ -45,6 +45,7 @@ export interface AddOptions {
   copy?: boolean;
   link?: boolean;
   privateRef?: boolean;
+  temp?: boolean;
   force?: boolean;
   dir?: string;
 }
@@ -150,7 +151,19 @@ export async function runProjectAddCommand(
     const isPrivateSkill = Boolean(
       skillByName.get(name)?.isPrivate || index.skills[name]?.private,
     );
-    const mode = explicitMode ?? index.skills[name]?.defaultMode ?? "link";
+    const mode = options.temp
+      ? "link"
+      : explicitMode ?? index.skills[name]?.defaultMode ?? "link";
+
+    if (options.temp) {
+      localManifest.skills[name] = {
+        mode: "link",
+        temp: true,
+      };
+      delete sharedManifest.skills[name];
+      touchedLocal = true;
+      continue;
+    }
 
     if (options.privateRef) {
       sharedManifest.skills[name] = {
@@ -173,12 +186,14 @@ export async function runProjectAddCommand(
     if (mode === "copy") {
       const publicSource =
         index.skills[name]?.source &&
-        !index.skills[name].source.startsWith("npm:")
+        !parseNpmInstallSource(index.skills[name].source)
           ? index.skills[name].source
           : undefined;
+      const recordedCommit = index.skills[name]?.commit;
       sharedManifest.skills[name] = {
         mode: "copy",
         ...(publicSource ? { source: publicSource } : {}),
+        ...(recordedCommit ? { commit: recordedCommit } : {}),
       };
       delete localManifest.skills[name];
       touchedShared = true;
@@ -611,6 +626,7 @@ export async function runListCommand(options: {
         global: globalSet.has(name),
         repo: sharedSkills[name]?.mode ?? null,
         local: localSkills[name]?.mode ?? null,
+        temp: Boolean(localSkills[name]?.temp),
         raycastPinned: raycastPinned.has(name),
         issues: meta?.issues.length ?? 0,
       };
@@ -692,7 +708,11 @@ export async function runListCommand(options: {
           );
         }
         if (localSkills[name]) {
-          badges.push(badge(`local:${localSkills[name].mode}`, "blue"));
+          badges.push(
+            localSkills[name].temp
+              ? badge("temp", "yellow")
+              : badge(`local:${localSkills[name].mode}`, "blue"),
+          );
         }
         const installed = await pathExists(
           path.join(getProjectAgentsSkillsDir(projectDir), name),
@@ -705,7 +725,7 @@ export async function runListCommand(options: {
             ),
           );
         }
-        if (!meta && !isPrivate) {
+        if (!meta && !isPrivate && !localSkills[name]?.temp) {
           badges.push(badge("missing in library", "red"));
         } else if (meta && meta.issues.length > 0) {
           badges.push(badge(`${meta.issues.length} issue(s)`, "red"));
