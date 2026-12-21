@@ -110,9 +110,19 @@ export async function runNewSkillCommand(
 
   const config = await loadConfig();
   const skillDir = path.join(getLibrarySkillsDir(config.libraryPath), name);
+  const privateSkillDir = path.join(getPrivateLibraryPath(config), name);
   if (await pathExists(skillDir)) {
     console.error(
       pc.red(`Skill "${sanitizeTerminalText(name)}" already exists at ${skillDir}.`),
+    );
+    process.exitCode = 1;
+    return;
+  }
+  if (await pathExists(privateSkillDir)) {
+    console.error(
+      pc.red(
+        `Skill "${sanitizeTerminalText(name)}" already exists in private-skills/ (${privateSkillDir}) and would shadow a public skill of the same name.`,
+      ),
     );
     process.exitCode = 1;
     return;
@@ -569,7 +579,12 @@ export async function runInfoCommand(skillName?: string): Promise<void> {
 
   const usedIn: Array<{ projectDir: string; scope: string }> = [];
   for (const projectDir of config.trackedProjects) {
-    const existing = await loadMergedProjectManifest(projectDir);
+    let existing;
+    try {
+      existing = await loadMergedProjectManifest(projectDir);
+    } catch {
+      continue;
+    }
     if (existing.shared?.skills[targetName]) {
       usedIn.push({
         projectDir,
@@ -681,6 +696,35 @@ export async function runInfoCommand(skillName?: string): Promise<void> {
   console.log("");
 }
 
+function splitCommandArgs(cmd: string): string[] {
+  const args: string[] = [];
+  let current = "";
+  let quote: '"' | "'" | null = null;
+  for (let i = 0; i < cmd.length; i++) {
+    const ch = cmd[i]!;
+    if (quote) {
+      if (ch === quote) {
+        quote = null;
+      } else if (ch === "\\" && quote === '"' && i + 1 < cmd.length) {
+        current += cmd[++i]!;
+      } else {
+        current += ch;
+      }
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (/\s/.test(ch)) {
+      if (current.length > 0) {
+        args.push(current);
+        current = "";
+      }
+    } else {
+      current += ch;
+    }
+  }
+  if (current.length > 0) args.push(current);
+  return args;
+}
+
 export async function runEditCommand(skillName?: string): Promise<void> {
   const config = await loadConfig();
   const skills = await listLibrarySkills(
@@ -695,6 +739,15 @@ export async function runEditCommand(skillName?: string): Promise<void> {
 
   let targetName = skillName;
   if (!targetName) {
+    if (!isInteractiveTty()) {
+      console.error(
+        pc.red(
+          "Provide a skill name (`skillctl edit <skill>`) in non-interactive mode.",
+        ),
+      );
+      process.exitCode = 1;
+      return;
+    }
     const chosen = await p.select({
       message: "Select a skill to edit:",
       options: skills.map((s) => ({
@@ -712,22 +765,40 @@ export async function runEditCommand(skillName?: string): Promise<void> {
 
   const skill = skills.find((s) => s.name === targetName);
   if (!skill) {
-    console.error(pc.red(`Skill "${targetName}" not found in library.`));
+    console.error(
+      pc.red(
+        `Skill "${sanitizeTerminalText(targetName)}" not found in library.`,
+      ),
+    );
     process.exitCode = 1;
     return;
   }
 
   const defaultEditor = process.platform === "win32" ? "notepad" : "vi";
   const editorCmd = process.env.VISUAL || process.env.EDITOR || defaultEditor;
-  const parts = editorCmd.split(/\s+/).filter(Boolean);
-  const bin = parts[0]!;
+  const parts = splitCommandArgs(editorCmd);
+  const bin = parts[0] || defaultEditor;
   const args = [...parts.slice(1), skill.skillMdPath];
 
-  await new Promise<void>((resolve, reject) => {
-    const child = spawn(bin, args, { stdio: "inherit" });
+  const exitCode = await new Promise<number>((resolve, reject) => {
+    const useWinShell = process.platform === "win32" && !path.extname(bin);
+    const quoteWinArg = (arg: string): string =>
+      /[\s"&|<>^()]/.test(arg) ? `"${arg.replace(/"/g, '""')}"` : arg;
+    const child = useWinShell
+      ? spawn(quoteWinArg(bin), args.map(quoteWinArg), {
+          stdio: "inherit",
+          shell: true,
+        })
+      : spawn(bin, args, { stdio: "inherit" });
     child.on("error", reject);
-    child.on("exit", () => resolve());
+    child.on("exit", (code) => resolve(code ?? 0));
   });
+  if (exitCode !== 0) {
+    console.error(
+      pc.yellow(`Editor "${sanitizeTerminalText(bin)}" exited with code ${exitCode}.`),
+    );
+    process.exitCode = 1;
+  }
 
   // Post-edit validation so Raycast never silently drops a broken edit
   const updated = await inspectSkillDir(skill.dirPath);
@@ -838,6 +909,23 @@ export async function runLibraryExportPluginCommand(
   );
   const skills = allSkills.filter((s) => !s.isPrivate);
   const skippedPrivateCount = allSkills.length - skills.length;
+
+  // Warn if any skill marked private still sits physically inside public skills/ (which plugin.json exposes)
+  const publicSkillsDir = getLibrarySkillsDir(libraryDir);
+  const privateInPublicDir: string[] = [];
+  for (const s of allSkills) {
+    if (!s.isPrivate) continue;
+    if (await pathExists(path.join(publicSkillsDir, s.name))) {
+      privateInPublicDir.push(s.name);
+    }
+  }
+  if (privateInPublicDir.length > 0 && !options.json) {
+    console.warn(
+      pc.yellow(
+        `Warning: private skill(s) physically exist inside ${publicSkillsDir} (${privateInPublicDir.join(", ")}) which plugin.json exposes via "./skills". Run \`skillctl private add <skill>\` or \`skillctl doctor --fix\` first.`,
+      ),
+    );
+  }
 
   if (skills.length === 0) {
     console.error(

@@ -52,9 +52,11 @@ export interface ProjectSkillEntry {
   private?: boolean;
   temp?: boolean;
   source?: string;
+  createdAt?: string;
 }
 
 export interface ProjectManifest {
+  $schema?: string;
   skills: Record<string, ProjectSkillEntry>;
   claude?: boolean;
   gitExclude?: boolean;

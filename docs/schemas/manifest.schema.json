@@ -14,6 +14,10 @@
     "skills": {
       "type": "object",
       "description": "Map of skill names (kebab-case) to their installation mode and optional drift hash.",
+      "propertyNames": {
+        "maxLength": 64,
+        "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+      },
       "additionalProperties": false,
       "patternProperties": {
         "^[a-z0-9]+(?:-[a-z0-9]+)*$": {
@@ -45,6 +49,10 @@
             "source": {
               "type": "string",
               "description": "Optional public installer/source hint (without tokens) shown to teammates who do not have a private skill installed yet."
+            },
+            "createdAt": {
+              "type": "string",
+              "description": "Optional ISO-8601 timestamp recorded when a temporary (`try`) skill was added."
             }
           }
         }

@@ -16,6 +16,8 @@ import {
 } from "../library.js";
 import {
   removeProjectSkillFiles,
+  syncGitExclude,
+  syncGitIgnoreFile,
   syncGlobal,
   syncProject,
   syncRaycast,
@@ -26,7 +28,13 @@ import {
   getProjectManifestPath,
   resolveProjectDir,
 } from "../paths.js";
-import { badge, icons, sanitizeTerminalText, sectionHeader } from "../ui.js";
+import {
+  badge,
+  icons,
+  isInteractiveTty,
+  sanitizeTerminalText,
+  sectionHeader,
+} from "../ui.js";
 
 export async function runGlobalListCommand(): Promise<void> {
   const config = await loadConfig();
@@ -35,6 +43,9 @@ export async function runGlobalListCommand(): Promise<void> {
   const targets = ["~/.agents/skills"];
   if (config.agents.claude) targets.push("~/.claude/skills");
   if (config.agents.antigravity) targets.push("~/.gemini/config/skills");
+  for (const extra of config.extraTargets?.global ?? []) {
+    targets.push(extra);
+  }
 
   console.log(
     sectionHeader(
@@ -67,6 +78,15 @@ export async function runGlobalAddCommand(
 
   let targets = skillNames;
   if (targets.length === 0) {
+    if (!isInteractiveTty()) {
+      console.error(
+        pc.red(
+          "Provide at least one skill name (`skillctl global add <skill>`) in non-interactive mode.",
+        ),
+      );
+      process.exitCode = 1;
+      return;
+    }
     const candidates = librarySkills.filter((s) => !globalSet.has(s.name));
     if (candidates.length === 0) {
       console.log(pc.yellow("All library skills are already global."));
@@ -125,7 +145,7 @@ export async function runGlobalAddCommand(
     }
 
     let shouldClean = Boolean(options.cleanProjectDuplicates);
-    if (!shouldClean && skillNames.length === 0) {
+    if (!shouldClean && skillNames.length === 0 && isInteractiveTty()) {
       const answer = await p.confirm({
         message: "Remove those duplicate entries from the projects?",
         initialValue: true,
@@ -165,6 +185,11 @@ export async function runGlobalAddCommand(
           await removeManifestIfEmpty(getProjectLocalManifestPath(projectDir));
         }
         await syncProject(projectDir, config);
+        const remaining = await loadMergedProjectManifest(projectDir);
+        if (!remaining.merged) {
+          await syncGitExclude(projectDir, []);
+          await syncGitIgnoreFile(projectDir, []);
+        }
       }
       console.log(pc.green("Cleaned up project duplicates."));
     }
@@ -195,6 +220,15 @@ export async function runGlobalRmCommand(skillNames: string[]): Promise<void> {
   if (targets.length === 0) {
     if (index.global.length === 0) {
       console.log(pc.yellow("No global skills to remove."));
+      return;
+    }
+    if (!isInteractiveTty()) {
+      console.error(
+        pc.red(
+          "Provide at least one skill name (`skillctl global rm <skill>`) in non-interactive mode.",
+        ),
+      );
+      process.exitCode = 1;
       return;
     }
     const chosen = await p.multiselect({

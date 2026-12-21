@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Existing git tag to release (e.g. v0.4.1)"
+        description: "Existing git tag to release (e.g. v0.12.1)"
         required: true
         type: string
 
@@ -26,27 +26,26 @@ jobs:
     steps:
       - name: Resolve release tag
         id: tag
+        shell: bash
         env:
+          EVENT_NAME: ${{ github.event_name }}
           INPUT_TAG: ${{ inputs.tag }}
           REF_NAME: ${{ github.ref_name }}
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
             TAG="$INPUT_TAG"
           else
             TAG="$REF_NAME"
           fi
-          case "$TAG" in
-            v[0-9]*.[0-9]*.[0-9]*) ;;
-            *)
-              echo "::error::Tag '$TAG' must match vX.Y.Z"
-              exit 1
-              ;;
-          esac
-          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Tag must match vX.Y.Z strictly."
+            exit 1
+          fi
+          printf 'tag=%s\n' "$TAG" >> "$GITHUB_OUTPUT"
+          printf 'version=%s\n' "${TAG#v}" >> "$GITHUB_OUTPUT"
 
       - name: Checkout tag
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ steps.tag.outputs.tag }}
 
@@ -60,16 +59,27 @@ jobs:
             exit 1
           fi
 
-      - uses: pnpm/action-setup@v6
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
           cache: pnpm
 
-      - name: Ensure npm >= 11.5.1 for OIDC Trusted Publishing
+      - name: Ensure npm 11.5.1+ for OIDC Trusted Publishing
         run: |
-          npm install -g npm@latest
+          node -e '
+            const { execFileSync } = require("node:child_process");
+            const ver = execFileSync("npm", ["--version"], { encoding: "utf8" }).trim();
+            const [maj = 0, min = 0, pat = 0] = ver.split(".").map(Number);
+            const ok = maj > 11 || (maj === 11 && (min > 5 || (min === 5 && pat >= 1)));
+            if (!ok) {
+              console.log(`Upgrading npm ${ver} -> 11.5.1 for OIDC Trusted Publishing`);
+              execFileSync("npm", ["install", "-g", "npm@11.5.1"], { stdio: "inherit" });
+            } else {
+              console.log(`Bundled npm ${ver} already supports OIDC Trusted Publishing`);
+            }
+          '
           npm --version
 
       - name: Install dependencies
@@ -93,8 +103,12 @@ jobs:
             echo "${PKG_NAME}@${PKG_VERSION} is already published on npm — skipping publish."
             exit 0
           fi
+          # Only configure _authToken when NPM_TOKEN is explicitly provided;
+          # otherwise leave npm unconfigured so OIDC Trusted Publishing works cleanly.
           if [ -n "$NODE_AUTH_TOKEN" ]; then
             npm config set //registry.npmjs.org/:_authToken="$NODE_AUTH_TOKEN"
+          else
+            unset NODE_AUTH_TOKEN
           fi
           npm publish --provenance --access public
 

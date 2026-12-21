@@ -23,6 +23,11 @@ export interface SuggestCommandOptions {
 export async function runSuggestCommand(
   options: SuggestCommandOptions = {},
 ): Promise<void> {
+  if (options.prompt && options.json) {
+    console.error(pc.red("Cannot combine --prompt with --json on `skillctl suggest`."));
+    process.exitCode = 1;
+    return;
+  }
   const projectDir = await resolveProjectDir(options.dir);
   const config = await loadConfig();
   const librarySkills = await listLibrarySkills(
@@ -99,10 +104,10 @@ export async function runSuggestCommand(
     for (const gap of suggestions.stackGaps) {
       const ruleFlags: string[] = [];
       if (gap.matchRule.deps?.length) {
-        ruleFlags.push(`--deps ${gap.matchRule.deps.join(",")}`);
+        ruleFlags.push(`--deps '${gap.matchRule.deps.join(",")}'`);
       }
       if (gap.matchRule.files?.length) {
-        ruleFlags.push(`--files ${gap.matchRule.files.join(",")}`);
+        ruleFlags.push(`--files '${gap.matchRule.files.join(",")}'`);
       }
       console.log(
         `    ${icons.bullet} ${pc.bold(gap.label)} ${pc.dim(`(${gap.matchedSignals.map(sanitizeTerminalText).join(", ")})`)}`,
@@ -119,12 +124,13 @@ export async function runSuggestCommand(
       `\n  ${pc.bold("Always-on docs with sections to extract into skills")}`,
     );
     for (const ext of suggestions.contextExtractions) {
+      const safeHeading = sanitizeTerminalText(ext.heading).replace(/"/g, '\\"');
       console.log(
         `    ${icons.warn} ${pc.yellow(ext.file)} ${pc.dim(`(## ${sanitizeTerminalText(ext.heading)} · ~${ext.sectionTokens} tokens)`)}`,
       );
       console.log(`      ${pc.dim(ext.reason)}`);
       console.log(
-        `      ${icons.arrow} ${pc.cyan(`skillctl new ${ext.suggestedSkillName} --template workflow`)}`,
+        `      ${icons.arrow} ${pc.cyan(`skillctl extract ${ext.file} --section "${safeHeading}" --name ${ext.suggestedSkillName}`)}`,
       );
     }
   }

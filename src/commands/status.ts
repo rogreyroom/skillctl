@@ -4,6 +4,7 @@ import { loadConfig, loadMergedProjectManifest } from "../config.js";
 import {
   discoverProjectUnmanagedSkills,
   estimateTokens,
+  inspectSkillDir,
   listLibrarySkills,
   loadLibraryIndex,
   RECOMMENDED_MAX_GLOBAL_DESC_CHARS,
@@ -11,8 +12,14 @@ import {
   RECOMMENDED_MAX_PROJECT_DESC_CHARS,
   RECOMMENDED_MAX_PROJECT_SKILLS,
 } from "../library.js";
-import { resolveGitInfo } from "../linker.js";
-import { getPrivateLibraryPath, resolveProjectDir } from "../paths.js";
+import { pathExists, resolveGitInfo } from "../linker.js";
+import {
+  getPrivateLibraryPath,
+  getProjectTempSkillsDir,
+  isSafeSkillSegment,
+  resolveProjectDir,
+  resolveSafeChildPath,
+} from "../paths.js";
 import { badge, renderCard } from "../ui.js";
 
 export async function runStatusCommand(options: {
@@ -59,10 +66,18 @@ export async function runStatusCommand(options: {
       combinedDescCharsBySkill.set(name, skillMap.get(name)?.descriptionChars ?? 0);
     }
   }
-  for (const name of Object.keys(existing.local?.skills ?? {})) {
-    if (!combinedDescCharsBySkill.has(name)) {
-      combinedDescCharsBySkill.set(name, skillMap.get(name)?.descriptionChars ?? 0);
+  const projectTempDir = getProjectTempSkillsDir(projectDir);
+  for (const [name, entry] of Object.entries(existing.local?.skills ?? {})) {
+    if (combinedDescCharsBySkill.has(name)) continue;
+    if (entry.temp && isSafeSkillSegment(name)) {
+      const tempDir = resolveSafeChildPath(projectTempDir, name);
+      if (await pathExists(tempDir)) {
+        const tempInfo = await inspectSkillDir(tempDir);
+        combinedDescCharsBySkill.set(name, tempInfo.descriptionChars ?? 0);
+        continue;
+      }
     }
+    combinedDescCharsBySkill.set(name, skillMap.get(name)?.descriptionChars ?? 0);
   }
   for (const u of unmanaged) {
     if (!combinedDescCharsBySkill.has(u.name)) {

@@ -64,9 +64,9 @@ export async function collectLibraryStats(): Promise<LibraryStatsReport> {
       staleTrackedProjectCount++;
       continue;
     }
-    activeTrackedProjectCount++;
     const { merged } = await loadMergedProjectManifest(projectDir);
     if (!merged) continue;
+    activeTrackedProjectCount++;
     for (const skillName of Object.keys(merged.skills)) {
       const set = projectUsage.get(skillName) ?? new Set<string>();
       set.add(projectDir);

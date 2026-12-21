@@ -2312,7 +2312,7 @@
             />
             <span class="search-kbd" aria-hidden="true">/</span>
           </div>
-          <span class="section-kicker tnum" id="cmd-count">28 COMMANDS</span>
+          <span class="section-kicker tnum" id="cmd-count">34 COMMANDS</span>
         </div>
 
         <div class="cmd-cats" id="cmd-cats" role="group" aria-label="Filter commands by category">
@@ -2338,7 +2338,7 @@
       <section id="security" class="section">
         <div class="section-head">
           <h2>Security &amp; audit transparency</h2>
-          <span class="section-kicker">05 // 23 static rules · 100% local</span>
+          <span class="section-kicker">05 // 25 static rules · 100% local</span>
         </div>
         <p class="section-lede">
           Agent Skills are executable instructions — an AI coding agent reads <code>SKILL.md</code> and
@@ -2355,8 +2355,8 @@
           </div>
           <div class="dl-stat">
             <div class="dl-stat-label">Audit rules</div>
-            <div class="dl-stat-val" id="sec-total-rules">23</div>
-            <div class="dl-stat-sub">12 CRITICAL · 9 WARN · 2 INFO</div>
+            <div class="dl-stat-val" id="sec-total-rules">25</div>
+            <div class="dl-stat-sub">12 CRITICAL · 11 WARN · 2 INFO</div>
           </div>
           <div class="dl-stat">
             <div class="dl-stat-label">Automatic gates</div>
@@ -2455,13 +2455,13 @@
             />
             <span class="search-kbd" aria-hidden="true">/</span>
           </div>
-          <span class="section-kicker tnum" id="sec-rule-count">23 RULES</span>
+          <span class="section-kicker tnum" id="sec-rule-count">25 RULES</span>
         </div>
 
         <div class="cmd-cats" id="sec-sev-filters" role="group" aria-label="Filter audit rules by severity">
-          <button class="seg-btn" type="button" data-sev="all" aria-pressed="true">All rules (23)</button>
+          <button class="seg-btn" type="button" data-sev="all" aria-pressed="true">All rules (25)</button>
           <button class="seg-btn" type="button" data-sev="critical" aria-pressed="false">Critical (12)</button>
-          <button class="seg-btn" type="button" data-sev="warn" aria-pressed="false">Warn (9)</button>
+          <button class="seg-btn" type="button" data-sev="warn" aria-pressed="false">Warn (11)</button>
           <button class="seg-btn" type="button" data-sev="info" aria-pressed="false">Info (2)</button>
         </div>
 
@@ -2816,7 +2816,7 @@
   <span class="tok-ok">FIXED</span>  <span class="tok-muted">[global]</span>   Legacy copy in ~/.cursor/skills/
   <span class="tok-ok">FIXED</span>  <span class="tok-muted">[project]</span>  Synced drifted copy hash
   <span class="tok-ok">FIXED</span>  <span class="tok-muted">[raycast]</span>  Removed global duplicate
-  <span class="tok-ok">CHECK</span>  <span class="tok-muted">[budget]</span>   1,420 / 4,000 combined tokens
+  <span class="tok-ok">CHECK</span>  <span class="tok-muted">[budget]</span>   1,420 / 2,000 combined tokens
 
   <span class="tok-ok">✓ Doctor finished: 3 fixed, 0 remaining.</span>`
       },
@@ -3113,7 +3113,7 @@
         steps: [
           {
             cmd: "skillctl audit --project --ci",
-            note: "Scans on-disk repo skills and exits non-zero on critical findings. Never trusts library auditIgnore on drifted copies."
+            note: "Scans on-disk repo skills and exits non-zero on warnings as well as critical findings. Never trusts library auditIgnore on drifted copies."
           },
           {
             cmd: "skillctl audit deploy-helper --ignore dynamic-shell-command",
@@ -3135,8 +3135,8 @@ jobs:
   skills:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
       - run: npx @rogreyroom/skillctl audit --project --ci
@@ -3147,8 +3147,8 @@ jobs:
   <span class="tok-key">skills:</span>
     <span class="tok-key">runs-on:</span> ubuntu-latest
     <span class="tok-key">steps:</span>
-      - <span class="tok-key">uses:</span> actions/checkout@v4
-      - <span class="tok-key">uses:</span> actions/setup-node@v4
+      - <span class="tok-key">uses:</span> actions/checkout@v7
+      - <span class="tok-key">uses:</span> actions/setup-node@v7
         <span class="tok-key">with:</span>
           <span class="tok-key">node-version:</span> 22
       - <span class="tok-key">run:</span> <span class="tok-accent">npx @rogreyroom/skillctl audit --project --ci</span>
@@ -3245,7 +3245,7 @@ skillctl sync`,
 
 <span class="tok-muted"># Installed git hooks stay fenced inside .git/hooks/post-checkout:</span>
 <span class="tok-key"># &gt;&gt;&gt; skillctl hook &gt;&gt;&gt;</span>
-command -v skillctl &gt;/dev/null 2&gt;&amp;1 &amp;&amp; skillctl sync --quiet || true
+command -v skillctl &gt;/dev/null 2&gt;&amp;1 &amp;&amp; skillctl sync &gt;/dev/null 2&gt;&amp;1 || true
 <span class="tok-key"># &lt;&lt;&lt; skillctl hook &lt;&lt;&lt;</span>`
       },
       {
@@ -3417,7 +3417,7 @@ jobs:
   skills:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: rogreyroom/skillctl@main
         with:
           doctor: "true"
@@ -3429,7 +3429,7 @@ jobs:
   <span class="tok-key">skills:</span>
     <span class="tok-key">runs-on:</span> ubuntu-latest
     <span class="tok-key">steps:</span>
-      - <span class="tok-key">uses:</span> actions/checkout@v4
+      - <span class="tok-key">uses:</span> actions/checkout@v7
       - <span class="tok-key">uses:</span> <span class="tok-accent">rogreyroom/skillctl@main</span>
         <span class="tok-key">with:</span>
           <span class="tok-key">doctor:</span> <span class="tok-ok">"true"</span>
@@ -4105,7 +4105,7 @@ jobs:
       },
       {
         base: "skillctl init",
-        args: [],
+        args: ["--copy", "--link", "--claude", "--yes"],
         copy: "skillctl init",
         cat: "project",
         desc: "Scan project and monorepo workspaces (<code>pnpm-workspace.yaml</code>, <code>workspaces</code>), capture unmanaged local skills, suggest stack matches, and sync personal, shared, or mixed manifests.",
@@ -4138,7 +4138,7 @@ jobs:
       },
       {
         base: "skillctl sync",
-        args: ["--all", "--install-missing", "--strict", "--from-packages", "--gitignore"],
+        args: ["--all", "--install-missing", "--strict", "--from-packages", "--force", "--gitignore"],
         copy: "skillctl sync",
         cat: "project",
         desc: "Rebuild symlinks and copies from any subdirectory, auto-install missing public skills at locked commits with <code>--strict</code> hash verification, link <code>node_modules</code> bundled skills, and update git ignores.",
@@ -4161,7 +4161,7 @@ jobs:
       },
       {
         base: "skillctl diff / promote",
-        args: ["[skill]", "--yes"],
+        args: ["[skill]", "--yes", "--allow-unsafe", "--dir <path>"],
         copy: "skillctl diff",
         cat: "project",
         desc: "Compare copied (<code>--copy</code>) project skills against your central library and push verified improvements back up to dotfiles (interactive picker in TTY when multiple skills drifted).",
@@ -4228,7 +4228,7 @@ jobs:
       },
       {
         base: "skillctl stats / unused",
-        args: ["--unused", "--json"],
+        args: ["--json"],
         copy: "skillctl stats",
         cat: "library",
         desc: "Show library usage analytics across tracked projects, surface unused skills, and recommend global promote or demote actions.",
@@ -4361,25 +4361,25 @@ jobs:
         desc: "Manage private or licensed skills stored in git-ignored <code>~/dotfiles/private-skills/</code> (symlink-only; never copied into repos or exported).",
         examples: [
           { cmd: "skillctl private list", note: "List all private/licensed skills" },
-          { cmd: "skillctl private add ./local-pack", note: "Move a local skill into private-skills/" }
+          { cmd: "skillctl private add paid-ui-skill", note: "Move an existing library skill into private-skills/" }
         ]
       },
       {
         base: "skillctl audit",
-        args: ["[skills...]", "-p", "--ignore", "--unignore", "--no-allowlist", "--verbose", "--ci", "--json"],
+        args: ["[skills...]", "-p", "--ignore", "--unignore", "--no-allowlist", "--verbose", "--strict|--ci", "--json"],
         copy: "skillctl audit --project --ci",
         cat: "security",
         desc: "Scan library or project skills for prompt injection, hidden Unicode (Bidi/Tag smuggling), credential exfiltration, hardcoded secrets, and unsafe shell patterns, with per-skill <code>auditIgnore</code> allowlists.",
         examples: [
           { cmd: "skillctl audit", note: "Scan your entire central library" },
-          { cmd: "skillctl audit --project --ci", note: "Fail CI on critical issues in repo skills" },
+          { cmd: "skillctl audit --project --ci", note: "Fail CI on warnings as well as critical issues in repo skills" },
           { cmd: "skillctl audit --ignore", note: "Interactively allowlist verified false positives" },
           { cmd: "skillctl audit --no-allowlist --verbose", note: "Full raw scan including suppressed and INFO items" }
         ]
       },
       {
         base: "skillctl eval",
-        args: ["[skills...]", "init [skill]", "--agent claude|codex", "--timeout <seconds>", "--strict", "--json"],
+        args: ["[skills...]", "init [skill]", "--agent claude|codex", "--timeout <seconds>", "--strict|--ci", "--json"],
         copy: "skillctl eval",
         cat: "security",
         desc: "Validate <code>evals.yaml</code> harnesses, score trigger heuristics offline, and optionally run live task assertions via your local authenticated <code>claude</code> or <code>codex</code> CLI in an isolated temp workspace.",
@@ -4697,7 +4697,7 @@ jobs:
         sev: "critical",
         desc: "Hardcoded PEM private keys (<code>BEGIN ... PRIVATE KEY</code>) or live API tokens (<code>sk-...</code>, <code>ghp_...</code>, <code>AKIA...</code>, etc.) embedded inside skill files."
       },
-      // WARN (9)
+      // WARN (11)
       {
         code: "potential-credential-exfiltration",
         sev: "warn",
@@ -4742,6 +4742,16 @@ jobs:
         code: "scan-file-limit-exceeded",
         sev: "warn",
         desc: "Skill directory exceeded the 200-file scan cap (<code>SKILL.md</code> and <code>scripts/</code> are always prioritized first)."
+      },
+      {
+        code: "scan-depth-limit-exceeded",
+        sev: "warn",
+        desc: "Skill directory exceeded the 6-level directory recursion cap; deeper files were not scanned."
+      },
+      {
+        code: "scan-root-unreadable",
+        sev: "warn",
+        desc: "Skill root directory was missing or unreadable and could not be statically audited."
       },
       // INFO (2)
       {
@@ -4930,7 +4940,18 @@ jobs:
           })
         );
 
-        const merged = results.flat().sort((a, b) => a.day.localeCompare(b.day));
+        const merged = results
+          .flat()
+          .filter(
+            (d) =>
+              d &&
+              typeof d.day === "string" &&
+              /^\d{4}-\d{2}-\d{2}$/.test(d.day) &&
+              typeof d.downloads === "number" &&
+              Number.isFinite(d.downloads) &&
+              d.downloads >= 0
+          )
+          .sort((a, b) => a.day.localeCompare(b.day));
         const firstNonZero = merged.findIndex((d) => d.downloads > 0);
         const trimmed = firstNonZero >= 0 ? merged.slice(firstNonZero) : merged;
 

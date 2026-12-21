@@ -11,6 +11,7 @@
       "description": "Skills always linked globally into ~/.agents/skills (and optional Claude/Antigravity global targets).",
       "items": {
         "type": "string",
+        "maxLength": 64,
         "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
       },
       "uniqueItems": true
@@ -18,10 +19,15 @@
     "groups": {
       "type": "object",
       "description": "Named skill bundles referenced with @group syntax (e.g. `skillctl add @nuxt`).",
+      "propertyNames": {
+        "maxLength": 64,
+        "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+      },
       "additionalProperties": {
         "type": "array",
         "items": {
           "type": "string",
+          "maxLength": 64,
           "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
         },
         "uniqueItems": true
@@ -30,6 +36,10 @@
     "skills": {
       "type": "object",
       "description": "Per-skill matching rules, default install mode, and upstream install sources.",
+      "propertyNames": {
+        "maxLength": 64,
+        "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+      },
       "additionalProperties": false,
       "patternProperties": {
         "^[a-z0-9]+(?:-[a-z0-9]+)*$": {
@@ -119,7 +129,9 @@
                   "large-file-truncated",
                   "nul-byte-in-text-file",
                   "binary-in-scripts",
-                  "scan-file-limit-exceeded"
+                  "scan-file-limit-exceeded",
+                  "scan-depth-limit-exceeded",
+                  "scan-root-unreadable"
                 ]
               }
             }

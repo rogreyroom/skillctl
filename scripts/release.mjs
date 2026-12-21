@@ -14,8 +14,24 @@ function run(cmd, args, opts = {}) {
   });
 }
 
+function compareSemverCore(a, b) {
+  const pa = a.split(".").map(Number);
+  const pb = b.split(".").map(Number);
+  for (let i = 0; i < 3; i++) {
+    if (pa[i] !== pb[i]) return pa[i] - pb[i];
+  }
+  return 0;
+}
+
 function bumpVersion(current, bump) {
-  if (/^\d+\.\d+\.\d+$/.test(bump)) return bump;
+  if (/^\d+\.\d+\.\d+$/.test(bump)) {
+    if (compareSemverCore(bump, current) <= 0) {
+      throw new Error(
+        `Target version "${bump}" must be strictly greater than current version "${current}".`,
+      );
+    }
+    return bump;
+  }
   const parts = current.split(".").map(Number);
   if (parts.length !== 3 || parts.some(Number.isNaN)) {
     throw new Error(`Invalid current version: ${current}`);
@@ -66,6 +82,21 @@ function main() {
     process.exit(1);
   }
 
+  const changelogPath = path.join(rootDir, "CHANGELOG.md");
+  if (fs.existsSync(changelogPath)) {
+    const changelog = fs.readFileSync(changelogPath, "utf8");
+    const escapedNext = nextVersion.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const hasSection = new RegExp(`(?:^|\\n)## \\[${escapedNext}\\]`).test(
+      changelog,
+    );
+    if (!hasSection) {
+      console.error(
+        `Error: CHANGELOG.md is missing a "## [${nextVersion}]" section. Add release notes before tagging.`,
+      );
+      process.exit(1);
+    }
+  }
+
   // 2. Verify local npm auth only when --local-npm is explicitly requested
   if (localNpm) {
     try {
@@ -96,18 +127,29 @@ function main() {
   pkg.version = nextVersion;
   fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + "\n", "utf8");
 
+  const filesToStage = ["package.json"];
   const docsPath = path.join(rootDir, "docs", "index.html");
   if (fs.existsSync(docsPath)) {
-    let docsSrc = fs.readFileSync(docsPath, "utf8");
-    docsSrc = docsSrc.replaceAll(`v${currentVersion}`, `v${nextVersion}`);
-    fs.writeFileSync(docsPath, docsSrc, "utf8");
+    const docsSrc = fs.readFileSync(docsPath, "utf8");
+    const escapedCur = currentVersion.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const versionBadgeRe = new RegExp(`\\bv${escapedCur}\\b`, "g");
+    const matches = docsSrc.match(versionBadgeRe) ?? [];
+    if (matches.length === 0) {
+      console.warn(
+        `Warning: did not find "v${currentVersion}" in docs/index.html to update.`,
+      );
+    } else {
+      const updatedDocs = docsSrc.replace(versionBadgeRe, `v${nextVersion}`);
+      fs.writeFileSync(docsPath, updatedDocs, "utf8");
+      filesToStage.push("docs/index.html");
+    }
   }
 
   // 5. Rebuild dist/
   run("pnpm", ["build"]);
 
   // 6. Commit, tag, push (tag push triggers .github/workflows/release.yml)
-  run("git", ["add", "package.json", "docs/index.html"]);
+  run("git", ["add", ...filesToStage]);
   run("git", ["commit", "-m", `chore: release v${nextVersion}`]);
   run("git", ["tag", "-a", `v${nextVersion}`, "-m", `v${nextVersion}`]);
   run("git", ["push", "origin", "main", "--tags"]);

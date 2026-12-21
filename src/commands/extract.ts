@@ -5,7 +5,7 @@ import * as p from "@clack/prompts";
 import pc from "picocolors";
 import YAML from "yaml";
 import { auditSkillDir, extractBlockedReasons } from "../audit.js";
-import { loadConfig } from "../config.js";
+import { loadConfig, loadMergedProjectManifest } from "../config.js";
 import {
   ensureLibraryScaffold,
   estimateTokens,
@@ -17,10 +17,19 @@ import {
 import { pathExists } from "../linker.js";
 import {
   getLibrarySkillsDir,
+  getPrivateLibraryPath,
+  isPathInside,
+  pathsEqual,
   resolveProjectDir,
   resolveSafeChildPath,
 } from "../paths.js";
-import { badge, icons, sanitizeTerminalText, sectionHeader } from "../ui.js";
+import {
+  badge,
+  icons,
+  isInteractiveTty,
+  sanitizeTerminalText,
+  sectionHeader,
+} from "../ui.js";
 import { runProjectAddCommand } from "./project.js";
 
 export interface ParsedMarkdownSection {
@@ -50,10 +59,37 @@ export function parseMarkdownSections(content: string): ParsedMarkdownSection[] 
   const lines = content.split(/\r?\n/);
   const headers: Array<{ heading: string; level: number; lineIdx: number }> = [];
   let inFence: { char: "`" | "~"; len: number } | null = null;
+  let inHtmlComment = false;
 
-  for (let i = 0; i < lines.length; i++) {
+  // Skip leading YAML frontmatter (`---` ... `---` / `...`) only if it contains a YAML key
+  let startIdx = 0;
+  if (lines[0]?.replace(/^\uFEFF/, "").trim() === "---") {
+    let hasYamlKey = false;
+    for (let j = 1; j < lines.length; j++) {
+      const trimmed = lines[j]!.trim();
+      if (trimmed === "---" || trimmed === "...") {
+        if (hasYamlKey) {
+          startIdx = j + 1;
+        }
+        break;
+      }
+      if (/^[A-Za-z0-9_-]+\s*:/.test(trimmed)) {
+        hasYamlKey = true;
+      }
+    }
+  }
+
+  for (let i = startIdx; i < lines.length; i++) {
     const line = lines[i]!;
     if (!inFence) {
+      if (inHtmlComment) {
+        if (line.includes("-->")) inHtmlComment = false;
+        continue;
+      }
+      if (line.trimStart().startsWith("<!--")) {
+        if (!line.includes("-->")) inHtmlComment = true;
+        continue;
+      }
       const openMatch = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
       if (openMatch) {
         const marker = openMatch[1]!;
@@ -68,11 +104,14 @@ export function parseMarkdownSections(content: string): ParsedMarkdownSection[] 
       // Track all H1..H6 headings so higher-level headings (e.g. H1) properly terminate H2/H3 sections
       const match = line.match(/^(#{1,6})\s+(.+)$/);
       if (match) {
-        headers.push({
-          level: match[1]!.length,
-          heading: match[2]!.replace(/\s+#+$/, "").trim(),
-          lineIdx: i,
-        });
+        const heading = match[2]!.replace(/\s+#+\s*$/, "").trim();
+        if (heading) {
+          headers.push({
+            level: match[1]!.length,
+            heading,
+            lineIdx: i,
+          });
+        }
       }
     } else {
       const closeRe = new RegExp(
@@ -123,6 +162,11 @@ export async function runExtractCommand(
   fileArg: string,
   options: ExtractCommandOptions = {},
 ): Promise<void> {
+  if (options.link && options.copy) {
+    console.error(pc.red("Cannot combine --link with --copy on `skillctl extract`."));
+    process.exitCode = 1;
+    return;
+  }
   const projectDir = await resolveProjectDir(options.dir);
   const resolvedProjectDir = path.resolve(projectDir);
   const targetFile = path.isAbsolute(fileArg)
@@ -132,8 +176,8 @@ export async function runExtractCommand(
   // Prevent accidentally reading/overwriting outside the project via traversal or symlinks
   if (!path.isAbsolute(fileArg)) {
     if (
-      targetFile !== resolvedProjectDir &&
-      !targetFile.startsWith(resolvedProjectDir + path.sep)
+      !pathsEqual(targetFile, resolvedProjectDir) &&
+      !isPathInside(targetFile, resolvedProjectDir)
     ) {
       console.error(
         pc.red(`Refusing to extract from path outside project: "${sanitizeTerminalText(fileArg)}".`),
@@ -147,8 +191,8 @@ export async function runExtractCommand(
         fs.realpath(targetFile),
       ]);
       if (
-        realTarget !== realProject &&
-        !realTarget.startsWith(realProject + path.sep)
+        !pathsEqual(realTarget, realProject) &&
+        !isPathInside(realTarget, realProject)
       ) {
         console.error(
           pc.red(
@@ -215,7 +259,7 @@ export async function runExtractCommand(
       process.exitCode = 1;
       return;
     }
-  } else if (!options.json && process.stdout.isTTY && process.stdin.isTTY) {
+  } else if (!options.json && isInteractiveTty()) {
     const selected = await p.select({
       message: `Select a section from ${sanitizeTerminalText(path.basename(targetFile))} to extract into a skill:`,
       options: sections.map((s, idx) => ({
@@ -261,12 +305,25 @@ export async function runExtractCommand(
     getLibrarySkillsDir(config.libraryPath),
     skillName,
   );
+  const privateSkillDir = resolveSafeChildPath(
+    getPrivateLibraryPath(config),
+    skillName,
+  );
   const skillMdPath = path.join(skillDir, "SKILL.md");
 
   if (!options.dryRun && !options.overwrite && (await pathExists(skillDir))) {
     console.error(
       pc.red(
         `Skill "${skillName}" already exists in library (${skillDir}). Pass --overwrite or a different --name.`,
+      ),
+    );
+    process.exitCode = 1;
+    return;
+  }
+  if (!options.dryRun && (await pathExists(privateSkillDir))) {
+    console.error(
+      pc.red(
+        `Skill "${skillName}" already exists in private-skills/ (${privateSkillDir}) and would shadow the extracted skill. Pass a different --name.`,
       ),
     );
     process.exitCode = 1;
@@ -321,7 +378,24 @@ export async function runExtractCommand(
     }
 
     await ensureLibraryScaffold(config.libraryPath);
+    // Guard against following symlinks on --overwrite
+    try {
+      const dirStat = await fs.lstat(skillDir);
+      if (dirStat.isSymbolicLink()) {
+        await fs.unlink(skillDir);
+      }
+    } catch {
+      // does not exist
+    }
     await fs.mkdir(skillDir, { recursive: true });
+    try {
+      const mdStat = await fs.lstat(skillMdPath);
+      if (mdStat.isSymbolicLink()) {
+        await fs.unlink(skillMdPath);
+      }
+    } catch {
+      // does not exist
+    }
     await fs.writeFile(skillMdPath, skillMdContent, "utf8");
 
     const index = await loadLibraryIndex(config.libraryPath);
@@ -341,6 +415,17 @@ export async function runExtractCommand(
     }
   }
 
+  let attachedMode: "copy" | "link" | null = null;
+  if (!options.dryRun && (options.link || options.copy)) {
+    const afterAdd = await loadMergedProjectManifest(projectDir);
+    const addedEntry = afterAdd.merged?.skills[skillName];
+    if (addedEntry) {
+      attachedMode = addedEntry.mode;
+    }
+  } else if (options.dryRun && (options.link || options.copy)) {
+    attachedMode = options.copy ? "copy" : "link";
+  }
+
   if (options.json) {
     console.log(
       JSON.stringify(
@@ -352,11 +437,7 @@ export async function runExtractCommand(
           skill: skillName,
           skillMdPath,
           replacedInSource: Boolean(options.replace && !options.dryRun),
-          attachedToProject: options.copy
-            ? "copy"
-            : options.link
-              ? "link"
-              : null,
+          attachedToProject: attachedMode,
         },
         null,
         2,

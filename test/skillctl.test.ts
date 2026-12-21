@@ -140,6 +140,7 @@ describe("skillctl core", () => {
   });
 
   afterEach(async () => {
+    process.exitCode = 0;
     if (prevHome === undefined) delete process.env.SKILLCTL_HOME;
     else process.env.SKILLCTL_HOME = prevHome;
     if (prevConfigDir === undefined) delete process.env.SKILLCTL_CONFIG_DIR;
@@ -522,7 +523,7 @@ describe("skillctl core", () => {
     await saveConfig(config);
     await saveLibraryIndex(libraryPath, { global: [], skills: {} });
 
-    // Simulate legacy copy in ~/.cursor/skills and unmanaged copy in ~/.agents/skills
+    // Simulate diverged copies in ~/.cursor/skills and ~/.agents/skills (must NOT be auto-deleted)
     const legacyCursor = path.join(getGlobalCursorSkillsDir(), "nuxt-code-review");
     await fs.mkdir(legacyCursor, { recursive: true });
     await fs.writeFile(path.join(legacyCursor, "SKILL.md"), "old", "utf8");
@@ -530,6 +531,29 @@ describe("skillctl core", () => {
     const legacyAgents = path.join(getGlobalAgentsSkillsDir(), "vitest");
     await fs.mkdir(legacyAgents, { recursive: true });
     await fs.writeFile(path.join(legacyAgents, "SKILL.md"), "old", "utf8");
+
+    const divergedIssues = await runDoctor(config);
+    const divergedCursor = divergedIssues.find((i) => i.code === "legacy-cursor-duplicate");
+    const divergedAgents = divergedIssues.find((i) => i.code === "legacy-global-copy");
+    expect(divergedCursor?.fixable).toBe(false);
+    expect(divergedAgents?.fixable).toBe(false);
+    for (const issue of divergedIssues) {
+      if (issue.fixable && issue.fix) await issue.fix();
+    }
+    expect(await fs.readFile(path.join(legacyCursor, "SKILL.md"), "utf8")).toBe("old");
+    expect(await fs.readFile(path.join(legacyAgents, "SKILL.md"), "utf8")).toBe("old");
+
+    // Identical copies matching the central library are fixable and safely removed
+    const libCursorMd = await fs.readFile(
+      path.join(libraryPath, "skills", "nuxt-code-review", "SKILL.md"),
+      "utf8",
+    );
+    const libAgentsMd = await fs.readFile(
+      path.join(libraryPath, "skills", "vitest", "SKILL.md"),
+      "utf8",
+    );
+    await fs.writeFile(path.join(legacyCursor, "SKILL.md"), libCursorMd, "utf8");
+    await fs.writeFile(path.join(legacyAgents, "SKILL.md"), libAgentsMd, "utf8");
 
     const issues = await runDoctor(config);
     const codes = issues.map((i) => i.code);
@@ -1451,6 +1475,7 @@ describe("skillctl core", () => {
     const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
       await runProjectAddCommand(["aiforui-motion"], { copy: true, dir: projectDir });
+      expect(process.exitCode).toBe(1);
     } finally {
       errSpy.mockRestore();
       process.exitCode = 0;

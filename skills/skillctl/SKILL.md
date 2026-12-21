@@ -55,18 +55,19 @@ skillctl sync
 skillctl sync --install-missing [--strict]  # restore locked commit SHAs & verify lock hashes
 skillctl sync --from-packages               # link skills bundled in node_modules
 skillctl sync --all
+skillctl sync --force                       # overwrite locally modified copied skills
 skillctl prune [--dry-run] [--json]         # remove deleted repos from trackedProjects
 
 # Compare and push local edits in --copy skills back to the central library
 skillctl diff [skill]
-skillctl promote [skill] [--yes]
+skillctl promote [skill] [--yes] [--allow-unsafe]
 
 # Health, quality lints, budgets, AGENTS/CLAUDE drift, evals.yaml & trigger collisions
 skillctl doctor --json
 skillctl doctor --all --fix          # audit & repair across all tracked projects
-skillctl doctor --strict --json      # CI mode: fail on warnings, copy drift, or hash mismatch
+skillctl doctor --strict|--ci --json # CI mode: fail on warnings, copy drift, or hash mismatch
 
-# Local static security scan (23 rules, 100% offline; prints matched snippets on BLOCKED)
+# Local static security scan (25 rules, 100% offline; prints matched snippets on BLOCKED)
 skillctl audit --json
 skillctl audit --project --ci
 skillctl audit --ignore              # interactively add exact rule codes to index.yaml auditIgnore
@@ -105,7 +106,7 @@ skillctl unpin [skill...] [--json]
 
 # Skill evaluation harness (evals.yaml)
 skillctl eval init [skill] [--overwrite] [--json]
-skillctl eval [skills...] [--strict] [--json]
+skillctl eval [skills...] [--strict|--ci] [--json]
 skillctl eval <skill> --agent <claude|codex> [--timeout <seconds>]
 
 # Automation hooks, Raycast bridge (macOS), TUI dashboard, and self-upgrade

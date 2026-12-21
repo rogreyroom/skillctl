@@ -2,13 +2,18 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import * as p from "@clack/prompts";
 import pc from "picocolors";
+import { auditSkillDir } from "../audit.js";
 import {
   configExists,
   loadConfig,
   normalizeProjectTargetPath,
   saveConfig,
 } from "../config.js";
-import { ensureLibraryScaffold, loadLibraryIndex } from "../library.js";
+import {
+  ensureLibraryScaffold,
+  importSkillDirToLibrary,
+  loadLibraryIndex,
+} from "../library.js";
 import { pathExists, syncGlobal } from "../linker.js";
 import { getBundledSkillsDir, runInstallCommand } from "./install.js";
 import {
@@ -18,7 +23,10 @@ import {
   getGlobalClaudeSkillsDir,
   getHomeDir,
   getLibrarySkillsDir,
+  getPrivateLibraryPath,
+  isSafeSkillSegment,
 } from "../paths.js";
+import { isInteractiveTty, sanitizeTerminalText } from "../ui.js";
 import type { AppConfig, ExtraTargetsConfig } from "../types.js";
 
 export interface SetupOptions {
@@ -114,6 +122,8 @@ function mergeExtraTargets(
 async function findMigratableSkills(
   sourceDir: string,
   librarySkillsDir: string,
+  privateLibraryDir: string,
+  privateIndexNames: Set<string>,
 ): Promise<Array<{ name: string; path: string }>> {
   const found: Array<{ name: string; path: string }> = [];
   let entries;
@@ -127,19 +137,19 @@ async function findMigratableSkills(
 
   for (const entry of entries) {
     if (entry.name.startsWith(".")) continue;
+    if (privateIndexNames.has(entry.name)) continue;
     const fullPath = path.join(sourceDir, entry.name);
     const destPath = path.join(librarySkillsDir, entry.name);
+    const privPath = path.join(privateLibraryDir, entry.name);
     try {
       const lstat = await fs.lstat(fullPath);
       if (lstat.isSymbolicLink()) continue;
       if (!lstat.isDirectory()) continue;
       await fs.access(path.join(fullPath, "SKILL.md"));
-      try {
-        await fs.access(destPath);
-        // Already exists in library
-      } catch {
-        found.push({ name: entry.name, path: fullPath });
+      if ((await pathExists(destPath)) || (await pathExists(privPath))) {
+        continue;
       }
+      found.push({ name: entry.name, path: fullPath });
     } catch {
       continue;
     }
@@ -188,6 +198,16 @@ export async function runSetupCommand(options: SetupOptions): Promise<void> {
       await syncGlobal(config, index);
     }
     console.log(pc.green(`Configured skillctl library at ${libraryPath}`));
+    return;
+  }
+
+  if (!options.yes && !isInteractiveTty()) {
+    console.error(
+      pc.red(
+        "Interactive `skillctl setup` requires a TTY. Pass `--yes` in non-interactive environments.",
+      ),
+    );
+    process.exitCode = 1;
     return;
   }
 
@@ -321,13 +341,24 @@ export async function runSetupCommand(options: SetupOptions): Promise<void> {
   await saveConfig(config);
 
   const librarySkillsDir = getLibrarySkillsDir(libraryPath);
+  const privateLibraryDir = getPrivateLibraryPath(config);
+  const libIndex = await loadLibraryIndex(libraryPath);
+  const privateIndexNames = new Set(
+    Object.entries(libIndex.skills)
+      .filter(([, meta]) => meta.private)
+      .map(([name]) => name),
+  );
   const agentsCandidates = await findMigratableSkills(
     getGlobalAgentsSkillsDir(),
     librarySkillsDir,
+    privateLibraryDir,
+    privateIndexNames,
   );
   const claudeCandidates = await findMigratableSkills(
     getGlobalClaudeSkillsDir(),
     librarySkillsDir,
+    privateLibraryDir,
+    privateIndexNames,
   );
   const allCandidates = [...agentsCandidates];
   for (const c of claudeCandidates) {
@@ -342,13 +373,24 @@ export async function runSetupCommand(options: SetupOptions): Promise<void> {
       initialValue: true,
     });
     if (!p.isCancel(shouldMigrate) && shouldMigrate) {
+      let importedCount = 0;
       for (const item of allCandidates) {
-        const dest = path.join(librarySkillsDir, item.name);
-        await fs.cp(item.path, dest, { recursive: true });
+        if (!isSafeSkillSegment(item.name)) continue;
+        const audit = await auditSkillDir(item.path, item.name);
+        if (audit.criticalCount > 0) {
+          p.log.warn(
+            `Skipped importing "${sanitizeTerminalText(item.name)}" — security audit found ${audit.criticalCount} critical issue(s). Run \`skillctl migrate --allow-unsafe\` if you trust it.`,
+          );
+          continue;
+        }
+        await importSkillDirToLibrary(item.path, libraryPath, item.name);
+        importedCount++;
       }
-      p.log.success(
-        `Imported ${allCandidates.length} skill(s) into ${librarySkillsDir}`,
-      );
+      if (importedCount > 0) {
+        p.log.success(
+          `Imported ${importedCount} skill(s) into ${librarySkillsDir}`,
+        );
+      }
     }
   }
 

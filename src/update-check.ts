@@ -14,17 +14,42 @@ interface UpdateCache {
 }
 
 export function compareSemver(a: string, b: string): number {
-  const parse = (v: string) =>
-    v
-      .replace(/^v/, "")
-      .split("-")[0]
-      .split(".")
-      .map((n) => Number.parseInt(n, 10) || 0);
+  const parse = (v: string) => {
+    const clean = v.replace(/^v/, "").split("+")[0] ?? "";
+    const dashIdx = clean.indexOf("-");
+    const coreStr = dashIdx === -1 ? clean : clean.slice(0, dashIdx);
+    const preStr = dashIdx === -1 ? "" : clean.slice(dashIdx + 1);
+    const core = coreStr.split(".").map((n) => Number.parseInt(n, 10) || 0);
+    const pre = preStr ? preStr.split(".") : [];
+    return { core, pre };
+  };
   const pa = parse(a);
   const pb = parse(b);
   for (let i = 0; i < 3; i++) {
-    const diff = (pa[i] ?? 0) - (pb[i] ?? 0);
+    const diff = (pa.core[i] ?? 0) - (pb.core[i] ?? 0);
     if (diff !== 0) return diff;
+  }
+  // Stable release > prerelease (semver 2.0.0 §11.3)
+  if (pa.pre.length === 0 && pb.pre.length === 0) return 0;
+  if (pa.pre.length === 0) return 1;
+  if (pb.pre.length === 0) return -1;
+  const len = Math.max(pa.pre.length, pb.pre.length);
+  for (let i = 0; i < len; i++) {
+    const ia = pa.pre[i];
+    const ib = pb.pre[i];
+    if (ia === undefined) return -1;
+    if (ib === undefined) return 1;
+    const na = /^\d+$/.test(ia) ? Number.parseInt(ia, 10) : null;
+    const nb = /^\d+$/.test(ib) ? Number.parseInt(ib, 10) : null;
+    if (na !== null && nb !== null) {
+      if (na !== nb) return na - nb;
+    } else if (na !== null) {
+      return -1;
+    } else if (nb !== null) {
+      return 1;
+    } else if (ia !== ib) {
+      return ia < ib ? -1 : 1;
+    }
   }
   return 0;
 }
@@ -43,6 +68,9 @@ export function shouldCheckForUpdates(
     args.includes("--json") ||
     args.includes("--version") ||
     args.includes("-V") ||
+    args.includes("--help") ||
+    args.includes("-h") ||
+    args[0] === "help" ||
     args[0] === "completion" ||
     args[0] === "__complete" ||
     args[0] === "upgrade"
@@ -93,13 +121,25 @@ export function writeUpdateCache(
 export async function fetchLatestVersion(
   pkgName: string = PKG_NAME,
   fetchFn: typeof fetch = globalThis.fetch,
+  externalSignal?: AbortSignal,
 ): Promise<string | null> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+  timeout.unref?.();
+  const onExternalAbort = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      clearTimeout(timeout);
+      return null;
+    }
+    externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+  }
   try {
     const res = await fetchFn(
       `https://registry.npmjs.org/${encodeURIComponent(pkgName).replace("%2F", "/")}/latest`,
       {
         headers: { accept: "application/vnd.npm.install-v1+json" },
-        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+        signal: controller.signal,
       },
     );
     if (!res.ok) return null;
@@ -107,6 +147,9 @@ export async function fetchLatestVersion(
     return typeof data.version === "string" ? data.version : null;
   } catch {
     return null;
+  } finally {
+    clearTimeout(timeout);
+    externalSignal?.removeEventListener("abort", onExternalAbort);
   }
 }
 
@@ -141,9 +184,11 @@ export function startUpdateCheck(options?: {
   let latestKnown = cached?.latest ?? null;
 
   const isStale = !cached || now - cached.checkedAt >= CHECK_INTERVAL_MS;
+  const abortController = isStale ? new AbortController() : null;
   const refreshPromise: Promise<void> | null = isStale
-    ? fetchLatestVersion(pkgName, fetchFn)
+    ? fetchLatestVersion(pkgName, fetchFn, abortController?.signal)
         .then((latest) => {
+          if (abortController?.signal.aborted) return;
           if (latest) {
             latestKnown = latest;
             writeUpdateCache(latest, now);
@@ -157,14 +202,26 @@ export function startUpdateCheck(options?: {
 
   return {
     notifyIfAvailable: async () => {
-      if (refreshPromise && graceMs > 0) {
-        await Promise.race([
-          refreshPromise,
-          new Promise<void>((resolve) => {
-            const t = setTimeout(resolve, graceMs);
-            t.unref();
-          }),
-        ]);
+      if (refreshPromise) {
+        if (graceMs > 0) {
+          let timer: NodeJS.Timeout | undefined;
+          try {
+            await Promise.race([
+              refreshPromise,
+              new Promise<void>((resolve) => {
+                timer = setTimeout(() => {
+                  abortController?.abort();
+                  resolve();
+                }, graceMs);
+                timer.unref();
+              }),
+            ]);
+          } finally {
+            if (timer) clearTimeout(timer);
+          }
+        } else {
+          abortController?.abort();
+        }
       }
       if (latestKnown && compareSemver(latestKnown, currentVersion) > 0) {
         writeLine(

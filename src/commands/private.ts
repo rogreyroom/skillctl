@@ -17,12 +17,14 @@ import {
 import {
   getLibrarySkillsDir,
   getPrivateLibraryPath,
+  isSafeSkillSegment,
   resolveSafeChildPath,
 } from "../paths.js";
 import {
   badge,
   formatSkillRow,
   icons,
+  isInteractiveTty,
   sanitizeTerminalText,
   sectionHeader,
 } from "../ui.js";
@@ -91,6 +93,15 @@ export async function runPrivateAddCommand(skillNames: string[]): Promise<void> 
 
   let targets = skillNames;
   if (targets.length === 0) {
+    if (!isInteractiveTty()) {
+      console.error(
+        pc.red(
+          "Provide at least one library skill name (`skillctl private add <skill>`) in non-interactive mode.",
+        ),
+      );
+      process.exitCode = 1;
+      return;
+    }
     const publicOnly = allSkills.filter((s) => !s.isPrivate);
     if (publicOnly.length === 0) {
       console.log(pc.yellow("All library skills are already private."));
@@ -116,6 +127,15 @@ export async function runPrivateAddCommand(skillNames: string[]): Promise<void> 
   await ensurePrivateLibraryIgnored(privateDir);
 
   for (const name of targets) {
+    if (!isSafeSkillSegment(name)) {
+      console.error(
+        pc.red(
+          `Invalid skill name "${sanitizeTerminalText(name)}". Pass an existing library skill name (not a file path).`,
+        ),
+      );
+      process.exitCode = 1;
+      continue;
+    }
     const pubPath = resolveSafeChildPath(publicSkillsDir, name);
     const privPath = resolveSafeChildPath(privateDir, name);
 
@@ -126,7 +146,9 @@ export async function runPrivateAddCommand(skillNames: string[]): Promise<void> 
     } else if (await pathExists(privPath)) {
       moved.push(name);
     } else {
-      console.error(pc.red(`Skill "${name}" not found in library.`));
+      console.error(
+        pc.red(`Skill "${sanitizeTerminalText(name)}" not found in library.`),
+      );
       process.exitCode = 1;
       continue;
     }
@@ -161,6 +183,15 @@ export async function runPrivateRmCommand(skillNames: string[]): Promise<void> {
 
   let targets = skillNames;
   if (targets.length === 0) {
+    if (!isInteractiveTty()) {
+      console.error(
+        pc.red(
+          "Provide at least one private skill name (`skillctl private rm <skill>`) in non-interactive mode.",
+        ),
+      );
+      process.exitCode = 1;
+      return;
+    }
     const privateOnly = allSkills.filter((s) => s.isPrivate);
     if (privateOnly.length === 0) {
       console.log(pc.yellow("No private skills found."));
@@ -183,6 +214,13 @@ export async function runPrivateRmCommand(skillNames: string[]): Promise<void> {
 
   const moved: string[] = [];
   for (const name of targets) {
+    if (!isSafeSkillSegment(name)) {
+      console.error(
+        pc.red(`Invalid skill name "${sanitizeTerminalText(name)}".`),
+      );
+      process.exitCode = 1;
+      continue;
+    }
     const privPath = resolveSafeChildPath(privateDir, name);
     const pubPath = resolveSafeChildPath(publicSkillsDir, name);
 
@@ -193,7 +231,9 @@ export async function runPrivateRmCommand(skillNames: string[]): Promise<void> {
     } else if (await pathExists(pubPath)) {
       moved.push(name);
     } else {
-      console.error(pc.red(`Private skill "${name}" not found.`));
+      console.error(
+        pc.red(`Private skill "${sanitizeTerminalText(name)}" not found.`),
+      );
       process.exitCode = 1;
       continue;
     }

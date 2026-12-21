@@ -5,16 +5,30 @@ import {
   isValidSkillName,
   listLibrarySkills,
   loadLibraryIndex,
+  MAX_SKILL_NAME_LENGTH,
   saveLibraryIndex,
 } from "../library.js";
 import { getPrivateLibraryPath } from "../paths.js";
 import {
   badge,
   icons,
+  isInteractiveTty,
   padEndVisible,
   sanitizeTerminalText,
   sectionHeader,
 } from "../ui.js";
+
+const FORBIDDEN_GROUP_NAMES = new Set(["__proto__", "constructor", "prototype"]);
+
+function getGroupMembers(
+  groups: Record<string, string[]> | undefined,
+  groupName: string,
+): string[] | undefined {
+  if (!groups || FORBIDDEN_GROUP_NAMES.has(groupName)) return undefined;
+  if (!Object.hasOwn(groups, groupName)) return undefined;
+  const val = groups[groupName];
+  return Array.isArray(val) ? val : undefined;
+}
 
 export async function runGroupListCommand(): Promise<void> {
   const config = await loadConfig();
@@ -35,9 +49,12 @@ export async function runGroupListCommand(): Promise<void> {
 
   const nameWidth = Math.max(12, ...groups.map(([g]) => g.length + 1));
   for (const [groupName, members] of groups) {
-    const label = padEndVisible(pc.bold(pc.magenta(`@${groupName}`)), nameWidth);
+    const label = padEndVisible(
+      pc.bold(pc.magenta(`@${sanitizeTerminalText(groupName)}`)),
+      nameWidth,
+    );
     console.log(
-      `  ${icons.bullet} ${label} ${badge(`${members.length}`, "dim")}  ${pc.dim(members.join(", "))}`,
+      `  ${icons.bullet} ${label} ${badge(`${members.length}`, "dim")}  ${pc.dim(members.map(sanitizeTerminalText).join(", "))}`,
     );
   }
   console.log("");
@@ -48,10 +65,14 @@ export async function runGroupAddCommand(
   skillNames: string[],
 ): Promise<void> {
   const groupName = rawGroupName.replace(/^@/, "");
-  if (!isValidSkillName(groupName)) {
+  if (
+    !isValidSkillName(groupName) ||
+    groupName.length > MAX_SKILL_NAME_LENGTH ||
+    FORBIDDEN_GROUP_NAMES.has(groupName)
+  ) {
     console.error(
       pc.red(
-        `Invalid group name "${groupName}". Use kebab-case (e.g. "nuxt", "ui-kit").`,
+        `Invalid group name "${sanitizeTerminalText(groupName)}". Use kebab-case (<= ${MAX_SKILL_NAME_LENGTH} chars, e.g. "nuxt", "ui-kit").`,
       ),
     );
     process.exitCode = 1;
@@ -65,10 +86,20 @@ export async function runGroupAddCommand(
     getPrivateLibraryPath(config),
   );
   const available = new Set(librarySkills.map((s) => s.name));
-  const currentMembers = new Set(index.groups?.[groupName] ?? []);
+  const existingMembers = getGroupMembers(index.groups, groupName) ?? [];
+  const currentMembers = new Set(existingMembers);
 
   let targets = skillNames;
   if (targets.length === 0) {
+    if (!isInteractiveTty()) {
+      console.error(
+        pc.red(
+          `Provide at least one skill name (\`skillctl group add ${sanitizeTerminalText(groupName)} <skill>\`) in non-interactive mode.`,
+        ),
+      );
+      process.exitCode = 1;
+      return;
+    }
     const candidates = librarySkills.filter((s) => !currentMembers.has(s.name));
     if (candidates.length === 0) {
       console.log(pc.yellow(`All library skills are already in @${groupName}.`));
@@ -92,16 +123,16 @@ export async function runGroupAddCommand(
   const missing = targets.filter((n) => !available.has(n));
   if (missing.length > 0) {
     console.error(
-      pc.red(`Unknown skill(s) not in library: ${missing.join(", ")}`),
+      pc.red(
+        `Unknown skill(s) not in library: ${missing.map(sanitizeTerminalText).join(", ")}`,
+      ),
     );
     process.exitCode = 1;
     return;
   }
 
   index.groups = index.groups ?? {};
-  index.groups[groupName] = [
-    ...new Set([...(index.groups[groupName] ?? []), ...targets]),
-  ].sort();
+  index.groups[groupName] = [...new Set([...existingMembers, ...targets])].sort();
 
   await saveLibraryIndex(config.libraryPath, index);
   console.log(
@@ -116,10 +147,14 @@ export async function runGroupRmCommand(
   const groupName = rawGroupName.replace(/^@/, "");
   const config = await loadConfig();
   const index = await loadLibraryIndex(config.libraryPath);
-  const members = index.groups?.[groupName];
+  const members = getGroupMembers(index.groups, groupName);
 
   if (!members) {
-    console.error(pc.red(`Group "@${groupName}" not found in index.yaml.`));
+    console.error(
+      pc.red(
+        `Group "@${sanitizeTerminalText(groupName)}" not found in index.yaml.`,
+      ),
+    );
     process.exitCode = 1;
     return;
   }
@@ -133,6 +168,14 @@ export async function runGroupRmCommand(
 
   const removeSet = new Set(skillNames);
   const nextMembers = members.filter((m) => !removeSet.has(m));
+  if (nextMembers.length === members.length) {
+    console.log(
+      pc.yellow(
+        `None of the specified skill(s) were in @${sanitizeTerminalText(groupName)}.`,
+      ),
+    );
+    return;
+  }
   if (nextMembers.length === 0) {
     delete index.groups![groupName];
     await saveLibraryIndex(config.libraryPath, index);

@@ -4,7 +4,7 @@ import pc from "picocolors";
 const ANSI_RE = /\x1b\[[0-9;]*m/g;
 // eslint-disable-next-line no-control-regex
 const TERMINAL_ESCAPE_RE =
-  /\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[PX^_][^\x1b]*\x1b\\|\x1b\[[0-?]*[ -/]*[@-~]|\x1b[@-Z\\-_]|[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]|[\u202A-\u202E\u2066-\u2069\u200E\u200F\u061C]|[\u{E0000}-\u{E007F}]/gu;
+  /\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?|\x1b[PX^_][^\x1b]*(?:\x1b\\)?|\x1b\[[0-?]*[ -/]*[@-~]|\x1b[@-Z\\-_]|[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]|[\u202A-\u202E\u2066-\u2069\u200E\u200F\u061C]|[\u{E0000}-\u{E007F}]/gu;
 
 export function stripAnsi(str: string): string {
   return str.replace(ANSI_RE, "");
@@ -21,8 +21,15 @@ export function sanitizeTerminalText(str: string): string {
     .trim();
 }
 
+/**
+ * Remove terminal escape sequences while preserving newlines (for multi-line diffs).
+ */
+export function sanitizeTerminalMultiline(str: string): string {
+  return str.replace(TERMINAL_ESCAPE_RE, "");
+}
+
 export function visibleLength(str: string): number {
-  return stripAnsi(str).length;
+  return Array.from(stripAnsi(str)).length;
 }
 
 export function getTerminalWidth(): number {
@@ -31,8 +38,9 @@ export function getTerminalWidth(): number {
 
 export function truncate(text: string, maxLen: number): string {
   if (maxLen <= 1) return "";
-  if (text.length <= maxLen) return text;
-  return text.slice(0, maxLen - 1).trimEnd() + "…";
+  const chars = Array.from(text);
+  if (chars.length <= maxLen) return text;
+  return chars.slice(0, maxLen - 1).join("").trimEnd() + "…";
 }
 
 export function padEndVisible(str: string, targetLen: number): string {
@@ -78,16 +86,33 @@ export function sectionHeader(title: string, subtitle?: string): string {
 }
 
 function wrapText(text: string, maxWidth: number): string[] {
-  if (visibleLength(text) <= maxWidth || text.includes("\x1b[")) {
+  if (maxWidth <= 0 || visibleLength(text) <= maxWidth || text.includes("\x1b[")) {
     return [text];
   }
   const words = text.split(/\s+/);
   const lines: string[] = [];
   let current = "";
   for (const word of words) {
+    const wordChars = Array.from(word);
+    if (wordChars.length > maxWidth) {
+      if (current) {
+        lines.push(current);
+        current = "";
+      }
+      for (let i = 0; i < wordChars.length; i += maxWidth) {
+        const chunk = wordChars.slice(i, i + maxWidth).join("");
+        if (i + maxWidth < wordChars.length) {
+          lines.push(chunk);
+        } else {
+          current = chunk;
+        }
+      }
+      continue;
+    }
+    const currentLen = Array.from(current).length;
     if (!current) {
       current = word;
-    } else if (current.length + 1 + word.length <= maxWidth) {
+    } else if (currentLen + 1 + wordChars.length <= maxWidth) {
       current += " " + word;
     } else {
       lines.push(current);
@@ -102,6 +127,7 @@ export function renderCard(title: string, rows: Array<[string, string]>): string
   const labelWidth = Math.max(...rows.map(([k]) => visibleLength(k)), 10);
   const maxInner = getTerminalWidth() - 4;
   const maxValueWidth = Math.max(24, maxInner - labelWidth - 2);
+  const displayTitle = truncate(title, Math.max(10, maxInner - 4));
 
   const contentLines: string[] = [];
   for (const [label, value] of rows) {
@@ -116,12 +142,12 @@ export function renderCard(title: string, rows: Array<[string, string]>): string
   }
 
   const maxContentWidth = Math.max(
-    visibleLength(title) + 2,
+    visibleLength(displayTitle) + 2,
     ...contentLines.map((l) => visibleLength(l)),
   );
   const innerWidth = Math.min(Math.max(maxContentWidth, 44), maxInner);
 
-  const titlePart = ` ${pc.bold(pc.cyan(title))} `;
+  const titlePart = ` ${pc.bold(pc.cyan(displayTitle))} `;
   const topFill = Math.max(
     1,
     innerWidth + 2 - visibleLength(titlePart) - 1,

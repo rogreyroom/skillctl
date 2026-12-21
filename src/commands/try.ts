@@ -38,17 +38,29 @@ import {
 } from "../linker.js";
 import {
   getLibrarySkillsDir,
+  getPrivateLibraryPath,
   getProjectLocalManifestPath,
   getProjectTempSkillsDir,
+  isHomeDirectory,
+  isPathInside,
   isSafeSkillSegment,
+  pathsEqual,
+  redactUrlCredentials,
   resolveProjectDir,
   resolveSafeChildPath,
 } from "../paths.js";
-import { badge, icons, sanitizeTerminalText, sectionHeader } from "../ui.js";
+import {
+  badge,
+  icons,
+  isInteractiveTty,
+  sanitizeTerminalText,
+  sectionHeader,
+} from "../ui.js";
 import {
   findSkillDirsRecursive,
   formatInvalidSourceHint,
   parseGitSource,
+  resolveLocalSkillSource,
 } from "./install.js";
 
 const execFileAsync = promisify(execFile);
@@ -89,6 +101,18 @@ export async function runTryCommand(
   }
 
   const projectDir = await resolveProjectDir(options.dir);
+  if (source && isHomeDirectory(projectDir)) {
+    console.error(
+      pc.red(
+        `Refusing to try project skills in your home directory (${projectDir}) because ~/.agents/skills is your global directory.`,
+      ),
+    );
+    console.error(
+      pc.dim("  Run inside a project repository or pass --dir <project>."),
+    );
+    process.exitCode = 1;
+    return;
+  }
   const config = await loadConfig();
   const projectTempDir = getProjectTempSkillsDir(projectDir);
   const existing = await loadMergedProjectManifest(projectDir);
@@ -100,6 +124,7 @@ export async function runTryCommand(
       .map(([name, entry]) => ({
         name,
         source: entry.source ?? null,
+        ...(entry.createdAt ? { createdAt: entry.createdAt } : {}),
       }))
       .sort((a, b) => a.name.localeCompare(b.name));
 
@@ -214,6 +239,29 @@ export async function runTryCommand(
 
     const tempSkillDir = resolveSafeChildPath(projectTempDir, keepName);
     const hasTempDir = await pathExists(tempSkillDir);
+    if (!hasTempDir) {
+      // Allow keeping only if a library copy already exists (e.g. `skillctl add --temp`)
+      const existingLibDir = resolveSafeChildPath(
+        getLibrarySkillsDir(config.libraryPath),
+        keepName,
+      );
+      const existingPrivDir = resolveSafeChildPath(
+        getPrivateLibraryPath(config),
+        keepName,
+      );
+      if (
+        !(await pathExists(existingLibDir)) &&
+        !(await pathExists(existingPrivDir))
+      ) {
+        console.error(
+          pc.red(
+            `Temporary skill files for "${sanitizeTerminalText(keepName)}" are missing from ${tempSkillDir}. Re-run \`skillctl try <source>\` or \`skillctl try --clean\`.`,
+          ),
+        );
+        process.exitCode = 1;
+        return;
+      }
+    }
     let overriddenCritCodes: string[] = [];
     let descTokens = 0;
 
@@ -222,6 +270,19 @@ export async function runTryCommand(
         getLibrarySkillsDir(config.libraryPath),
         keepName,
       );
+      const destPrivateDir = resolveSafeChildPath(
+        getPrivateLibraryPath(config),
+        keepName,
+      );
+      if (await pathExists(destPrivateDir)) {
+        console.error(
+          pc.red(
+            `Skill "${sanitizeTerminalText(keepName)}" already exists in private-skills/. Refusing to overwrite a private skill with a temporary public copy.`,
+          ),
+        );
+        process.exitCode = 1;
+        return;
+      }
       if ((await pathExists(destLibraryDir)) && !options.overwrite) {
         console.error(
           pc.red(
@@ -278,7 +339,7 @@ export async function runTryCommand(
     if (
       scopeFlags.length === 0 &&
       !options.json &&
-      Boolean(process.stdout.isTTY && process.stdin.isTTY)
+      isInteractiveTty()
     ) {
       const tokenNote = descTokens > 0 ? ` (~${descTokens} desc tokens in every session)` : "";
       const chosenScope = await p.select<KeepScope>({
@@ -313,7 +374,7 @@ export async function runTryCommand(
       overriddenCritCodes.length > 0 &&
       !shouldSaveIgnore &&
       !options.json &&
-      Boolean(process.stdout.isTTY && process.stdin.isTTY)
+      isInteractiveTty()
     ) {
       const answer = await p.confirm({
         message: `Save overridden audit rule(s) (${overriddenCritCodes.join(", ")}) to auditIgnore in index.yaml for "${sanitizeTerminalText(keepName)}"? (New rule types will still be blocked.)`,
@@ -364,6 +425,7 @@ export async function runTryCommand(
     const useClaude = existing.merged?.claude ?? config.agents.claude;
     if (targetScope === "project") {
       delete entry.temp;
+      delete entry.createdAt;
       await saveProjectLocalManifest(projectDir, localManifest!);
       await syncProject(projectDir, config);
     } else {
@@ -449,11 +511,10 @@ export async function runTryCommand(
   let parsedCanonicalSource: string | undefined;
 
   try {
-    try {
-      await fs.access(searchRoot);
+    const localResolved = await resolveLocalSkillSource(source);
+    if (localResolved) {
       isLocal = true;
-    } catch {
-      isLocal = false;
+      searchRoot = localResolved;
     }
 
     if (!isLocal) {
@@ -470,7 +531,9 @@ export async function runTryCommand(
       cloneTempDir = await fs.mkdtemp(path.join(os.tmpdir(), "skillctl-try-"));
       if (!options.json) {
         console.log(
-          pc.dim(`Fetching ${sanitizeTerminalText(parsed.repoUrl)} for temporary tryout...`),
+          pc.dim(
+            `Fetching ${sanitizeTerminalText(redactUrlCredentials(parsed.repoUrl))} for temporary tryout...`,
+          ),
         );
       }
       const cloneArgs = ["clone", "--depth", "1"];
@@ -483,8 +546,8 @@ export async function runTryCommand(
         ? path.resolve(cloneTempDir, parsed.subpath)
         : cloneTempDir;
       if (
-        searchRoot !== cloneTempDir &&
-        !searchRoot.startsWith(cloneTempDir + path.sep)
+        !pathsEqual(searchRoot, cloneTempDir) &&
+        !isPathInside(searchRoot, cloneTempDir)
       ) {
         console.error(
           pc.red(`Unsafe subpath "${sanitizeTerminalText(parsed.subpath ?? "")}" in URL.`),
@@ -498,8 +561,8 @@ export async function runTryCommand(
           fs.realpath(searchRoot),
         ]);
         if (
-          realSearch !== realClone &&
-          !realSearch.startsWith(realClone + path.sep)
+          !pathsEqual(realSearch, realClone) &&
+          !isPathInside(realSearch, realClone)
         ) {
           console.error(
             pc.red(`Unsafe symlink subpath "${sanitizeTerminalText(parsed.subpath ?? "")}" resolves outside cloned repository.`),
@@ -515,17 +578,21 @@ export async function runTryCommand(
     const skillDirs = await findSkillDirsRecursive(searchRoot);
     if (skillDirs.length === 0) {
       console.error(
-        pc.red(`No skills (SKILL.md) found in ${sanitizeTerminalText(source)}.`),
+        pc.red(
+          `No skills (SKILL.md) found in ${sanitizeTerminalText(redactUrlCredentials(source))}.`,
+        ),
       );
       process.exitCode = 1;
       return;
     }
 
     const inspected: Array<{ dir: string; name: string }> = [];
+    const seenTryNames = new Set<string>();
     for (const dir of skillDirs) {
       const info = await inspectSkillDir(dir);
       const skillName = info.frontmatterName || info.name;
-      if (!isSafeSkillSegment(skillName)) continue;
+      if (!isSafeSkillSegment(skillName) || seenTryNames.has(skillName)) continue;
+      seenTryNames.add(skillName);
       inspected.push({ dir, name: skillName });
     }
 
@@ -576,8 +643,9 @@ export async function runTryCommand(
     const blocked: Array<{ name: string; reasons: BlockedAuditReason[] }> = [];
     await fs.mkdir(projectTempDir, { recursive: true });
     const recordedSource = isLocal
-      ? path.resolve(source)
-      : parsedCanonicalSource ?? source;
+      ? searchRoot
+      : redactUrlCredentials(parsedCanonicalSource ?? source);
+    const createdAt = new Date().toISOString();
 
     for (const item of selected) {
       const audit = await auditSkillDir(item.dir, item.name);
@@ -595,6 +663,7 @@ export async function runTryCommand(
         mode: "link",
         temp: true,
         source: recordedSource,
+        createdAt,
       };
       tried.push(item.name);
     }

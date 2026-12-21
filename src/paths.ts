@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import fsSync from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -20,10 +21,185 @@ export function expandHome(inputPath: string): string {
   if (inputPath === "~") {
     return getHomeDir();
   }
-  if (inputPath.startsWith("~/")) {
+  if (inputPath.startsWith("~/") || inputPath.startsWith("~\\")) {
     return path.join(getHomeDir(), inputPath.slice(2));
   }
   return path.resolve(inputPath);
+}
+
+/**
+ * Normalize a filesystem path for cross-platform equality and containment checks:
+ * strips Windows extended-length prefixes (`\\?\` and `\\?\UNC\`), resolves, removes
+ * trailing separators (except filesystem roots), and lowercases on win32.
+ */
+export function normalizePathForCompare(p: string): string {
+  let cleaned = p;
+  if (process.platform === "win32") {
+    if (cleaned.startsWith("\\\\?\\UNC\\")) {
+      cleaned = "\\\\" + cleaned.slice(8);
+    } else if (cleaned.startsWith("\\\\?\\")) {
+      cleaned = cleaned.slice(4);
+    }
+  }
+  let resolved = path.resolve(cleaned);
+  const root = path.parse(resolved).root;
+  while (resolved.length > root.length && resolved.endsWith(path.sep)) {
+    resolved = resolved.slice(0, -1);
+  }
+  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+}
+
+export function pathsEqual(a: string, b: string): boolean {
+  return normalizePathForCompare(a) === normalizePathForCompare(b);
+}
+
+export function isPathInside(child: string, parent: string): boolean {
+  const normChild = normalizePathForCompare(child);
+  const normParent = normalizePathForCompare(parent);
+  if (normChild === normParent) return false;
+  const prefix = normParent.endsWith(path.sep)
+    ? normParent
+    : normParent + path.sep;
+  return normChild.startsWith(prefix);
+}
+
+function resolvePathThroughExistingAncestorSync(targetPath: string): string {
+  let current = path.resolve(targetPath);
+  const missingParts: string[] = [];
+  while (true) {
+    try {
+      const real = fsSync.realpathSync(current);
+      return missingParts.length > 0
+        ? path.join(real, ...missingParts.reverse())
+        : real;
+    } catch {
+      const parent = path.dirname(current);
+      if (parent === current) {
+        return path.resolve(targetPath);
+      }
+      missingParts.push(path.basename(current));
+      current = parent;
+    }
+  }
+}
+
+export function isHomeDirectory(dirPath: string): boolean {
+  const homeDir = getHomeDir();
+  if (pathsEqual(dirPath, homeDir)) return true;
+  const realTarget = resolvePathThroughExistingAncestorSync(dirPath);
+  const realHome = resolvePathThroughExistingAncestorSync(homeDir);
+  return pathsEqual(realTarget, realHome);
+}
+
+/**
+ * Write UTF-8 text atomically via a unique sibling temporary file + rename so
+ * crashes or concurrent runs cannot truncate config, index, or manifest files.
+ * Follows an existing symlink destination (preserving symlinked dotfiles) and
+ * preserves existing file permissions (e.g. `0o600`).
+ */
+export async function writeFileAtomic(
+  filePath: string,
+  content: string,
+): Promise<void> {
+  let targetPath = path.resolve(filePath);
+  let existingMode: number | undefined;
+  try {
+    const lstat = await fs.lstat(targetPath);
+    if (lstat.isSymbolicLink()) {
+      try {
+        targetPath = await fs.realpath(targetPath);
+      } catch {
+        // Broken symlink: write to the raw link target if resolvable, else fall back to targetPath
+        const linkDest = await fs.readlink(targetPath);
+        targetPath = path.resolve(path.dirname(targetPath), linkDest);
+      }
+    }
+    try {
+      const targetStat = await fs.stat(targetPath);
+      if (targetStat.isFile()) {
+        existingMode = targetStat.mode & 0o777;
+      }
+    } catch {
+      // target does not exist yet
+    }
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+      throw err;
+    }
+  }
+
+  const dir = path.dirname(targetPath);
+  await fs.mkdir(dir, { recursive: true });
+  const tmpPath = path.join(
+    dir,
+    `.${path.basename(targetPath)}.skillctl-tmp-${process.pid}-${crypto.randomBytes(4).toString("hex")}`,
+  );
+  try {
+    await fs.writeFile(tmpPath, content, {
+      encoding: "utf8",
+      ...(existingMode !== undefined ? { mode: existingMode } : {}),
+    });
+    if (existingMode !== undefined && process.platform !== "win32") {
+      await fs.chmod(tmpPath, existingMode).catch(() => {});
+    }
+    await fs.rename(tmpPath, targetPath);
+  } catch (err) {
+    await fs.rm(tmpPath, { force: true }).catch(() => {});
+    throw err;
+  }
+}
+
+const SENSITIVE_QUERY_PARAMS = new Set([
+  "token",
+  "access_token",
+  "private_token",
+  "api_key",
+  "apikey",
+  "password",
+  "secret",
+  "auth",
+  "sig",
+]);
+
+function redactParsedUrl(u: URL): boolean {
+  let changed = false;
+  if (u.username || u.password) {
+    u.username = "";
+    u.password = "";
+    changed = true;
+  }
+  for (const key of [...u.searchParams.keys()]) {
+    if (SENSITIVE_QUERY_PARAMS.has(key.toLowerCase())) {
+      u.searchParams.set(key, "REDACTED");
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+/**
+ * Strip embedded userinfo credentials (e.g. `https://user:token@github.com/...`)
+ * and sensitive query parameters (`?token=...`) from URLs before persisting or logging them.
+ */
+export function redactUrlCredentials(input: string): string {
+  const trimmed = input.trim();
+  try {
+    const u = new URL(trimmed);
+    return redactParsedUrl(u) ? u.toString() : trimmed;
+  } catch {
+    // Redact inline URLs inside arbitrary error/log strings, handling `@` inside passwords
+    return input.replace(/\b(?:https?|git|ssh):\/\/[^\s"'<>]+/gi, (match) => {
+      try {
+        const u = new URL(match);
+        return redactParsedUrl(u) ? u.toString() : match;
+      } catch {
+        return match.replace(
+          /^((?:https?|git|ssh):\/\/)(?:[^\s/@?#]|@(?=[^/\s?#]*@))+@/i,
+          "$1",
+        );
+      }
+    });
+  }
 }
 
 export function getConfigDir(): string {
@@ -44,7 +220,7 @@ export function getTempSkillsRootDir(): string {
 export function getProjectTempSkillsDir(projectDir: string): string {
   const hash = crypto
     .createHash("sha256")
-    .update(path.resolve(projectDir))
+    .update(normalizePathForCompare(projectDir))
     .digest("hex")
     .slice(0, 12);
   return path.join(getTempSkillsRootDir(), hash);
@@ -115,12 +291,18 @@ export function getLibraryIndexPath(libraryPath: string): string {
   return path.join(expandHome(libraryPath), "index.yaml");
 }
 
-const UNSAFE_NAME_RE = /[/\\\0]|\.\.|[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/;
+const UNSAFE_NAME_RE =
+  /[/\\\0:<>"|?*]|\.\.|[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/;
+const WINDOWS_RESERVED_NAME_RE =
+  /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i;
 
 export function isSafeSkillSegment(name: string): boolean {
   if (!name || name === "." || name === "..") return false;
-  if (name.startsWith(".")) return false;
+  if (name.startsWith(".") || name.endsWith(".") || name.endsWith(" ")) {
+    return false;
+  }
   if (UNSAFE_NAME_RE.test(name)) return false;
+  if (WINDOWS_RESERVED_NAME_RE.test(name)) return false;
   return path.basename(name) === name;
 }
 
@@ -132,7 +314,7 @@ export function resolveSafeChildPath(baseDir: string, childName: string): string
   }
   const resolvedBase = path.resolve(baseDir);
   const resolvedChild = path.resolve(resolvedBase, childName);
-  if (!resolvedChild.startsWith(resolvedBase + path.sep)) {
+  if (!isPathInside(resolvedChild, resolvedBase)) {
     throw new Error(
       `Unsafe skill path "${childName}": resolves outside "${resolvedBase}".`,
     );
@@ -162,7 +344,7 @@ export async function resolveProjectDir(
   let nearestGitRoot: string | null = null;
 
   while (true) {
-    const isHome = current === homeDir;
+    const isHome = pathsEqual(current, homeDir);
 
     if (
       (await exists(getProjectManifestPath(current))) ||

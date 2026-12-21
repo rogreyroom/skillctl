@@ -7,12 +7,21 @@ import {
   getDefaultLibraryPath,
   getProjectLocalManifestPath,
   getProjectManifestPath,
+  writeFileAtomic,
 } from "./paths.js";
 import type {
   AppConfig,
   ExtraTargetsConfig,
   ProjectManifest,
 } from "./types.js";
+
+function isPlainObject(val: unknown): val is Record<string, unknown> {
+  return Boolean(val) && typeof val === "object" && !Array.isArray(val);
+}
+
+function isEnoent(err: unknown): boolean {
+  return (err as NodeJS.ErrnoException | undefined)?.code === "ENOENT";
+}
 
 export function normalizeProjectTargetPath(input: string): string | null {
   const cleaned = input
@@ -91,36 +100,60 @@ export async function configExists(): Promise<boolean> {
 }
 
 export async function loadConfig(): Promise<AppConfig> {
+  const configPath = getConfigPath();
+  let raw: string;
   try {
-    const raw = await fs.readFile(getConfigPath(), "utf8");
-    const parsed = JSON.parse(raw) as Partial<AppConfig>;
-    const defaults = createDefaultConfig();
-    const extraTargets = normalizeExtraTargets(parsed.extraTargets);
-    return {
-      libraryPath: parsed.libraryPath
+    raw = await fs.readFile(configPath, "utf8");
+  } catch (err) {
+    if (isEnoent(err)) {
+      return createDefaultConfig();
+    }
+    throw new Error(
+      `Failed to read config file "${configPath}": ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+
+  let parsedUnknown: unknown;
+  try {
+    parsedUnknown = JSON.parse(raw);
+  } catch (err) {
+    throw new Error(
+      `Invalid JSON in config file "${configPath}": ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+  if (!isPlainObject(parsedUnknown)) {
+    throw new Error(`Invalid config file "${configPath}": expected a JSON object.`);
+  }
+  const parsed = parsedUnknown as Partial<AppConfig>;
+  const defaults = createDefaultConfig();
+  const extraTargets = normalizeExtraTargets(parsed.extraTargets);
+  return {
+    libraryPath:
+      typeof parsed.libraryPath === "string" && parsed.libraryPath.trim()
         ? expandHome(parsed.libraryPath)
         : defaults.libraryPath,
-      ...(parsed.privateLibraryPath
-        ? { privateLibraryPath: expandHome(parsed.privateLibraryPath) }
-        : {}),
-      agents: {
-        claude: parsed.agents?.claude ?? defaults.agents.claude,
-        antigravity: parsed.agents?.antigravity ?? defaults.agents.antigravity,
-      },
-      ...(extraTargets ? { extraTargets } : {}),
-      raycast: {
-        activeProject: parsed.raycast?.activeProject,
-        pinned: Array.isArray(parsed.raycast?.pinned)
-          ? [...new Set(parsed.raycast.pinned)]
-          : [],
-      },
-      trackedProjects: Array.isArray(parsed.trackedProjects)
-        ? [...new Set(parsed.trackedProjects)]
+    ...(typeof parsed.privateLibraryPath === "string" &&
+    parsed.privateLibraryPath.trim()
+      ? { privateLibraryPath: expandHome(parsed.privateLibraryPath) }
+      : {}),
+    agents: {
+      claude: parsed.agents?.claude ?? defaults.agents.claude,
+      antigravity: parsed.agents?.antigravity ?? defaults.agents.antigravity,
+    },
+    ...(extraTargets ? { extraTargets } : {}),
+    raycast: {
+      activeProject:
+        typeof parsed.raycast?.activeProject === "string"
+          ? parsed.raycast.activeProject
+          : undefined,
+      pinned: Array.isArray(parsed.raycast?.pinned)
+        ? [...new Set(parsed.raycast.pinned.filter((x): x is string => typeof x === "string"))]
         : [],
-    };
-  } catch {
-    return createDefaultConfig();
-  }
+    },
+    trackedProjects: Array.isArray(parsed.trackedProjects)
+      ? [...new Set(parsed.trackedProjects.filter((x): x is string => typeof x === "string"))]
+      : [],
+  };
 }
 
 export async function saveConfig(config: AppConfig): Promise<void> {
@@ -146,10 +179,9 @@ export async function saveConfig(config: AppConfig): Promise<void> {
       ...new Set(config.trackedProjects.map((p) => path.resolve(p))),
     ].sort(),
   };
-  await fs.writeFile(
+  await writeFileAtomic(
     getConfigPath(),
     JSON.stringify(normalized, null, 2) + "\n",
-    "utf8",
   );
 }
 
@@ -168,19 +200,45 @@ export async function trackProject(
 async function readManifestFile(
   filePath: string,
 ): Promise<ProjectManifest | null> {
+  let raw: string;
   try {
-    const raw = await fs.readFile(filePath, "utf8");
-    const parsed = JSON.parse(raw) as Partial<ProjectManifest>;
-    return {
-      skills: parsed.skills ?? {},
-      claude: parsed.claude,
-      gitExclude: parsed.gitExclude,
-      gitIgnore: parsed.gitIgnore,
-      includePackageSkills: parsed.includePackageSkills,
-    };
-  } catch {
-    return null;
+    raw = await fs.readFile(filePath, "utf8");
+  } catch (err) {
+    if (isEnoent(err)) {
+      return null;
+    }
+    throw new Error(
+      `Failed to read manifest "${filePath}": ${err instanceof Error ? err.message : String(err)}`,
+    );
   }
+
+  let parsedUnknown: unknown;
+  try {
+    parsedUnknown = JSON.parse(raw);
+  } catch (err) {
+    throw new Error(
+      `Invalid JSON in manifest "${filePath}": ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+  if (!isPlainObject(parsedUnknown)) {
+    throw new Error(`Invalid manifest "${filePath}": expected a JSON object.`);
+  }
+  const parsed = parsedUnknown as Partial<ProjectManifest>;
+  if (parsed.skills !== undefined && !isPlainObject(parsed.skills)) {
+    throw new Error(
+      `Invalid manifest "${filePath}": "skills" must be a JSON object.`,
+    );
+  }
+  return {
+    ...(typeof parsed.$schema === "string" && parsed.$schema.trim()
+      ? { $schema: parsed.$schema }
+      : {}),
+    skills: parsed.skills ?? {},
+    claude: parsed.claude,
+    gitExclude: parsed.gitExclude,
+    gitIgnore: parsed.gitIgnore,
+    includePackageSkills: parsed.includePackageSkills,
+  };
 }
 
 async function writeManifestFile(
@@ -192,6 +250,7 @@ async function writeManifestFile(
     sortedSkills[key] = manifest.skills[key];
   }
   const output: ProjectManifest = {
+    ...(manifest.$schema ? { $schema: manifest.$schema } : {}),
     skills: sortedSkills,
     ...(manifest.claude !== undefined ? { claude: manifest.claude } : {}),
     ...(manifest.gitExclude !== undefined
@@ -204,11 +263,7 @@ async function writeManifestFile(
       ? { includePackageSkills: manifest.includePackageSkills }
       : {}),
   };
-  await fs.writeFile(
-    filePath,
-    JSON.stringify(output, null, 2) + "\n",
-    "utf8",
-  );
+  await writeFileAtomic(filePath, JSON.stringify(output, null, 2) + "\n");
 }
 
 export async function loadProjectManifest(
@@ -237,11 +292,30 @@ export async function saveProjectLocalManifest(
   await writeManifestFile(getProjectLocalManifestPath(projectDir), manifest);
 }
 
-export async function removeManifestIfEmpty(filePath: string): Promise<void> {
+export async function removeManifestIfEmpty(
+  filePath: string,
+  defaults?: { claude?: boolean },
+): Promise<void> {
   const manifest = await readManifestFile(filePath);
-  if (manifest && Object.keys(manifest.skills).length === 0) {
-    await fs.rm(filePath, { force: true });
+  if (!manifest || Object.keys(manifest.skills).length > 0) {
+    return;
   }
+  const hasExplicitClaudeOverride =
+    manifest.claude !== undefined &&
+    (defaults?.claude !== undefined
+      ? manifest.claude !== defaults.claude
+      : manifest.claude === false);
+  // Preserve manifest files that still hold explicit non-default project settings
+  if (
+    manifest.includePackageSkills !== undefined ||
+    manifest.gitIgnore === "gitignore" ||
+    manifest.gitIgnore === "none" ||
+    manifest.gitExclude === false ||
+    hasExplicitClaudeOverride
+  ) {
+    return;
+  }
+  await fs.rm(filePath, { force: true });
 }
 
 export interface MergedProjectManifest {
@@ -269,6 +343,7 @@ export async function loadMergedProjectManifest(
     },
     claude: local?.claude ?? shared?.claude,
     gitExclude: local?.gitExclude ?? shared?.gitExclude,
+    // Shared repo policy (.skillctl.json) takes precedence for tracked .gitignore strategy
     gitIgnore: shared?.gitIgnore ?? local?.gitIgnore,
     includePackageSkills:
       local?.includePackageSkills ?? shared?.includePackageSkills,

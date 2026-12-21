@@ -27,6 +27,7 @@ export interface EvalCommandOptions {
   agent?: string;
   timeout?: number;
   strict?: boolean;
+  ci?: boolean;
   json?: boolean;
   agentRunner?: EvalAgentRunner;
 }
@@ -102,7 +103,7 @@ export async function runEvalInitCommand(
     return;
   }
 
-  const targetPath = path.join(skill.dirPath, "evals.yaml");
+  const targetPath = existing ?? path.join(skill.dirPath, "evals.yaml");
   await fs.writeFile(targetPath, buildStarterEvalsYaml(skill), "utf8");
 
   if (options.json) {
@@ -113,7 +114,7 @@ export async function runEvalInitCommand(
     `${icons.ok} ${pc.green(`Created starter evals at ${targetPath}`)}`,
   );
   console.log(
-    pc.dim(`  Validate with \`skillctl eval ${skill.name}\` or run live with \`--agent claude|codex\`.`),
+    pc.dim(`  Validate with \`skillctl eval ${sanitizeTerminalText(skill.name)}\` or run live with \`--agent claude|codex\`.`),
   );
 }
 
@@ -136,10 +137,24 @@ export async function runEvalCommand(
     agent = norm;
   }
 
+  const MAX_TIMEOUT_SECONDS = 3600;
+  if (
+    options.timeout !== undefined &&
+    (!Number.isFinite(options.timeout) ||
+      options.timeout <= 0 ||
+      options.timeout > MAX_TIMEOUT_SECONDS)
+  ) {
+    console.error(
+      pc.red(
+        `Invalid --timeout value (${options.timeout}). Must be a positive number <= ${MAX_TIMEOUT_SECONDS} seconds.`,
+      ),
+    );
+    process.exitCode = 1;
+    return;
+  }
   const timeoutMs =
-    options.timeout && Number.isFinite(options.timeout) && options.timeout > 0
-      ? Math.round(options.timeout * 1000)
-      : 60_000;
+    options.timeout !== undefined ? Math.round(options.timeout * 1000) : 60_000;
+  const isStrict = Boolean(options.strict || options.ci);
 
   const config = await loadConfig();
   const librarySkills = await listLibrarySkills(
@@ -221,7 +236,7 @@ export async function runEvalCommand(
     const passed =
       loaded.errors.length === 0 &&
       caseFails === 0 &&
-      (!options.strict || triggerFails === 0);
+      (!isStrict || triggerFails === 0);
 
     results.push({
       skill: skill.name,
@@ -242,7 +257,7 @@ export async function runEvalCommand(
         {
           passed: overallPassed,
           agent: agent ?? null,
-          strict: Boolean(options.strict),
+          strict: isStrict,
           evaluated: results.length,
           missing,
           results,

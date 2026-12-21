@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import pc from "picocolors";
+import { sanitizeTerminalText } from "../ui.js";
 import {
   compareSemver,
   fetchLatestVersion,
@@ -25,12 +26,12 @@ export function detectInstallMethod(
   argv1: string = process.argv[1] ?? "",
 ): UpgradeInstallDetection {
   const isLocalCheckout = fs.existsSync(path.join(pkgRoot, ".git"));
-  const combined = `${pkgRoot} ${argv1}`.toLowerCase();
+  const normalized = `${pkgRoot}\0${argv1}`.replace(/\\/g, "/").toLowerCase();
 
-  if (combined.includes("pnpm")) {
+  if (/(?:^|[/.])pnpm(?:\/|$)/.test(normalized)) {
     return { manager: "pnpm", isLocalCheckout };
   }
-  if (combined.includes(".bun") || combined.includes("/bun/")) {
+  if (/(?:^|[/.])bun(?:\/|$)/.test(normalized)) {
     return { manager: "bun", isLocalCheckout };
   }
   return { manager: "npm", isLocalCheckout };
@@ -89,7 +90,7 @@ export async function runUpgradeCommand(
     if (normalized !== "npm" && normalized !== "pnpm" && normalized !== "bun") {
       console.error(
         pc.red(
-          `Unsupported package manager "${options.manager}". Use: npm, pnpm, or bun.`,
+          `Unsupported package manager "${sanitizeTerminalText(options.manager)}". Use: npm, pnpm, or bun.`,
         ),
       );
       process.exitCode = 1;
@@ -124,8 +125,11 @@ export async function runUpgradeCommand(
     return;
   }
 
-  writeUpdateCache(latest);
+  if (!options.check && !options.json) {
+    writeUpdateCache(latest);
+  }
 
+  const safeLatest = sanitizeTerminalText(latest);
   const updateAvailable = compareSemver(latest, currentVersion) > 0;
   const upgradeCmd = getUpgradeCommand(manager, pkgName);
 
@@ -151,7 +155,7 @@ export async function runUpgradeCommand(
 
     if (updateAvailable) {
       console.log(
-        `${pc.cyan("◆")} Update available: ${pc.dim(`v${currentVersion}`)} → ${pc.green(`v${latest}`)}`,
+        `${pc.cyan("◆")} Update available: ${pc.dim(`v${currentVersion}`)} → ${pc.green(`v${safeLatest}`)}`,
       );
       console.log(`  Run ${pc.bold("skillctl upgrade")} (${pc.dim(upgradeCmd.display)})`);
     } else {
@@ -180,13 +184,28 @@ export async function runUpgradeCommand(
   }
 
   console.log(
-    `${pc.cyan("◆")} Upgrading ${pc.bold(pkgName)}: ${pc.dim(`v${currentVersion}`)} → ${pc.green(`v${latest}`)}`,
+    `${pc.cyan("◆")} Upgrading ${pc.bold(pkgName)}: ${pc.dim(`v${currentVersion}`)} → ${pc.green(`v${safeLatest}`)}`,
   );
   console.log(pc.dim(`  $ ${upgradeCmd.display}`));
 
   const runExec =
     options.execFn ??
     ((cmd: string, args: string[]) => {
+      if (process.platform === "win32" && cmd === "npm") {
+        const npmCliJs = path.join(
+          path.dirname(process.execPath),
+          "node_modules",
+          "npm",
+          "bin",
+          "npm-cli.js",
+        );
+        if (fs.existsSync(npmCliJs)) {
+          execFileSync(process.execPath, [npmCliJs, ...args], {
+            stdio: "inherit",
+          });
+          return;
+        }
+      }
       execFileSync(cmd, args, {
         stdio: "inherit",
         shell: process.platform === "win32",
@@ -196,11 +215,11 @@ export async function runUpgradeCommand(
   try {
     runExec(upgradeCmd.cmd, upgradeCmd.args);
     console.log(
-      `\n${pc.green("✓")} Upgraded ${pkgName} to ${pc.bold(`v${latest}`)}!`,
+      `\n${pc.green("✓")} Upgraded ${pkgName} to ${pc.bold(`v${safeLatest}`)}!`,
     );
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    console.error(pc.red(`\nUpgrade failed: ${msg}`));
+    console.error(pc.red(`\nUpgrade failed: ${sanitizeTerminalText(msg)}`));
     console.error(pc.dim(`  Try running manually: ${upgradeCmd.display}`));
     process.exitCode = 1;
   }

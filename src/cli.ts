@@ -1,8 +1,30 @@
 #!/usr/bin/env node
-import { Command } from "commander";
+import { Command, InvalidArgumentError } from "commander";
 import pc from "picocolors";
 import { startUpdateCheck } from "./update-check.js";
 import { PKG_VERSION } from "./version.js";
+
+function parseStrictPositiveInt(val: string): number {
+  if (!/^\d+$/.test(val.trim())) {
+    throw new InvalidArgumentError(`Expected a positive integer, got "${val}".`);
+  }
+  const parsed = Number.parseInt(val.trim(), 10);
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    throw new InvalidArgumentError(`Expected a positive integer, got "${val}".`);
+  }
+  return parsed;
+}
+
+function parseStrictPositiveFloat(val: string): number {
+  if (!/^\d+(?:\.\d+)?$/.test(val.trim())) {
+    throw new InvalidArgumentError(`Expected a positive number, got "${val}".`);
+  }
+  const parsed = Number.parseFloat(val.trim());
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    throw new InvalidArgumentError(`Expected a positive number, got "${val}".`);
+  }
+  return parsed;
+}
 
 function lazy<TArgs extends unknown[]>(
   load: () => Promise<(...args: TArgs) => Promise<void> | void>,
@@ -95,6 +117,7 @@ program
   .option("--from-packages", "Also link skills bundled inside installed node_modules packages")
   .option("--install-missing", "Auto-install missing public skills that have a recorded source (honoring pinned commit & verifying lock hashes)")
   .option("--strict", "Exit with code 1 on lockfile hash mismatch during --install-missing")
+  .option("-f, --force", "Overwrite locally modified copied skills or non-symlink directories")
   .option("--gitignore", "Write managed ignore block to .gitignore instead of .git/info/exclude")
   .option("--dir <path>", "Target project directory")
   .action(lazy(() => import("./commands/project.js").then((m) => m.runProjectSyncCommand)));
@@ -163,7 +186,7 @@ program
   .command("search <query>")
   .description("Search library skills by name, description, group, or match rules (or pass --remote for skills.sh)")
   .option("-r, --remote", "Search the public skills.sh registry instead of your local library")
-  .option("--limit <n>", "Maximum remote results (1-50)", (val: string) => Number.parseInt(val, 10))
+  .option("--limit <n>", "Maximum remote results (1-50)", parseStrictPositiveInt)
   .option("--owner <owner>", "Filter remote results by GitHub owner")
   .option("--install", "With --remote, interactively pick a result to install into your library")
   .option("--try", "With --remote, interactively pick a result to try temporarily in this project")
@@ -174,7 +197,7 @@ program
 program
   .command("find <query>")
   .description("Search the public skills.sh registry for community Agent Skills")
-  .option("--limit <n>", "Maximum results to show (1-50)", (val: string) => Number.parseInt(val, 10))
+  .option("--limit <n>", "Maximum results to show (1-50)", parseStrictPositiveInt)
   .option("--owner <owner>", "Filter results by GitHub owner")
   .option("--install", "Interactively pick a result to install into your library")
   .option("--try", "Interactively pick a result to try temporarily in this project")
@@ -263,6 +286,7 @@ program
   .description("Push improvements from copied (--copy) project skill(s) back up to your library (interactive picker when multiple drifted)")
   .option("--dir <path>", "Target project directory")
   .option("-y, --yes", "Promote all copied skills without prompting")
+  .option("--allow-unsafe", "Promote even if security audit reports critical findings")
   .action(lazy(() => import("./commands/sync-loop.js").then((m) => m.runPromoteCommand)));
 
 const globalCmd = program
@@ -480,8 +504,9 @@ const evalCmd = program
   .enablePositionalOptions()
   .description("Validate evals.yaml harnesses, score trigger heuristics, and optionally run live cases via claude or codex")
   .option("--agent <claude|codex>", "Run eval task cases live using your local authenticated claude or codex CLI")
-  .option("--timeout <seconds>", "Per-case timeout in seconds (default: 60)", (val: string) => Number.parseFloat(val))
+  .option("--timeout <seconds>", "Per-case timeout in seconds (default: 60)", parseStrictPositiveFloat)
   .option("--strict", "Exit with code 1 if any heuristic trigger check warns")
+  .option("--ci", "Alias for --strict (recommended for CI pipelines)")
   .option("--json", "Output machine-readable JSON")
   .action(lazy(() => import("./commands/eval.js").then((m) => m.runEvalCommand)));
 
@@ -567,5 +592,5 @@ runPromise
   .then(() => updateNotifier.notifyIfAvailable())
   .catch((err) => {
     console.error(err instanceof Error ? err.message : String(err));
-    process.exit(1);
+    process.exitCode = 1;
   });

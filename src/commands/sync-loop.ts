@@ -1,20 +1,27 @@
 import { execFile } from "node:child_process";
+import fs from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import * as p from "@clack/prompts";
 import pc from "picocolors";
+import { auditSkillDir, extractBlockedReasons } from "../audit.js";
 import {
   loadConfig,
   loadMergedProjectManifest,
+  normalizeProjectTargetPath,
   saveProjectLocalManifest,
   saveProjectManifest,
 } from "../config.js";
-import { computeDirHash } from "../library.js";
+import { computeDirHash, loadLibraryIndex } from "../library.js";
 import { copySkillDir, pathExists } from "../linker.js";
 import {
   getLibrarySkillsDir,
+  getPrivateLibraryPath,
   getProjectAgentsSkillsDir,
+  getProjectClaudeSkillsDir,
+  isPathInside,
   isSafeSkillSegment,
+  pathsEqual,
   resolveProjectDir,
   resolveSafeChildPath,
 } from "../paths.js";
@@ -22,6 +29,7 @@ import {
   badge,
   icons,
   isInteractiveTty,
+  sanitizeTerminalMultiline,
   sanitizeTerminalText,
   sectionHeader,
 } from "../ui.js";
@@ -30,19 +38,20 @@ const execFileAsync = promisify(execFile);
 
 async function diffDirs(libDir: string, projDir: string): Promise<string> {
   try {
-    await execFileAsync("git", [
-      "diff",
-      "--no-index",
-      "--",
-      libDir,
-      projDir,
-    ]);
+    await execFileAsync(
+      "git",
+      ["diff", "--no-index", "--", libDir, projDir],
+      { maxBuffer: 8 * 1024 * 1024 },
+    );
     return "";
   } catch (err) {
-    const e = err as { stdout?: string; code?: number };
+    const e = err as { stdout?: string; code?: number | string };
     // git diff --no-index exits with 1 when differences exist
     if (e.code === 1 && typeof e.stdout === "string") {
       return e.stdout;
+    }
+    if (e.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") {
+      return "(diff output exceeded 8 MB and was truncated)\n";
     }
     return "";
   }
@@ -67,6 +76,35 @@ export async function runDiffCommand(
     .filter(([, entry]) => entry.mode === "copy")
     .map(([name]) => name);
 
+  if (skillName) {
+    if (!isSafeSkillSegment(skillName)) {
+      console.error(
+        pc.red(`Unsafe skill name "${sanitizeTerminalText(skillName)}".`),
+      );
+      process.exitCode = 1;
+      return;
+    }
+    const entry = existing.merged.skills[skillName];
+    if (!entry) {
+      console.error(
+        pc.red(
+          `Skill "${sanitizeTerminalText(skillName)}" is not configured in this project.`,
+        ),
+      );
+      process.exitCode = 1;
+      return;
+    }
+    if (entry.mode !== "copy") {
+      console.error(
+        pc.red(
+          `Skill "${sanitizeTerminalText(skillName)}" uses symlink mode (--link), not --copy mode, so there is no separate copy to diff.`,
+        ),
+      );
+      process.exitCode = 1;
+      return;
+    }
+  }
+
   const targets = skillName ? [skillName] : copySkills;
   if (targets.length === 0) {
     console.log(pc.dim("No copied (--copy) skills in this project to diff."));
@@ -81,18 +119,19 @@ export async function runDiffCommand(
 
   for (const name of targets) {
     if (!isSafeSkillSegment(name)) {
-      console.error(pc.red(`Unsafe skill name "${name}".`));
+      console.error(pc.red(`Unsafe skill name "${sanitizeTerminalText(name)}".`));
+      process.exitCode = 1;
       continue;
     }
     const libPath = resolveSafeChildPath(librarySkillsDir, name);
     const projPath = resolveSafeChildPath(projectSkillsDir, name);
 
     if (!(await pathExists(projPath))) {
-      console.log(`  ${icons.warn} ${pc.bold(name)} ${badge("missing in project", "yellow")}`);
+      console.log(`  ${icons.warn} ${pc.bold(sanitizeTerminalText(name))} ${badge("missing in project", "yellow")}`);
       continue;
     }
     if (!(await pathExists(libPath))) {
-      console.log(`  ${icons.warn} ${pc.bold(name)} ${badge("missing in library", "yellow")}`);
+      console.log(`  ${icons.warn} ${pc.bold(sanitizeTerminalText(name))} ${badge("missing in library", "yellow")}`);
       continue;
     }
 
@@ -102,17 +141,17 @@ export async function runDiffCommand(
     ]);
 
     if (libHash === projHash) {
-      console.log(`  ${icons.ok} ${pc.bold(name)} ${pc.dim("(in sync)")}`);
+      console.log(`  ${icons.ok} ${pc.bold(sanitizeTerminalText(name))} ${pc.dim("(in sync)")}`);
       continue;
     }
 
     driftedCount++;
     console.log(
-      `  ${icons.warn} ${pc.bold(name)} ${badge("drifted", "yellow")} ${pc.dim(`lib:${libHash} ≠ proj:${projHash}`)}`,
+      `  ${icons.warn} ${pc.bold(sanitizeTerminalText(name))} ${badge("drifted", "yellow")} ${pc.dim(`lib:${libHash} ≠ proj:${projHash}`)}`,
     );
     const diffOut = await diffDirs(libPath, projPath);
     if (diffOut.trim()) {
-      console.log(pc.dim(diffOut.trimEnd()));
+      console.log(pc.dim(sanitizeTerminalMultiline(diffOut).trimEnd()));
     }
   }
 
@@ -120,7 +159,7 @@ export async function runDiffCommand(
   if (driftedCount > 0) {
     console.log(
       pc.dim(
-        `  Tip: run \`skillctl promote <skill>\` to push project edits up to your library, or \`skillctl sync\` to overwrite from library.\n`,
+        `  Tip: run \`skillctl promote <skill>\` to push project edits up to your library, or \`skillctl sync --force\` to overwrite from library.\n`,
       ),
     );
   }
@@ -128,7 +167,7 @@ export async function runDiffCommand(
 
 export async function runPromoteCommand(
   skillName?: string,
-  options: { dir?: string; yes?: boolean } = {},
+  options: { dir?: string; yes?: boolean; allowUnsafe?: boolean } = {},
 ): Promise<void> {
   const projectDir = await resolveProjectDir(options.dir);
   const config = await loadConfig();
@@ -151,7 +190,10 @@ export async function runPromoteCommand(
   }
 
   const librarySkillsDir = getLibrarySkillsDir(config.libraryPath);
+  const privateLibraryDir = getPrivateLibraryPath(config);
   const projectSkillsDir = getProjectAgentsSkillsDir(projectDir);
+  const index = await loadLibraryIndex(config.libraryPath);
+  const useClaude = existing.merged.claude ?? config.agents.claude;
 
   // In interactive TTY without an explicit skill name, scan for drifted skills and let the user pick
   if (!skillName && !options.yes && copySkills.length >= 1 && isInteractiveTty()) {
@@ -231,6 +273,33 @@ export async function runPromoteCommand(
       process.exitCode = 1;
       continue;
     }
+
+    const entry = existing.merged.skills[name];
+    if (!entry || entry.mode !== "copy") {
+      console.error(
+        pc.red(
+          `Refusing to promote "${sanitizeTerminalText(name)}": only copied (--copy) project skills can be promoted (symlinked skills already edit the library directly).`,
+        ),
+      );
+      process.exitCode = 1;
+      continue;
+    }
+
+    const isPrivateSkill = Boolean(
+      entry.private ||
+        index.skills[name]?.private ||
+        (await pathExists(resolveSafeChildPath(privateLibraryDir, name))),
+    );
+    if (isPrivateSkill) {
+      console.error(
+        pc.red(
+          `Refusing to promote private skill "${sanitizeTerminalText(name)}" into the public library (${librarySkillsDir}).`,
+        ),
+      );
+      process.exitCode = 1;
+      continue;
+    }
+
     const projPath = resolveSafeChildPath(projectSkillsDir, name);
     if (!(await pathExists(projPath))) {
       console.error(
@@ -240,16 +309,82 @@ export async function runPromoteCommand(
       continue;
     }
 
+    // Extra defense-in-depth: never promote a symlink or self-pointing directory
+    const projLstat = await fs.lstat(projPath);
+    if (projLstat.isSymbolicLink() || !projLstat.isDirectory()) {
+      console.error(
+        pc.red(
+          `Refusing to promote "${sanitizeTerminalText(name)}": ${projPath} is a symlink, not a copied directory.`,
+        ),
+      );
+      process.exitCode = 1;
+      continue;
+    }
+
     const libPath = resolveSafeChildPath(librarySkillsDir, name);
+    if (await pathExists(libPath)) {
+      try {
+        const [realProj, realLib] = await Promise.all([
+          fs.realpath(projPath),
+          fs.realpath(libPath),
+        ]);
+        if (pathsEqual(realProj, realLib)) {
+          console.error(
+            pc.red(
+              `Refusing to promote "${sanitizeTerminalText(name)}": project path and library path resolve to the same directory.`,
+            ),
+          );
+          process.exitCode = 1;
+          continue;
+        }
+      } catch {
+        // ignore realpath error on broken dest
+      }
+    }
+
+    // Security audit gate before promoting repo edits into central library
+    const audit = await auditSkillDir(projPath, name);
+    if (audit.criticalCount > 0 && !options.allowUnsafe) {
+      console.error(
+        `${badge("BLOCKED", "red")} ${pc.red(`Security audit blocked promoting "${sanitizeTerminalText(name)}" to your central library:`)}`,
+      );
+      for (const r of extractBlockedReasons(audit)) {
+        console.error(`  ${pc.red("•")} ${sanitizeTerminalText(r.summary)}`);
+        if (r.snippet) {
+          console.error(`    ${pc.dim(sanitizeTerminalText(r.snippet))}`);
+        }
+      }
+      console.error(
+        pc.dim("  Review the project copy before promoting, or pass --allow-unsafe to override."),
+      );
+      process.exitCode = 1;
+      continue;
+    }
+
     const newHash = await copySkillDir(projPath, libPath);
 
-    if (existing.shared?.skills[name]) {
-      existing.shared.skills[name].hash = newHash;
-      await saveProjectManifest(projectDir, existing.shared);
+    // Keep secondary project targets (.claude/skills and extraTargets.project) in sync with promoted edits
+    if (useClaude) {
+      await copySkillDir(
+        libPath,
+        resolveSafeChildPath(getProjectClaudeSkillsDir(projectDir), name),
+      );
     }
+    for (const extraRel of config.extraTargets?.project ?? []) {
+      const normalizedRel = normalizeProjectTargetPath(extraRel);
+      if (!normalizedRel) continue;
+      const resolvedExtra = path.resolve(projectDir, normalizedRel);
+      if (isPathInside(resolvedExtra, projectDir)) {
+        await copySkillDir(libPath, resolveSafeChildPath(resolvedExtra, name));
+      }
+    }
+
     if (existing.local?.skills[name]) {
       existing.local.skills[name].hash = newHash;
       await saveProjectLocalManifest(projectDir, existing.local);
+    } else if (existing.shared?.skills[name]) {
+      existing.shared.skills[name].hash = newHash;
+      await saveProjectManifest(projectDir, existing.shared);
     }
     promoted.push(name);
   }

@@ -9,7 +9,11 @@ import {
   type AuditSeverity,
   type SkillAuditResult,
 } from "../audit.js";
-import { loadConfig, loadMergedProjectManifest } from "../config.js";
+import {
+  loadConfig,
+  loadMergedProjectManifest,
+  normalizeProjectTargetPath,
+} from "../config.js";
 import {
   computeDirHash,
   discoverProjectUnmanagedSkills,
@@ -21,12 +25,20 @@ import { pathExists } from "../linker.js";
 import {
   getPrivateLibraryPath,
   getProjectAgentsSkillsDir,
+  getProjectClaudeSkillsDir,
   getProjectTempSkillsDir,
+  isPathInside,
   isSafeSkillSegment,
   resolveProjectDir,
   resolveSafeChildPath,
 } from "../paths.js";
-import { badge, icons, sanitizeTerminalText, sectionHeader } from "../ui.js";
+import {
+  badge,
+  icons,
+  isInteractiveTty,
+  sanitizeTerminalText,
+  sectionHeader,
+} from "../ui.js";
 
 export interface AuditCommandOptions {
   project?: boolean;
@@ -264,7 +276,7 @@ export async function runAuditCommand(
       return;
     }
 
-    if (!process.stdout.isTTY || !process.stdin.isTTY) {
+    if (!isInteractiveTty()) {
       console.error(
         pc.red(
           "Interactive --unignore requires a TTY. Pass explicit rule codes: `skillctl audit <skill> --unignore <rule>`.",
@@ -335,17 +347,30 @@ export async function runAuditCommand(
       }
     }
   } else if (scope === "project") {
-    resolvedProjectDir = await resolveProjectDir(options.dir);
-    const existing = await loadMergedProjectManifest(resolvedProjectDir);
+    const projectDir = await resolveProjectDir(options.dir);
+    resolvedProjectDir = projectDir;
+    const existing = await loadMergedProjectManifest(projectDir);
     const unmanaged = await discoverProjectUnmanagedSkills(
-      resolvedProjectDir,
+      projectDir,
       config.libraryPath,
       privateLibraryPath,
     );
 
     const seen = new Set<string>();
-    const projectAgentsDir = getProjectAgentsSkillsDir(resolvedProjectDir);
-    const projectTempDir = getProjectTempSkillsDir(resolvedProjectDir);
+    const projectAgentsDir = getProjectAgentsSkillsDir(projectDir);
+    const projectTempDir = getProjectTempSkillsDir(projectDir);
+    const secondaryCopyDirs: string[] = [];
+    if (existing.merged?.claude ?? config.agents.claude) {
+      secondaryCopyDirs.push(getProjectClaudeSkillsDir(projectDir));
+    }
+    for (const extraRel of config.extraTargets?.project ?? []) {
+      const normRel = normalizeProjectTargetPath(extraRel);
+      if (!normRel) continue;
+      const resolvedExtra = path.resolve(projectDir, normRel);
+      if (isPathInside(resolvedExtra, projectDir)) {
+        secondaryCopyDirs.push(resolvedExtra);
+      }
+    }
 
     const addProjectSkill = async (
       name: string,
@@ -367,14 +392,16 @@ export async function runAuditCommand(
         const onDisk = resolveSafeChildPath(projectAgentsDir, name);
         if (await pathExists(onDisk)) {
           seen.add(name);
+          let libHash: string | null = null;
           let matchesLibrary = false;
           if (found) {
             try {
-              const [diskHash, libHash] = await Promise.all([
+              const [diskHash, resolvedLibHash] = await Promise.all([
                 computeDirHash(onDisk),
                 computeDirHash(found.dirPath),
               ]);
-              matchesLibrary = diskHash === libHash;
+              libHash = resolvedLibHash;
+              matchesLibrary = diskHash === resolvedLibHash;
             } catch {
               matchesLibrary = false;
             }
@@ -384,6 +411,24 @@ export async function runAuditCommand(
             dirPath: onDisk,
             allowIgnore: matchesLibrary,
           });
+          // Also scan secondary copied targets (.claude/skills, extraTargets.project) if they differ from .agents/skills or library
+          for (const secDir of secondaryCopyDirs) {
+            const secOnDisk = resolveSafeChildPath(secDir, name);
+            if (!(await pathExists(secOnDisk))) continue;
+            try {
+              const secHash = await computeDirHash(secOnDisk);
+              if (!libHash || secHash !== libHash) {
+                const relLabel = path.relative(projectDir, secOnDisk);
+                targets.push({
+                  name: `${name} (${relLabel})`,
+                  dirPath: secOnDisk,
+                  allowIgnore: false,
+                });
+              }
+            } catch {
+              // ignore unreadable secondary dir
+            }
+          }
           return;
         }
       }
@@ -595,7 +640,7 @@ export async function runAuditCommand(
       return;
     }
 
-    if (!process.stdout.isTTY || !process.stdin.isTTY) {
+    if (!isInteractiveTty()) {
       console.error(
         pc.red(
           "\nInteractive --ignore requires a TTY. Pass explicit rule codes: `skillctl audit <skill> --ignore <rule>`.",
@@ -642,6 +687,25 @@ export async function runAuditCommand(
     console.log(
       `${icons.ok} ${pc.green(`Saved ${selectedKeys.length} rule(s) to auditIgnore in index.yaml.`)}\n`,
     );
+
+    // Recompute remaining unsuppressed findings so exit code stays non-zero if critical/strict findings remain
+    const newlyIgnored = new Set(selectedKeys);
+    let remainingCritical = 0;
+    let remainingWarn = 0;
+    for (const res of results) {
+      for (const f of res.findings) {
+        if (newlyIgnored.has(`${res.skill}\0${f.code}`)) continue;
+        if (f.severity === "critical") remainingCritical++;
+        else if (f.severity === "warn") remainingWarn++;
+      }
+    }
+    if (
+      missing.length > 0 ||
+      remainingCritical > 0 ||
+      (isStrict && remainingWarn > 0)
+    ) {
+      process.exitCode = 1;
+    }
     return;
   }
 

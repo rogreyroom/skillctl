@@ -16,7 +16,7 @@ import {
   getRaycastSkillsDir,
   resolveProjectDir,
 } from "../paths.js";
-import { renderCard } from "../ui.js";
+import { renderCard, sanitizeTerminalText } from "../ui.js";
 
 export async function runRaycastUseCommand(
   projectArg?: string,
@@ -126,7 +126,7 @@ export async function runRaycastAddCommand(
   const result = await syncRaycast(config, index);
   console.log(
     pc.green(
-      `Raycast skills synced (${result.linked.length} linked in ~/.config/raycast/skills).`,
+      `Raycast skills synced (${result.linked.length} linked in ${getRaycastSkillsDir()}).`,
     ),
   );
 }
@@ -134,7 +134,17 @@ export async function runRaycastAddCommand(
 export async function runRaycastRmCommand(skillNames: string[]): Promise<void> {
   const config = await loadConfig();
   const index = await loadLibraryIndex(config.libraryPath);
-  const removeSet = new Set(skillNames);
+  const expanded = expandSkillTargets(skillNames, index);
+  if (expanded.unknownGroups.length > 0) {
+    console.error(
+      pc.red(
+        `Unknown skill group(s) in index.yaml: ${expanded.unknownGroups.map(sanitizeTerminalText).join(", ")}`,
+      ),
+    );
+    process.exitCode = 1;
+    return;
+  }
+  const removeSet = new Set(expanded.resolved);
 
   config.raycast.pinned = config.raycast.pinned.filter(
     (name) => !removeSet.has(name),
@@ -227,10 +237,21 @@ _skillctl_raycast_prompt() {
   fi
 }
 
-case ";$PROMPT_COMMAND;" in
-  *";_skillctl_raycast_prompt;"*) ;;
-  *) PROMPT_COMMAND="_skillctl_raycast_prompt\${PROMPT_COMMAND:+;\$PROMPT_COMMAND}" ;;
-esac
+if declare -p PROMPT_COMMAND 2>/dev/null | grep -q 'declare -a'; then
+  if [[ \${#PROMPT_COMMAND[@]} -eq 0 ]]; then
+    PROMPT_COMMAND=("_skillctl_raycast_prompt")
+  else
+    case " \${PROMPT_COMMAND[*]} " in
+      *" _skillctl_raycast_prompt "*) ;;
+      *) PROMPT_COMMAND=("_skillctl_raycast_prompt" "\${PROMPT_COMMAND[@]}") ;;
+    esac
+  fi
+else
+  case ";\${PROMPT_COMMAND%;};" in
+    *";_skillctl_raycast_prompt;"*) ;;
+    *) PROMPT_COMMAND="_skillctl_raycast_prompt\${PROMPT_COMMAND:+;\${PROMPT_COMMAND#;}}" ;;
+  esac
+fi
 `;
   }
 
@@ -264,7 +285,7 @@ export async function runRaycastHookCommand(shell: string): Promise<void> {
   if (!script) {
     console.error(
       pc.red(
-        `Unsupported shell "${shell}". Supported shells: zsh, bash, fish.`,
+        `Unsupported shell "${sanitizeTerminalText(shell)}". Supported shells: zsh, bash, fish.`,
       ),
     );
     process.exitCode = 1;

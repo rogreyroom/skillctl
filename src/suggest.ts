@@ -1,13 +1,18 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import { scanProjectFacts, type ProjectFacts } from "./detect.js";
+import { stripNegativeTriggerClauses } from "./collisions.js";
+import { loadMergedProjectManifest } from "./config.js";
+import {
+  fileMatchesPattern,
+  scanProjectFacts,
+  type ProjectFacts,
+} from "./detect.js";
 import {
   discoverProjectUnmanagedSkills,
   estimateTokens,
   loadLibraryIndex,
 } from "./library.js";
-import { loadMergedProjectManifest } from "./config.js";
-import { getPrivateLibraryPath } from "./paths.js";
+import { getPrivateLibraryPath, normalizePathForCompare } from "./paths.js";
 import { sanitizeTerminalText } from "./ui.js";
 import type {
   AppConfig,
@@ -15,6 +20,8 @@ import type {
   SkillInfo,
   SkillMatchRule,
 } from "./types.js";
+
+const MAX_SUGGEST_READ_BYTES = 512 * 1024;
 
 export interface StackCatalogEntry {
   id: string;
@@ -241,6 +248,14 @@ export const STACK_CATALOG: StackCatalogEntry[] = [
     keywords: ["swift", "swiftui", "xcode"],
     reason: "Swift concurrency, SPM targets, and XCTest/Swift Testing",
   },
+  {
+    id: "python",
+    label: "Python",
+    suggestedSkillName: "python-development",
+    files: ["pyproject.toml", "requirements.txt"],
+    keywords: ["python", "pyproject", "pip", "uv", "ruff"],
+    reason: "Python packaging, virtualenvs, typing, and lint/test conventions",
+  },
 ];
 
 export interface StackGapSuggestion {
@@ -326,42 +341,15 @@ function toKebabCase(raw: string): string {
     .slice(0, 48);
 }
 
-function fileMatchesSimpleGlob(fileName: string, pattern: string): boolean {
-  if (!pattern.includes("*")) return fileName === pattern;
-  let fi = 0;
-  let pi = 0;
-  let starIdx = -1;
-  let matchIdx = 0;
-  while (fi < fileName.length) {
-    if (pi < pattern.length && pattern[pi] === fileName[fi]) {
-      fi++;
-      pi++;
-    } else if (pi < pattern.length && pattern[pi] === "*") {
-      starIdx = pi;
-      matchIdx = fi;
-      pi++;
-    } else if (starIdx !== -1) {
-      pi = starIdx + 1;
-      matchIdx++;
-      fi = matchIdx;
-    } else {
-      return false;
-    }
-  }
-  while (pi < pattern.length && pattern[pi] === "*") {
-    pi++;
-  }
-  return pi === pattern.length;
-}
-
 async function detectCatalogSignals(
   projectDir: string,
   facts: ProjectFacts,
   entry: StackCatalogEntry,
 ): Promise<string[]> {
   const signals: string[] = [];
+  const lowerDeps = new Set([...facts.deps].map((d) => d.toLowerCase()));
   for (const dep of entry.deps ?? []) {
-    if (facts.deps.has(dep)) {
+    if (facts.deps.has(dep) || lowerDeps.has(dep.toLowerCase())) {
       signals.push(`dep "${dep}"`);
     }
   }
@@ -379,7 +367,7 @@ async function detectCatalogSignals(
       }
     } else {
       for (const f of facts.files) {
-        if (fileMatchesSimpleGlob(f, pat)) {
+        if (fileMatchesPattern(f, pat)) {
           signals.push(`file "${f}"`);
           break;
         }
@@ -394,9 +382,10 @@ function skillMatchesCatalog(
   indexEntry: LibraryIndex["skills"][string] | undefined,
   catalog: StackCatalogEntry,
 ): boolean {
+  const positiveDesc = stripNegativeTriggerClauses(skill.description ?? "");
   const hay = [
     skill.name,
-    skill.description ?? "",
+    positiveDesc,
     ...(indexEntry?.match?.deps ?? []),
     ...(indexEntry?.match?.files ?? []),
   ]
@@ -420,11 +409,17 @@ async function analyzeInstructionFiles(
   activeSkills: Set<string>,
 ): Promise<ContextExtractionSuggestion[]> {
   const suggestions: ContextExtractionSuggestion[] = [];
+  const seenRealPaths = new Set<string>();
 
   for (const relFile of INSTRUCTION_FILES) {
     const fullPath = path.join(projectDir, relFile);
     let content: string;
     try {
+      const realPath = normalizePathForCompare(await fs.realpath(fullPath));
+      if (seenRealPaths.has(realPath)) continue;
+      seenRealPaths.add(realPath);
+      const stat = await fs.stat(fullPath);
+      if (!stat.isFile() || stat.size > MAX_SUGGEST_READ_BYTES) continue;
       content = await fs.readFile(fullPath, "utf8");
     } catch {
       continue;
@@ -433,22 +428,46 @@ async function analyzeInstructionFiles(
     const fileTokens = estimateTokens(content.length);
     const lines = content.split(/\r?\n/);
 
-    // Parse ## and ### sections outside fenced code blocks
+    // Parse ## and ### sections outside fenced code blocks (tracking fence marker + length)
     const sections: Array<{ heading: string; startLine: number; lines: string[] }> = [];
     let current: { heading: string; startLine: number; lines: string[] } | null = null;
-    let inFence = false;
+    let fenceChar: "`" | "~" | null = null;
+    let fenceLen = 0;
 
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i]!;
-      if (/^\s*(?:```|~~~)/.test(line)) {
-        inFence = !inFence;
+      const trimmed = line.trimStart();
+      if (!fenceChar) {
+        const openMatch = trimmed.match(/^(`{3,}|~{3,})/);
+        if (openMatch?.[1]) {
+          const fence = openMatch[1];
+          const info = trimmed.slice(fence.length);
+          // CommonMark: backtick fence info strings cannot contain backticks
+          if (fence[0] !== "`" || !info.includes("`")) {
+            fenceChar = fence[0] as "`" | "~";
+            fenceLen = fence.length;
+          }
+        }
+      } else {
+        const closeRe =
+          fenceChar === "`"
+            ? new RegExp(`^\`{${fenceLen},}[ \\t]*$`)
+            : new RegExp(`^~{${fenceLen},}[ \\t]*$`);
+        if (closeRe.test(trimmed)) {
+          fenceChar = null;
+          fenceLen = 0;
+        }
       }
-      if (!inFence) {
+      if (!fenceChar) {
         const headingMatch = line.match(/^#{2,3}\s+(.+)$/);
         if (headingMatch) {
           if (current) sections.push(current);
+          // Only strip ATX closing hashes preceded by whitespace (preserves `## C#` / `## F#`)
+          const cleanedHeading = headingMatch[1]!
+            .replace(/\s+#+\s*$/, "")
+            .trim();
           current = {
-            heading: headingMatch[1]!.replace(/#+$/, "").trim(),
+            heading: cleanedHeading,
             startLine: i + 1,
             lines: [],
           };
@@ -462,6 +481,7 @@ async function analyzeInstructionFiles(
     if (current) sections.push(current);
 
     for (const sec of sections) {
+      if (!sec.heading) continue;
       const bodyText = sec.lines.join("\n").trim();
       const sectionTokens = estimateTokens(bodyText.length);
       const sectionLines = sec.lines.filter((l) => l.trim().length > 0).length;
@@ -500,7 +520,7 @@ async function analyzeMcpServers(
   const suggestions: McpSuggestion[] = [];
   const seenServers = new Set<string>();
   const activeHaystack = activeSkillInfos
-    .map((s) => `${s.name} ${s.description ?? ""}`)
+    .map((s) => `${s.name} ${stripNegativeTriggerClauses(s.description ?? "")}`)
     .join(" ")
     .toLowerCase();
 
@@ -508,6 +528,8 @@ async function analyzeMcpServers(
     const fullPath = path.join(projectDir, relFile);
     let parsed: unknown;
     try {
+      const stat = await fs.stat(fullPath);
+      if (!stat.isFile() || stat.size > MAX_SUGGEST_READ_BYTES) continue;
       const raw = await fs.readFile(fullPath, "utf8");
       parsed = JSON.parse(raw);
     } catch {
@@ -527,12 +549,17 @@ async function analyzeMcpServers(
       if (!clean || seenServers.has(clean)) continue;
       seenServers.add(clean);
 
-      // Check if an active skill already references this MCP server
-      const escaped = escapeRegExp(clean);
-      const alreadyCovered = new RegExp(
-        `(?:^|[^a-z0-9])${escaped}(?:$|[^a-z0-9])`,
-        "i",
-      ).test(activeHaystack);
+      // Check hyphen, space, and underscore variants in active skills
+      const variants = [
+        clean,
+        clean.replace(/-/g, " "),
+        clean.replace(/-/g, "_"),
+      ];
+      const alreadyCovered = variants.some((v) =>
+        new RegExp(`(?:^|[^a-z0-9])${escapeRegExp(v)}(?:$|[^a-z0-9])`, "i").test(
+          activeHaystack,
+        ),
+      );
 
       if (!alreadyCovered) {
         suggestions.push({
@@ -549,90 +576,105 @@ async function analyzeMcpServers(
 
 async function analyzeWorkflowCandidates(
   projectDir: string,
+  workspaces: string[],
   activeSkills: Set<string>,
 ): Promise<WorkflowCandidateSuggestion[]> {
   const candidates: WorkflowCandidateSuggestion[] = [];
+  const seenNames = new Set<string>();
+  const activeNames = [...activeSkills];
+  const hasActiveMatching = (re: RegExp): boolean =>
+    activeNames.some((n) => re.test(n));
 
-  // Check package.json scripts for multi-step release / deploy / migrate / codegen flows
-  try {
-    const raw = await fs.readFile(path.join(projectDir, "package.json"), "utf8");
-    const parsed: unknown = JSON.parse(raw);
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-      return candidates;
-    }
-    const rawScripts = (parsed as Record<string, unknown>).scripts;
-    if (!rawScripts || typeof rawScripts !== "object" || Array.isArray(rawScripts)) {
-      return candidates;
-    }
-    const activeNames = [...activeSkills];
-    const hasActiveMatching = (re: RegExp): boolean =>
-      activeNames.some((n) => re.test(n));
-
-    const interesting: Array<{
-      key: string;
-      suggestedName: string;
-      domainRe: RegExp;
-      label: string;
-      reason: string;
-    }> = [];
-
-    for (const [key, rawCmd] of Object.entries(rawScripts as Record<string, unknown>)) {
-      if (typeof rawCmd !== "string") continue;
-      const cmd = sanitizeTerminalText(rawCmd).slice(0, 60);
-      if (/\brelease\b/i.test(key)) {
-        interesting.push({
-          key,
-          suggestedName: "release-workflow",
-          domainRe: /release/i,
-          label: `npm script "${sanitizeTerminalText(key)}"`,
-          reason: `Codify release checklist & verification around \`${cmd}\``,
-        });
-      } else if (/\b(?:migrate|db:push|db:migrate|prisma:migrate)\b/i.test(key)) {
-        interesting.push({
-          key,
-          suggestedName: "database-migrations",
-          domainRe: /migrat/i,
-          label: `npm script "${sanitizeTerminalText(key)}"`,
-          reason: `Safe migration workflow & rollback checks around \`${cmd}\``,
-        });
-      } else if (/\bdeploy\b/i.test(key)) {
-        interesting.push({
-          key,
-          suggestedName: "deploy-workflow",
-          domainRe: /deploy/i,
-          label: `npm script "${sanitizeTerminalText(key)}"`,
-          reason: `Pre-deploy verification & rollback procedure around \`${cmd}\``,
-        });
-      } else if (/\b(?:codegen|generate)\b/i.test(key)) {
-        interesting.push({
-          key,
-          suggestedName: "code-generation",
-          domainRe: /codegen|generat/i,
-          label: `npm script "${sanitizeTerminalText(key)}"`,
-          reason: `Regeneration order and verification around \`${cmd}\``,
-        });
+  const pkgDirs = [projectDir, ...workspaces];
+  for (const dir of pkgDirs) {
+    const pkgPath = path.join(dir, "package.json");
+    const relSource =
+      path.relative(projectDir, pkgPath).split(path.sep).join("/") ||
+      "package.json";
+    try {
+      const stat = await fs.stat(pkgPath);
+      if (!stat.isFile() || stat.size > MAX_SUGGEST_READ_BYTES) continue;
+      const raw = await fs.readFile(pkgPath, "utf8");
+      const parsed: unknown = JSON.parse(raw);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        continue;
       }
-    }
-
-    const seenNames = new Set<string>();
-    for (const item of interesting) {
+      const rawScripts = (parsed as Record<string, unknown>).scripts;
       if (
-        seenNames.has(item.suggestedName) ||
-        activeSkills.has(item.suggestedName) ||
-        hasActiveMatching(item.domainRe)
+        !rawScripts ||
+        typeof rawScripts !== "object" ||
+        Array.isArray(rawScripts)
       ) {
         continue;
       }
-      seenNames.add(item.suggestedName);
-      candidates.push({
-        source: "package.json",
-        label: item.label,
-        suggestedSkillName: item.suggestedName,
-        reason: item.reason,
-      });
+
+      const interesting: Array<{
+        key: string;
+        suggestedName: string;
+        domainRe: RegExp;
+        label: string;
+        reason: string;
+      }> = [];
+
+      for (const [key, rawCmd] of Object.entries(
+        rawScripts as Record<string, unknown>,
+      )) {
+        if (typeof rawCmd !== "string") continue;
+        const cmdPreview = rawCmd.replace(/\s+/g, " ").trim().slice(0, 60);
+        if (/\brelease\b/i.test(key)) {
+          interesting.push({
+            key,
+            suggestedName: "release-workflow",
+            domainRe: /release/i,
+            label: `npm script "${key}"`,
+            reason: `Codify release checklist & verification around \`${cmdPreview}\``,
+          });
+        } else if (/\b(?:migrate|db:push|db:migrate|prisma:migrate)\b/i.test(key)) {
+          interesting.push({
+            key,
+            suggestedName: "database-migrations",
+            domainRe: /migrat/i,
+            label: `npm script "${key}"`,
+            reason: `Safe migration workflow & rollback checks around \`${cmdPreview}\``,
+          });
+        } else if (/\bdeploy\b/i.test(key)) {
+          interesting.push({
+            key,
+            suggestedName: "deploy-workflow",
+            domainRe: /deploy/i,
+            label: `npm script "${key}"`,
+            reason: `Pre-deploy verification & rollback procedure around \`${cmdPreview}\``,
+          });
+        } else if (/\b(?:codegen|generate)\b/i.test(key)) {
+          interesting.push({
+            key,
+            suggestedName: "code-generation",
+            domainRe: /codegen|generat/i,
+            label: `npm script "${key}"`,
+            reason: `Regeneration order and verification around \`${cmdPreview}\``,
+          });
+        }
+      }
+
+      for (const item of interesting) {
+        if (
+          seenNames.has(item.suggestedName) ||
+          activeSkills.has(item.suggestedName) ||
+          hasActiveMatching(item.domainRe)
+        ) {
+          continue;
+        }
+        seenNames.add(item.suggestedName);
+        candidates.push({
+          source: relSource,
+          label: item.label,
+          suggestedSkillName: item.suggestedName,
+          reason: item.reason,
+        });
+      }
+    } catch {
+      // no package.json
     }
-  } catch {
-    // no package.json
   }
 
   return candidates;
@@ -655,7 +697,8 @@ export async function inferLibraryMatchRules(
     const matchedDeps = new Set<string>();
     const matchedFiles = new Set<string>();
     const matchedLabels: string[] = [];
-    const nameAndDesc = `${skill.name} ${skill.description ?? ""}`.toLowerCase();
+    const positiveDesc = stripNegativeTriggerClauses(skill.description ?? "");
+    const nameAndDesc = `${skill.name} ${positiveDesc}`.toLowerCase();
 
     for (const cat of STACK_CATALOG) {
       const hit = cat.keywords.some((kw) => {
@@ -718,8 +761,7 @@ export async function analyzeProjectSuggestions(
     }
   }
 
-  const libraryToEnable: LibraryEnableSuggestion[] = [];
-  const seenLibrarySuggestions = new Set<string>();
+  const librarySuggestionByName = new Map<string, LibraryEnableSuggestion>();
   const stackGaps: StackGapSuggestion[] = [];
 
   for (const cat of STACK_CATALOG) {
@@ -740,12 +782,15 @@ export async function analyzeProjectSuggestions(
     );
     if (matchingLibSkills.length > 0) {
       for (const libSkill of matchingLibSkills) {
-        if (seenLibrarySuggestions.has(libSkill.name)) continue;
-        seenLibrarySuggestions.add(libSkill.name);
-        libraryToEnable.push({
-          skill: libSkill.name,
-          reasons: signals,
-        });
+        const prev = librarySuggestionByName.get(libSkill.name);
+        if (prev) {
+          prev.reasons = [...new Set([...prev.reasons, ...signals])];
+        } else {
+          librarySuggestionByName.set(libSkill.name, {
+            skill: libSkill.name,
+            reasons: [...signals],
+          });
+        }
       }
       continue;
     }
@@ -764,18 +809,22 @@ export async function analyzeProjectSuggestions(
     });
   }
 
+  const libraryToEnable = [...librarySuggestionByName.values()].sort((a, b) =>
+    a.skill.localeCompare(b.skill),
+  );
+
   const [contextExtractions, mcpSuggestions, workflowCandidates, inferredMatchRules] =
     await Promise.all([
       analyzeInstructionFiles(projectDir, activeSkillSet),
       analyzeMcpServers(projectDir, activeSkillInfos),
-      analyzeWorkflowCandidates(projectDir, activeSkillSet),
+      analyzeWorkflowCandidates(projectDir, facts.workspaces, activeSkillSet),
       inferLibraryMatchRules(librarySkills, index),
     ]);
 
   return {
     projectDir,
     activeSkills: [...activeSkillSet].sort(),
-    libraryToEnable: libraryToEnable.sort((a, b) => a.skill.localeCompare(b.skill)),
+    libraryToEnable,
     stackGaps,
     contextExtractions,
     mcpSuggestions,
@@ -785,7 +834,11 @@ export async function analyzeProjectSuggestions(
 }
 
 function sanitizePromptFragment(raw: string): string {
-  return sanitizeTerminalText(raw).replace(/`/g, "'").slice(0, 120);
+  return sanitizeTerminalText(raw)
+    .replace(/[\u200B\u200C\u2060\u00AD\uFEFF]/g, "")
+    .replace(/<!--|-->/g, "")
+    .replace(/[`[\]]/g, "'")
+    .slice(0, 120);
 }
 
 export function buildAgentSkillPrompt(suggestions: ProjectSuggestions): string {

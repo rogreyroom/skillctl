@@ -1,3 +1,4 @@
+import fs from "node:fs/promises";
 import path from "node:path";
 import * as p from "@clack/prompts";
 import pc from "picocolors";
@@ -24,18 +25,21 @@ import {
   pathExists,
   removeProjectSkillFiles,
   resolveGitInfo,
+  syncGitExclude,
+  syncGitIgnoreFile,
   syncProject,
   syncRaycast,
 } from "../linker.js";
 import { parseNpmInstallSource, runInstallCommand } from "./install.js";
 import {
-  getHomeDir,
   getPrivateLibraryPath,
   getProjectAgentsSkillsDir,
   getProjectLocalManifestPath,
   getProjectManifestPath,
   getProjectTempSkillsDir,
+  isHomeDirectory,
   isSafeSkillSegment,
+  redactUrlCredentials,
   resolveProjectDir,
   resolveSafeChildPath,
 } from "../paths.js";
@@ -43,9 +47,26 @@ import type { InstallMode, ProjectManifest, SkillInfo } from "../types.js";
 import {
   badge,
   formatSkillRow,
+  isInteractiveTty,
   sanitizeTerminalText,
   sectionHeader,
 } from "../ui.js";
+
+function sanitizeSharedManifestSource(rawSource?: string): string | undefined {
+  if (!rawSource) return undefined;
+  const trimmed = rawSource.trim();
+  if (!trimmed) return undefined;
+  // Never commit local machine filesystem paths into shared .skillctl.json
+  if (
+    path.isAbsolute(trimmed) ||
+    trimmed.startsWith("~/") ||
+    trimmed.startsWith("~\\") ||
+    /^[a-zA-Z]:[\\/]/.test(trimmed)
+  ) {
+    return undefined;
+  }
+  return redactUrlCredentials(trimmed);
+}
 
 export interface AddOptions {
   copy?: boolean;
@@ -61,8 +82,13 @@ export async function runProjectAddCommand(
   skillNames: string[],
   options: AddOptions,
 ): Promise<void> {
+  if (options.copy && options.link) {
+    console.error(pc.red("Cannot combine --copy with --link."));
+    process.exitCode = 1;
+    return;
+  }
   const projectDir = await resolveProjectDir(options.dir);
-  if (path.resolve(projectDir) === path.resolve(getHomeDir())) {
+  if (isHomeDirectory(projectDir)) {
     console.error(
       pc.red(
         `Refusing to add project skills in your home directory (${projectDir}) because ~/.agents/skills is your global directory.`,
@@ -90,6 +116,15 @@ export async function runProjectAddCommand(
 
   let targets = skillNames;
   if (targets.length === 0) {
+    if (!isInteractiveTty()) {
+      console.error(
+        pc.red(
+          "Provide at least one skill name (`skillctl add <skill>`) in non-interactive mode.",
+        ),
+      );
+      process.exitCode = 1;
+      return;
+    }
     const candidates = librarySkills.filter(
       (s) => !mergedSkills[s.name] && !globalSet.has(s.name),
     );
@@ -158,8 +193,9 @@ export async function runProjectAddCommand(
     gitExclude: true,
   };
 
-  let touchedShared = false;
-  let touchedLocal = false;
+  let dirtyShared = false;
+  let dirtyLocal = false;
+  const switchedToLinkNames = new Set<string>();
 
   const explicitMode: InstallMode | undefined = options.copy
     ? "copy"
@@ -179,25 +215,37 @@ export async function runProjectAddCommand(
       : explicitMode ?? index.skills[name]?.defaultMode ?? "link";
 
     if (options.temp) {
+      if (sharedManifest.skills[name]?.mode === "copy") {
+        switchedToLinkNames.add(name);
+      }
       localManifest.skills[name] = {
         mode: "link",
         temp: true,
+        createdAt: new Date().toISOString(),
       };
-      delete sharedManifest.skills[name];
-      touchedLocal = true;
+      dirtyLocal = true;
+      if (sharedManifest.skills[name]) {
+        delete sharedManifest.skills[name];
+        dirtyShared = true;
+      }
       continue;
     }
 
     if (options.privateRef) {
+      if (sharedManifest.skills[name]?.mode === "copy") {
+        switchedToLinkNames.add(name);
+      }
+      const safeSource = sanitizeSharedManifestSource(index.skills[name]?.source);
       sharedManifest.skills[name] = {
         mode: "link",
         private: true,
-        ...(index.skills[name]?.source
-          ? { source: index.skills[name].source }
-          : {}),
+        ...(safeSource ? { source: safeSource } : {}),
       };
-      delete localManifest.skills[name];
-      touchedShared = true;
+      dirtyShared = true;
+      if (localManifest.skills[name]) {
+        delete localManifest.skills[name];
+        dirtyLocal = true;
+      }
       continue;
     }
 
@@ -207,10 +255,10 @@ export async function runProjectAddCommand(
     }
 
     if (mode === "copy") {
+      const rawSource = index.skills[name]?.source;
       const publicSource =
-        index.skills[name]?.source &&
-        !parseNpmInstallSource(index.skills[name].source)
-          ? index.skills[name].source
+        rawSource && !parseNpmInstallSource(rawSource)
+          ? sanitizeSharedManifestSource(rawSource)
           : undefined;
       const recordedCommit = index.skills[name]?.commit;
       sharedManifest.skills[name] = {
@@ -218,12 +266,21 @@ export async function runProjectAddCommand(
         ...(publicSource ? { source: publicSource } : {}),
         ...(recordedCommit ? { commit: recordedCommit } : {}),
       };
-      delete localManifest.skills[name];
-      touchedShared = true;
+      dirtyShared = true;
+      if (localManifest.skills[name]) {
+        delete localManifest.skills[name];
+        dirtyLocal = true;
+      }
     } else {
+      if (sharedManifest.skills[name]?.mode === "copy") {
+        switchedToLinkNames.add(name);
+      }
       localManifest.skills[name] = { mode: "link" };
-      delete sharedManifest.skills[name];
-      touchedLocal = true;
+      dirtyLocal = true;
+      if (sharedManifest.skills[name]) {
+        delete sharedManifest.skills[name];
+        dirtyShared = true;
+      }
     }
   }
 
@@ -239,20 +296,28 @@ export async function runProjectAddCommand(
       ),
     );
     process.exitCode = 1;
-    if (!touchedShared && !touchedLocal) return;
+    if (!dirtyShared && !dirtyLocal) return;
   }
 
-  if (touchedShared) {
+  if (dirtyShared) {
     await saveProjectManifest(projectDir, sharedManifest);
-    await removeManifestIfEmpty(getProjectLocalManifestPath(projectDir));
+    await removeManifestIfEmpty(getProjectManifestPath(projectDir), {
+      claude: config.agents.claude,
+    });
   }
-  if (touchedLocal) {
+  if (dirtyLocal) {
     await saveProjectLocalManifest(projectDir, localManifest);
-    await removeManifestIfEmpty(getProjectManifestPath(projectDir));
+    await removeManifestIfEmpty(getProjectLocalManifestPath(projectDir), {
+      claude: config.agents.claude,
+    });
   }
 
   await trackProject(config, projectDir);
-  const result = await syncProject(projectDir, config);
+  const result = await syncProject(projectDir, config, undefined, {
+    ...(switchedToLinkNames.size > 0
+      ? { replaceRealDirSkills: switchedToLinkNames }
+      : {}),
+  });
 
   const addedNames = targets.filter((n) => !blockedPrivateCopy.includes(n));
   if (addedNames.length > 0 && !options.quiet) {
@@ -280,6 +345,15 @@ export async function runProjectRmCommand(
   const index = await loadLibraryIndex(config.libraryPath);
   let targets = skillNames;
   if (targets.length === 0) {
+    if (!isInteractiveTty()) {
+      console.error(
+        pc.red(
+          "Provide at least one skill name (`skillctl rm <skill>`) in non-interactive mode.",
+        ),
+      );
+      process.exitCode = 1;
+      return;
+    }
     const chosen = await p.multiselect({
       message: "Select skills to remove from this project:",
       options: Object.entries(existing.merged.skills).map(([name, entry]) => ({
@@ -308,15 +382,18 @@ export async function runProjectRmCommand(
   }
 
   const useClaude = existing.merged.claude ?? config.agents.claude;
+  const projectTempDir = getProjectTempSkillsDir(projectDir);
   const removed: string[] = [];
 
   for (const name of targets) {
     let found = false;
+    let wasTemp = false;
     if (existing.shared?.skills[name]) {
       delete existing.shared.skills[name];
       found = true;
     }
     if (existing.local?.skills[name]) {
+      wasTemp = Boolean(existing.local.skills[name].temp);
       delete existing.local.skills[name];
       found = true;
     }
@@ -327,6 +404,12 @@ export async function runProjectRmCommand(
         useClaude,
         config.extraTargets?.project,
       );
+      if (wasTemp && isSafeSkillSegment(name)) {
+        await fs.rm(resolveSafeChildPath(projectTempDir, name), {
+          recursive: true,
+          force: true,
+        });
+      }
       removed.push(name);
     }
   }
@@ -341,6 +424,11 @@ export async function runProjectRmCommand(
   }
 
   await syncProject(projectDir, config);
+  const remaining = await loadMergedProjectManifest(projectDir);
+  if (!remaining.merged) {
+    await syncGitExclude(projectDir, []);
+    await syncGitIgnoreFile(projectDir, []);
+  }
 
   if (removed.length > 0) {
     console.log(pc.green(`Removed from project: ${removed.join(", ")}`));
@@ -434,6 +522,16 @@ async function installMissingProjectSkills(
     attempted.push(...names);
   }
 
+  if (strictIntegrity) {
+    for (const skillName of attempted) {
+      const resolved = await resolveSkillSourceDir(config, skillName);
+      if (!resolved) {
+        integrityFailed = true;
+        process.exitCode = 1;
+      }
+    }
+  }
+
   for (const [skillName, expected] of expectedHashes) {
     const resolved = await resolveSkillSourceDir(config, skillName);
     if (!resolved) {
@@ -472,11 +570,13 @@ export async function runProjectSyncCommand(options: {
   fromPackages?: boolean;
   installMissing?: boolean;
   strict?: boolean;
+  force?: boolean;
 }): Promise<void> {
   const config = await loadConfig();
   const syncOpts = {
     ...(options.gitignore ? { gitIgnore: "gitignore" as const } : {}),
     ...(options.fromPackages ? { fromPackages: true } : {}),
+    ...(options.force ? { force: true } : {}),
   };
 
   if (options.all) {
@@ -490,7 +590,18 @@ export async function runProjectSyncCommand(options: {
         console.log(pc.yellow(`Skipping missing directory: ${dir}`));
         continue;
       }
-      const { merged } = await loadMergedProjectManifest(dir);
+      let merged;
+      try {
+        ({ merged } = await loadMergedProjectManifest(dir));
+      } catch (err) {
+        console.error(
+          pc.red(
+            `Invalid manifest in ${sanitizeTerminalText(dir)}: ${err instanceof Error ? err.message : String(err)}`,
+          ),
+        );
+        process.exitCode = 1;
+        continue;
+      }
       if (!merged && !options.fromPackages) continue;
       if (options.installMissing) {
         const res = await installMissingProjectSkills(
@@ -515,6 +626,13 @@ export async function runProjectSyncCommand(options: {
       console.log(
         `${pc.green("✓")} ${pc.bold(path.basename(dir))} ${pc.dim(`(${dir})`)}: ${result.linked.length} linked, ${result.copied.length} copied${pkgPart}, ${result.removed.length} removed`,
       );
+      if (result.skippedDrifted?.length) {
+        console.log(
+          pc.yellow(
+            `  Skipped locally modified copied skill(s) (run \`skillctl diff\` / \`promote\` or pass \`--force\`): ${result.skippedDrifted.join(", ")}`,
+          ),
+        );
+      }
     }
     console.log(pc.cyan(`Synced ${syncedCount} tracked project(s).`));
     return;
@@ -578,6 +696,18 @@ export async function runProjectSyncCommand(options: {
       `Synced project: ${result.linked.length} linked, ${result.copied.length} copied${pkgPart}, ${result.removed.length} removed.`,
     ),
   );
+  if (result.skippedDrifted && result.skippedDrifted.length > 0) {
+    console.log(
+      pc.yellow(
+        `Skipped locally modified copied skill(s) to preserve edits: ${result.skippedDrifted.join(", ")}`,
+      ),
+    );
+    console.log(
+      pc.dim(
+        "  Run `skillctl diff` to inspect, `skillctl promote` to push back to library, or `skillctl sync --force` to overwrite.",
+      ),
+    );
+  }
   if (result.missing.length > 0) {
     console.log(
       pc.yellow(`Missing in library: ${result.missing.join(", ")}`),
@@ -962,7 +1092,11 @@ export async function runListCommand(options: {
         );
       }
       if (localSkills[skill.name]) {
-        badges.push(badge(`local:${localSkills[skill.name].mode}`, "blue"));
+        badges.push(
+          localSkills[skill.name].temp
+            ? badge("temp", "yellow")
+            : badge(`local:${localSkills[skill.name].mode}`, "blue"),
+        );
       }
       if (raycastPinned.has(skill.name))
         badges.push(badge("raycast", "magenta"));

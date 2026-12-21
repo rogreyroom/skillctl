@@ -12,6 +12,7 @@ import {
 import {
   discoverProjectUnmanagedSkills,
   estimateTokens,
+  inspectSkillDir,
   listLibrarySkills,
   loadLibraryIndex,
   RECOMMENDED_MAX_GLOBAL_DESC_CHARS,
@@ -21,6 +22,7 @@ import {
   saveLibraryIndex,
 } from "../library.js";
 import {
+  pathExists,
   removeProjectSkillFiles,
   syncGitExclude,
   syncGitIgnoreFile,
@@ -32,9 +34,14 @@ import {
   getPrivateLibraryPath,
   getProjectLocalManifestPath,
   getProjectManifestPath,
+  getProjectTempSkillsDir,
+  isHomeDirectory,
+  isSafeSkillSegment,
+  pathsEqual,
   resolveProjectDir,
+  resolveSafeChildPath,
 } from "../paths.js";
-import { renderCard, sanitizeTerminalText } from "../ui.js";
+import { isInteractiveTty, renderCard, sanitizeTerminalText } from "../ui.js";
 import { runAuditCommand } from "./audit.js";
 import { runDoctorCommand } from "./doctor.js";
 import { runStatsCommand } from "./stats.js";
@@ -43,7 +50,7 @@ import { runSuggestCommand } from "./suggest.js";
 export async function runDashboardCommand(options: {
   dir?: string;
 } = {}): Promise<void> {
-  if (!process.stdout.isTTY || !process.stdin.isTTY) {
+  if (!isInteractiveTty()) {
     console.error(
       pc.red(
         "Interactive dashboard requires a TTY. Run `skillctl --help` for CLI commands.",
@@ -54,6 +61,7 @@ export async function runDashboardCommand(options: {
   }
 
   const projectDir = await resolveProjectDir(options.dir);
+  const inHomeDir = isHomeDirectory(projectDir);
 
   p.intro(
     pc.cyan(`◆ skillctl dashboard — ${sanitizeTerminalText(path.basename(projectDir))}`),
@@ -90,8 +98,18 @@ export async function runDashboardCommand(options: {
     for (const n of Object.keys(sharedSkills)) {
       if (!combinedDesc.has(n)) combinedDesc.set(n, skillMap.get(n)?.descriptionChars ?? 0);
     }
-    for (const n of Object.keys(localSkills)) {
-      if (!combinedDesc.has(n)) combinedDesc.set(n, skillMap.get(n)?.descriptionChars ?? 0);
+    const projectTempDir = getProjectTempSkillsDir(projectDir);
+    for (const [n, entry] of Object.entries(localSkills)) {
+      if (combinedDesc.has(n)) continue;
+      if (entry.temp && isSafeSkillSegment(n)) {
+        const tempPath = resolveSafeChildPath(projectTempDir, n);
+        if (await pathExists(tempPath)) {
+          const tempInfo = await inspectSkillDir(tempPath);
+          combinedDesc.set(n, tempInfo.descriptionChars ?? 0);
+          continue;
+        }
+      }
+      combinedDesc.set(n, skillMap.get(n)?.descriptionChars ?? 0);
     }
     for (const u of unmanaged) {
       if (!combinedDesc.has(u.name)) combinedDesc.set(u.name, u.info.descriptionChars ?? 0);
@@ -167,6 +185,12 @@ export async function runDashboardCommand(options: {
     }
 
     if (action === "toggle-project") {
+      if (inHomeDir) {
+        p.log.warn(
+          `Cannot toggle project skills in your home directory (${projectDir}) because ~/.agents/skills is your global directory. Use "Toggle global skills" or run inside a project repository.`,
+        );
+        continue;
+      }
       const nonGlobal = librarySkills.filter((s) => !globalSet.has(s.name));
       if (nonGlobal.length === 0) {
         p.log.warn("All library skills are already enabled globally.");
@@ -190,6 +214,22 @@ export async function runDashboardCommand(options: {
       if (p.isCancel(chosen)) continue;
 
       const selectedSet = new Set(chosen as string[]);
+      const deselectedRepoCopies = [...currentActive].filter(
+        (n) =>
+          offeredNames.has(n) &&
+          !selectedSet.has(n) &&
+          sharedSkills[n]?.mode === "copy",
+      );
+      if (deselectedRepoCopies.length > 0) {
+        const confirmRepoDelete = await p.confirm({
+          message: `Remove ${deselectedRepoCopies.length} team-shared [repo] skill(s) from .skillctl.json and disk (${deselectedRepoCopies.join(", ")})?`,
+          initialValue: false,
+        });
+        if (p.isCancel(confirmRepoDelete) || !confirmRepoDelete) {
+          for (const n of deselectedRepoCopies) selectedSet.add(n);
+        }
+      }
+
       const sharedManifest = existing.shared ?? { skills: {}, claude: config.agents.claude };
       const localManifest = existing.local ?? {
         skills: {},
@@ -199,8 +239,13 @@ export async function runDashboardCommand(options: {
       const useClaude = existing.merged?.claude ?? config.agents.claude;
 
       // Only remove skills that were actually offered in the multiselect (preserve temp, missing, private-ref, global-dup entries)
+      const fs = await import("node:fs/promises");
+      const projectTempDir = getProjectTempSkillsDir(projectDir);
       for (const name of currentActive) {
         if (!offeredNames.has(name) || selectedSet.has(name)) continue;
+        const wasTemp = Boolean(
+          localManifest.skills[name]?.temp || sharedManifest.skills[name]?.temp,
+        );
         delete sharedManifest.skills[name];
         delete localManifest.skills[name];
         await removeProjectSkillFiles(
@@ -209,6 +254,12 @@ export async function runDashboardCommand(options: {
           useClaude,
           config.extraTargets?.project,
         );
+        if (wasTemp && isSafeSkillSegment(name)) {
+          await fs.rm(resolveSafeChildPath(projectTempDir, name), {
+            recursive: true,
+            force: true,
+          });
+        }
       }
       // Add newly selected as personal symlink
       for (const name of selectedSet) {
@@ -221,22 +272,30 @@ export async function runDashboardCommand(options: {
         await saveProjectManifest(projectDir, sharedManifest);
       } else if (existing.shared) {
         await saveProjectManifest(projectDir, sharedManifest);
-        await removeManifestIfEmpty(getProjectManifestPath(projectDir));
+        await removeManifestIfEmpty(getProjectManifestPath(projectDir), {
+          claude: config.agents.claude,
+        });
       }
       if (Object.keys(localManifest.skills).length > 0) {
         await saveProjectLocalManifest(projectDir, localManifest);
       } else if (existing.local) {
         await saveProjectLocalManifest(projectDir, localManifest);
-        await removeManifestIfEmpty(getProjectLocalManifestPath(projectDir));
+        await removeManifestIfEmpty(getProjectLocalManifestPath(projectDir), {
+          claude: config.agents.claude,
+        });
       }
       await trackProject(config, projectDir);
       const res = await syncProject(projectDir, config);
-      if (
-        Object.keys(sharedManifest.skills).length === 0 &&
-        Object.keys(localManifest.skills).length === 0
-      ) {
+      const afterSync = await loadMergedProjectManifest(projectDir);
+      if (!afterSync.merged) {
         await syncGitExclude(projectDir, []);
         await syncGitIgnoreFile(projectDir, []);
+      }
+      if (
+        config.raycast.activeProject &&
+        pathsEqual(config.raycast.activeProject, projectDir)
+      ) {
+        await syncRaycast(config, index);
       }
       p.log.success(
         `Synced project: ${res.linked.length} linked, ${res.copied.length} copied, ${res.removed.length} removed.`,
@@ -249,6 +308,7 @@ export async function runDashboardCommand(options: {
         p.log.warn("No skills found in library.");
         continue;
       }
+      const unofferedGlobals = index.global.filter((n) => !skillMap.has(n));
       const chosen = await p.multiselect({
         message: "Select always-on global skills:",
         options: librarySkills.map((s) => ({
@@ -260,7 +320,9 @@ export async function runDashboardCommand(options: {
         required: false,
       });
       if (p.isCancel(chosen)) continue;
-      index.global = [...new Set(chosen as string[])].sort();
+      index.global = [
+        ...new Set([...unofferedGlobals, ...(chosen as string[])]),
+      ].sort();
       await saveLibraryIndex(config.libraryPath, index);
       const res = await syncGlobal(config, index);
       await syncRaycast(config, index);

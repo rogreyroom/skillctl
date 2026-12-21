@@ -21,13 +21,20 @@ export async function runDoctorCommand(options: {
 
   if (options.json) {
     let fixedCount = 0;
+    let fixFailureCount = 0;
     const serialized = [];
     for (const issue of issues) {
       let fixed = false;
+      let fixError: string | undefined;
       if (options.fix && issue.fixable && issue.fix) {
-        await issue.fix();
-        fixed = true;
-        fixedCount++;
+        try {
+          await issue.fix();
+          fixed = true;
+          fixedCount++;
+        } catch (err) {
+          fixFailureCount++;
+          fixError = err instanceof Error ? err.message : String(err);
+        }
       }
       serialized.push({
         severity: issue.severity,
@@ -37,6 +44,7 @@ export async function runDoctorCommand(options: {
         ...(issue.projectDir ? { projectDir: issue.projectDir } : {}),
         fixable: issue.fixable,
         fixed,
+        ...(fixError ? { fixError } : {}),
       });
     }
     const errorCount = serialized.filter(
@@ -45,17 +53,19 @@ export async function runDoctorCommand(options: {
     const warnCount = serialized.filter(
       (i) => i.severity === "warn" && !i.fixed,
     ).length;
-    const failed = errorCount > 0 || (isStrict && warnCount > 0);
+    const failed =
+      fixFailureCount > 0 || errorCount > 0 || (isStrict && warnCount > 0);
     console.log(
       JSON.stringify(
         {
-          healthy: errorCount === 0 && warnCount === 0,
+          healthy: errorCount === 0 && warnCount === 0 && fixFailureCount === 0,
           strict: isStrict,
           passed: !failed,
           ...(options.all
             ? { checkedProjects: config.trackedProjects.length }
             : {}),
           fixedCount,
+          ...(fixFailureCount > 0 ? { fixFailureCount } : {}),
           errorCount,
           warnCount,
           issues: serialized,
@@ -83,6 +93,7 @@ export async function runDoctorCommand(options: {
   }
 
   let fixedCount = 0;
+  let fixFailureCount = 0;
   let remainingErrors = 0;
   let remainingWarns = 0;
 
@@ -91,11 +102,23 @@ export async function runDoctorCommand(options: {
     const safeMessage = sanitizeTerminalText(issue.message);
 
     if (options.fix && issue.fixable && issue.fix) {
-      await issue.fix();
-      fixedCount++;
-      console.log(
-        `  ${badge("FIXED", "green")} ${scopeTag} ${safeMessage}`,
-      );
+      try {
+        await issue.fix();
+        fixedCount++;
+        console.log(
+          `  ${badge("FIXED", "green")} ${scopeTag} ${safeMessage}`,
+        );
+      } catch (err) {
+        fixFailureCount++;
+        if (issue.severity === "error") remainingErrors++;
+        else remainingWarns++;
+        const errMsg = sanitizeTerminalText(
+          err instanceof Error ? err.message : String(err),
+        );
+        console.log(
+          `  ${badge("FIX FAILED", "red")} ${scopeTag} ${safeMessage} ${pc.red(`(${errMsg})`)}`,
+        );
+      }
     } else {
       if (issue.severity === "error") remainingErrors++;
       else remainingWarns++;
@@ -106,11 +129,14 @@ export async function runDoctorCommand(options: {
   }
 
   console.log("");
-  const failed = remainingErrors > 0 || (isStrict && remainingWarns > 0);
+  const failed =
+    fixFailureCount > 0 || remainingErrors > 0 || (isStrict && remainingWarns > 0);
   if (options.fix) {
     const remaining = remainingErrors + remainingWarns;
+    const summaryIcon = failed ? icons.err : remaining > 0 ? icons.warn : icons.ok;
+    const summaryColor = failed ? pc.red : pc.cyan;
     console.log(
-      `  ${icons.ok} ${pc.cyan(`Doctor finished: ${fixedCount} fixed, ${remaining} remaining.`)}\n`,
+      `  ${summaryIcon} ${summaryColor(`Doctor finished: ${fixedCount} fixed, ${remaining} remaining${fixFailureCount > 0 ? `, ${fixFailureCount} fix failure(s)` : ""}.`)}\n`,
     );
   } else {
     const summary = [

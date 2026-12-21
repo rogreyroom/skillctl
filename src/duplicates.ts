@@ -1,4 +1,5 @@
 import { loadMergedProjectManifest } from "./config.js";
+import { normalizePathForCompare } from "./paths.js";
 import type { LibraryIndex } from "./types.js";
 
 export function findGlobalDuplicates(
@@ -6,7 +7,7 @@ export function findGlobalDuplicates(
   index: LibraryIndex,
 ): string[] {
   const globalSet = new Set(index.global);
-  return skillNames.filter((name) => globalSet.has(name));
+  return [...new Set(skillNames)].filter((name) => globalSet.has(name));
 }
 
 export interface ProjectDuplicateHit {
@@ -19,17 +20,33 @@ export async function findProjectDuplicates(
   projectDirs: string[],
 ): Promise<ProjectDuplicateHit[]> {
   const targetSet = new Set(skillNames);
-  const hits: ProjectDuplicateHit[] = [];
-
-  for (const projectDir of projectDirs) {
-    const { merged } = await loadMergedProjectManifest(projectDir);
-    if (!merged) continue;
-    for (const skill of Object.keys(merged.skills)) {
-      if (targetSet.has(skill)) {
-        hits.push({ skill, projectDir });
-      }
+  const seenDirs = new Set<string>();
+  const uniqueDirs: string[] = [];
+  for (const dir of projectDirs) {
+    const key = normalizePathForCompare(dir);
+    if (!seenDirs.has(key)) {
+      seenDirs.add(key);
+      uniqueDirs.push(dir);
     }
   }
 
-  return hits;
+  const results = await Promise.all(
+    uniqueDirs.map(async (projectDir) => {
+      try {
+        const { merged } = await loadMergedProjectManifest(projectDir);
+        if (!merged) return [];
+        const dirHits: ProjectDuplicateHit[] = [];
+        for (const skill of Object.keys(merged.skills)) {
+          if (targetSet.has(skill)) {
+            dirHits.push({ skill, projectDir });
+          }
+        }
+        return dirHits;
+      } catch {
+        return [];
+      }
+    }),
+  );
+
+  return results.flat();
 }

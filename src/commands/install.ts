@@ -1,4 +1,5 @@
 import { execFile, spawn } from "node:child_process";
+import fsSync from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -23,15 +24,21 @@ import {
   isValidSkillName,
   listLibrarySkills,
   loadLibraryIndex,
+  MAX_SKILL_NAME_LENGTH,
   saveLibraryIndex,
 } from "../library.js";
 import {
+  expandHome,
   getGlobalAgentsSkillsDir,
   getGlobalClaudeSkillsDir,
   getHomeDir,
   getLibrarySkillsDir,
   getPrivateLibraryPath,
+  isHomeDirectory,
+  isPathInside,
   isSafeSkillSegment,
+  pathsEqual,
+  redactUrlCredentials,
   resolveProjectDir,
   resolveSafeChildPath,
 } from "../paths.js";
@@ -187,20 +194,33 @@ export async function discoverRepoPlugins(
             ? entry.description.trim()
             : undefined;
         let skillDirs: string[] = [];
+        let realRoot = resolvedRoot;
+        try {
+          realRoot = await fs.realpath(resolvedRoot);
+        } catch {
+          realRoot = resolvedRoot;
+        }
 
         if (Array.isArray(entry.skills) && entry.skills.length > 0) {
           for (const rel of entry.skills) {
             if (typeof rel !== "string") continue;
             const candidate = path.resolve(resolvedRoot, rel);
             if (
-              candidate !== resolvedRoot &&
-              !candidate.startsWith(resolvedRoot + path.sep)
+              !pathsEqual(candidate, resolvedRoot) &&
+              !isPathInside(candidate, resolvedRoot)
             ) {
               continue;
             }
             try {
-              await fs.access(path.join(candidate, "SKILL.md"));
-              skillDirs.push(candidate);
+              const realCandidate = await fs.realpath(candidate);
+              if (
+                !pathsEqual(realCandidate, realRoot) &&
+                !isPathInside(realCandidate, realRoot)
+              ) {
+                continue;
+              }
+              await fs.access(path.join(realCandidate, "SKILL.md"));
+              skillDirs.push(realCandidate);
             } catch {
               // skip missing listed paths
             }
@@ -211,12 +231,22 @@ export async function discoverRepoPlugins(
               ? path.resolve(resolvedRoot, entry.source)
               : resolvedRoot;
           if (
-            srcBase === resolvedRoot ||
-            srcBase.startsWith(resolvedRoot + path.sep)
+            pathsEqual(srcBase, resolvedRoot) ||
+            isPathInside(srcBase, resolvedRoot)
           ) {
-            skillDirs = await findSkillDirsRecursive(srcBase, {
-              includeDeprecated,
-            });
+            try {
+              const realSrcBase = await fs.realpath(srcBase);
+              if (
+                pathsEqual(realSrcBase, realRoot) ||
+                isPathInside(realSrcBase, realRoot)
+              ) {
+                skillDirs = await findSkillDirsRecursive(realSrcBase, {
+                  includeDeprecated,
+                });
+              }
+            } catch {
+              // skip unreadable source
+            }
           }
         }
 
@@ -342,7 +372,7 @@ export function parseGitSource(source: string): ParsedGitSource | null {
   );
   if (treeMatch) {
     const [, ownerRepo, branch, rawSubpath] = treeMatch;
-    if (branch.startsWith("-")) return null;
+    if (!isValidGitRef(branch)) return null;
     if (rawSubpath && rawSubpath.split("/").some((seg) => seg === "..")) {
       return null;
     }
@@ -364,6 +394,53 @@ export function parseGitSource(source: string): ParsedGitSource | null {
     }
   }
   return null;
+}
+
+/**
+ * Determine whether `source` refers to an existing local directory without
+ * allowing accidental local subdirectories to shadow remote `owner/repo` shorthand,
+ * URLs, or `npm:` specs.
+ */
+export async function resolveLocalSkillSource(
+  source: string,
+): Promise<string | null> {
+  const trimmed = source.trim();
+  if (!trimmed) return null;
+
+  const isExplicitPath =
+    trimmed === "." ||
+    trimmed === ".." ||
+    trimmed.startsWith("./") ||
+    trimmed.startsWith("../") ||
+    trimmed.startsWith(".\\") ||
+    trimmed.startsWith("..\\") ||
+    trimmed.startsWith("/") ||
+    trimmed.startsWith("~/") ||
+    trimmed.startsWith("~\\") ||
+    /^[a-zA-Z]:[\\/]/.test(trimmed) ||
+    trimmed.startsWith("\\\\");
+
+  if (!isExplicitPath) {
+    if (
+      /^https?:\/\//i.test(trimmed) ||
+      /^git@/i.test(trimmed) ||
+      parseNpmInstallSource(trimmed) !== null ||
+      GITHUB_OWNER_REPO_SHORTHAND_RE.test(trimmed)
+    ) {
+      return null;
+    }
+  }
+
+  const candidate =
+    trimmed.startsWith("~/") || trimmed.startsWith("~\\")
+      ? expandHome(trimmed)
+      : path.resolve(trimmed);
+  try {
+    const stat = await fs.stat(candidate);
+    return stat.isDirectory() ? candidate : null;
+  } catch {
+    return null;
+  }
 }
 
 const NPM_PKG_SPEC_RE =
@@ -407,20 +484,34 @@ export async function findInstalledSkillsInSandbox(
   sandboxRoot: string,
   maxDepth = 6,
 ): Promise<string[]> {
+  const realRoot = await fs.realpath(sandboxRoot);
   const byName = new Map<string, { dir: string; isSymlink: boolean }>();
+  const visitedRealDirs = new Set<string>();
 
   async function walk(dir: string, depth: number): Promise<void> {
     if (depth > maxDepth) return;
+    let realDir: string;
     try {
-      await fs.access(path.join(dir, "SKILL.md"));
+      realDir = await fs.realpath(dir);
+    } catch {
+      return;
+    }
+    if (!pathsEqual(realDir, realRoot) && !isPathInside(realDir, realRoot)) {
+      return;
+    }
+    if (visitedRealDirs.has(realDir)) return;
+    visitedRealDirs.add(realDir);
+
+    try {
+      await fs.access(path.join(realDir, "SKILL.md"));
       const lstat = await fs.lstat(dir);
       const isSymlink = lstat.isSymbolicLink();
-      const info = await inspectSkillDir(dir);
+      const info = await inspectSkillDir(realDir);
       const name = info.frontmatterName || info.name;
       if (isSafeSkillSegment(name)) {
         const existing = byName.get(name);
         if (!existing || (existing.isSymlink && !isSymlink)) {
-          byName.set(name, { dir, isSymlink });
+          byName.set(name, { dir: realDir, isSymlink });
         }
       }
       return;
@@ -430,7 +521,7 @@ export async function findInstalledSkillsInSandbox(
 
     let entries;
     try {
-      entries = await fs.readdir(dir, { withFileTypes: true });
+      entries = await fs.readdir(realDir, { withFileTypes: true });
     } catch {
       return;
     }
@@ -438,9 +529,16 @@ export async function findInstalledSkillsInSandbox(
     for (const entry of entries) {
       if (SANDBOX_SKIP_DIRS.has(entry.name)) continue;
       if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
-      const fullPath = path.join(dir, entry.name);
+      const fullPath = path.join(realDir, entry.name);
       try {
-        const stat = await fs.stat(fullPath);
+        const targetReal = await fs.realpath(fullPath);
+        if (
+          !pathsEqual(targetReal, realRoot) &&
+          !isPathInside(targetReal, realRoot)
+        ) {
+          continue;
+        }
+        const stat = await fs.stat(targetReal);
         if (!stat.isDirectory()) continue;
       } catch {
         continue;
@@ -458,27 +556,77 @@ export type NpmInstallerRunner = (params: {
   token?: string;
   sandboxRoot: string;
   workDir: string;
+  silent?: boolean;
 }) => Promise<void>;
+
+function buildMinimalNpmSandboxEnv(sandboxRoot: string): NodeJS.ProcessEnv {
+  const allowKeys = [
+    "PATH",
+    "Path",
+    "USER",
+    "LOGNAME",
+    "HOMEDRIVE",
+    "HOMEPATH",
+    "SystemDrive",
+    "USERDOMAIN",
+    "SYSTEMROOT",
+    "SystemRoot",
+    "COMSPEC",
+    "ComSpec",
+    "PATHEXT",
+    "TMP",
+    "TEMP",
+    "TMPDIR",
+    "TERM",
+    "LANG",
+    "LC_ALL",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "NO_PROXY",
+    "http_proxy",
+    "https_proxy",
+    "no_proxy",
+    "npm_config_proxy",
+    "npm_config_https_proxy",
+    "npm_config_noproxy",
+    "npm_config_cafile",
+    "npm_config_strict_ssl",
+    "NODE_EXTRA_CA_CERTS",
+    "SSL_CERT_FILE",
+    "npm_config_registry",
+  ];
+  const env: NodeJS.ProcessEnv = {};
+  for (const key of allowKeys) {
+    if (process.env[key] !== undefined) {
+      env[key] = process.env[key];
+    }
+  }
+  env.HOME = sandboxRoot;
+  env.USERPROFILE = sandboxRoot;
+  env.XDG_CONFIG_HOME = path.join(sandboxRoot, ".config");
+  env.APPDATA = path.join(sandboxRoot, "AppData", "Roaming");
+  env.LOCALAPPDATA = path.join(sandboxRoot, "AppData", "Local");
+  env.npm_config_cache = path.join(sandboxRoot, ".npm-cache");
+  return env;
+}
+
+const SAFE_INSTALL_TOKEN_RE = /^[A-Za-z0-9._~+/=:-]+$/;
 
 async function defaultRunNpmSkillInstaller(params: {
   pkgSpec: string;
   token?: string;
   sandboxRoot: string;
   workDir: string;
+  silent?: boolean;
 }): Promise<void> {
+  if (params.token && /[\x00-\x1f\x7f]/.test(params.token)) {
+    throw new Error("Install token contains unsupported control characters.");
+  }
   const args = ["--yes", params.pkgSpec];
   if (params.token) {
     args.push(`--token=${params.token}`);
   }
-  const env: NodeJS.ProcessEnv = {
-    ...process.env,
-    HOME: params.sandboxRoot,
-    USERPROFILE: params.sandboxRoot,
-    XDG_CONFIG_HOME: path.join(params.sandboxRoot, ".config"),
-    npm_config_cache:
-      process.env.npm_config_cache ||
-      path.join(os.tmpdir(), "skillctl-npm-cache"),
-  };
+  const env = buildMinimalNpmSandboxEnv(params.sandboxRoot);
 
   // Pre-seed standard agent directories inside the isolated HOME sandbox so
   // third-party installers that probe for installed agents (e.g. ~/.claude, ~/.agents)
@@ -490,12 +638,38 @@ async function defaultRunNpmSkillInstaller(params: {
     recursive: true,
   });
 
+  // On Windows, invoke npm's npx-cli.js via Node directly so we never pass arguments through cmd.exe (`shell: true`)
+  let command = "npx";
+  let spawnArgs = args;
+  let useShell = false;
+  if (process.platform === "win32") {
+    const npxCliJs = path.join(
+      path.dirname(process.execPath),
+      "node_modules",
+      "npm",
+      "bin",
+      "npx-cli.js",
+    );
+    if (fsSync.existsSync(npxCliJs)) {
+      command = process.execPath;
+      spawnArgs = [npxCliJs, ...args];
+    } else {
+      useShell = true;
+    }
+  }
+
+  if (useShell && params.token && !SAFE_INSTALL_TOKEN_RE.test(params.token)) {
+    throw new Error(
+      "Install token contains unsupported control or shell metacharacters for shell fallback.",
+    );
+  }
+
   await new Promise<void>((resolve, reject) => {
-    const child = spawn("npx", args, {
+    const child = spawn(command, spawnArgs, {
       cwd: params.workDir,
       env,
-      stdio: "inherit",
-      shell: process.platform === "win32",
+      stdio: params.silent ? ["ignore", "ignore", "pipe"] : "inherit",
+      shell: useShell,
     });
     child.on("error", reject);
     child.on("exit", (code) => {
@@ -611,10 +785,13 @@ export async function runInstallCommand(
   const effectiveToken = options.token ?? process.env.SKILLCTL_INSTALL_TOKEN;
   const isPrivateInstall = Boolean(options.private || effectiveToken);
   const groupName = options.group?.replace(/^@/, "").trim();
-  if (groupName && !isValidSkillName(groupName)) {
+  if (
+    groupName &&
+    (!isValidSkillName(groupName) || groupName.length > MAX_SKILL_NAME_LENGTH)
+  ) {
     console.error(
       pc.red(
-        `Invalid group name "${groupName}". Use kebab-case (e.g. emil, pstack, document-skills).`,
+        `Invalid group name "${groupName}". Use kebab-case (<= ${MAX_SKILL_NAME_LENGTH} chars, e.g. emil, pstack, document-skills).`,
       ),
     );
     process.exitCode = 1;
@@ -632,7 +809,7 @@ export async function runInstallCommand(
   // Prevent accidentally running `install --project` against $HOME (whose .agents/skills IS global)
   if (options.project) {
     const resolvedDir = await resolveProjectDir(options.dir);
-    if (path.resolve(resolvedDir) === path.resolve(getHomeDir())) {
+    if (isHomeDirectory(resolvedDir)) {
       console.error(
         pc.red(
           `Refusing to use --project in your home directory (${resolvedDir}) because ~/.agents/skills is your global directory.`,
@@ -675,12 +852,11 @@ export async function runInstallCommand(
   let parsedCanonicalSource: string | undefined;
 
   try {
-    let isLocal = false;
-    try {
-      await fs.access(searchRoot);
-      isLocal = true;
-    } catch {
-      isLocal = false;
+    const localResolved = await resolveLocalSkillSource(source);
+    const isLocal = localResolved !== null;
+    if (localResolved) {
+      searchRoot = localResolved;
+      repoRootForGit = localResolved;
     }
 
     if (isLocal && pinRef) {
@@ -731,6 +907,7 @@ export async function runInstallCommand(
           token: effectiveToken,
           sandboxRoot: tempDir,
           workDir,
+          silent: Boolean(options.json),
         });
         searchRoot = tempDir;
         repoRootForGit = tempDir;
@@ -745,18 +922,31 @@ export async function runInstallCommand(
         }
         parsedSkillHint = parsed.skillHint;
         parsedCanonicalSource = parsed.canonicalSource;
+        const safeRepoUrl = redactUrlCredentials(parsed.repoUrl);
+        if (
+          /^http:\/\/(?!localhost\b|127\.0\.0\.1\b|\[::1\])/i.test(safeRepoUrl) &&
+          !options.json
+        ) {
+          console.warn(
+            pc.yellow(
+              `Warning: cloning over unencrypted HTTP (${sanitizeTerminalText(safeRepoUrl)}). Prefer HTTPS or SSH.`,
+            ),
+          );
+        }
         tempDir = await fs.mkdtemp(
           path.join(os.tmpdir(), "skillctl-install-"),
         );
         if (!options.json) {
           console.log(
             pc.dim(
-              `Cloning ${sanitizeTerminalText(parsed.repoUrl)}${pinRef ? ` @ ${sanitizeTerminalText(pinRef)}` : ""}...`,
+              `Cloning ${sanitizeTerminalText(safeRepoUrl)}${pinRef ? ` @ ${sanitizeTerminalText(pinRef)}` : ""}...`,
             ),
           );
         }
         if (pinRef) {
-          await execFileAsync("git", ["clone", "--", parsed.repoUrl, tempDir]);
+          // Omit --branch when --pin is set so pinning to a tag/commit on another branch still works
+          const cloneArgs = ["clone", "--", parsed.repoUrl, tempDir];
+          await execFileAsync("git", cloneArgs);
           await execFileAsync("git", ["checkout", "--quiet", "--detach", pinRef], {
             cwd: tempDir,
           });
@@ -773,8 +963,8 @@ export async function runInstallCommand(
           ? path.resolve(tempDir, parsed.subpath)
           : tempDir;
         if (
-          searchRoot !== tempDir &&
-          !searchRoot.startsWith(tempDir + path.sep)
+          !pathsEqual(searchRoot, tempDir) &&
+          !isPathInside(searchRoot, tempDir)
         ) {
           console.error(
             pc.red(`Unsafe subpath "${sanitizeTerminalText(parsed.subpath ?? "")}" in URL.`),
@@ -789,8 +979,8 @@ export async function runInstallCommand(
             fs.realpath(searchRoot),
           ]);
           if (
-            realSearch !== realTemp &&
-            !realSearch.startsWith(realTemp + path.sep)
+            !pathsEqual(realSearch, realTemp) &&
+            !isPathInside(realSearch, realTemp)
           ) {
             console.error(
               pc.red(`Unsafe symlink subpath "${sanitizeTerminalText(parsed.subpath ?? "")}" resolves outside cloned repository.`),
@@ -827,12 +1017,14 @@ export async function runInstallCommand(
         (pl) => pl.name.toLowerCase() === options.plugin!.trim().toLowerCase(),
       );
       if (!wantedPlugin) {
-        const available = plugins.map((pl) => pl.name).join(", ");
+        const available = plugins
+          .map((pl) => sanitizeTerminalText(pl.name))
+          .join(", ");
         console.error(
           pc.red(
             available
-              ? `Plugin "${options.plugin}" not found. Available plugin(s): ${available}`
-              : `No plugin manifest (.claude-plugin/marketplace.json or plugin.json) found in ${source}.`,
+              ? `Plugin "${sanitizeTerminalText(options.plugin)}" not found. Available plugin(s): ${available}`
+              : `No plugin manifest (.claude-plugin/marketplace.json or plugin.json) found in ${sanitizeTerminalText(redactUrlCredentials(source))}.`,
           ),
         );
         process.exitCode = 1;
@@ -846,7 +1038,11 @@ export async function runInstallCommand(
     }
 
     if (skillDirs.length === 0) {
-      console.error(pc.red(`No SKILL.md folders found in ${source}.`));
+      console.error(
+        pc.red(
+          `No SKILL.md folders found in ${sanitizeTerminalText(redactUrlCredentials(source))}.`,
+        ),
+      );
       process.exitCode = 1;
       return;
     }
@@ -859,15 +1055,31 @@ export async function runInstallCommand(
       estimatedTokens?: number;
       plugins: string[];
     }> = [];
+    const seenSkillNames = new Set<string>();
     for (const dir of skillDirs) {
       const info = await inspectSkillDir(dir);
       const skillName = info.frontmatterName || info.name;
       if (!isSafeSkillSegment(skillName)) {
-        console.warn(
-          pc.yellow(`Skipping unsafe skill name "${skillName}" from ${dir}.`),
-        );
+        if (!options.json) {
+          console.warn(
+            pc.yellow(
+              `Skipping unsafe skill name "${sanitizeTerminalText(skillName)}" from ${dir}.`,
+            ),
+          );
+        }
         continue;
       }
+      if (seenSkillNames.has(skillName)) {
+        if (!options.json) {
+          console.warn(
+            pc.yellow(
+              `Skipping duplicate skill "${sanitizeTerminalText(skillName)}" from ${dir}.`,
+            ),
+          );
+        }
+        continue;
+      }
+      seenSkillNames.add(skillName);
       inspected.push({
         dir,
         name: skillName,
@@ -879,6 +1091,7 @@ export async function runInstallCommand(
     }
 
     let selected = inspected;
+    let notFound: string[] = [];
 
     // Filter by --skill flag(s) (or skill segment extracted from skills.sh/<owner>/<repo>/<skill>)
     const effectiveSkillFilter =
@@ -896,7 +1109,7 @@ export async function runInstallCommand(
       );
       selected = selected.filter((item) => wanted.has(item.name));
       const foundNames = new Set(selected.map((s) => s.name));
-      const notFound = [...wanted].filter((n) => !foundNames.has(n));
+      notFound = [...wanted].filter((n) => !foundNames.has(n));
       if (notFound.length > 0 && !options.json) {
         console.log(
           pc.yellow(
@@ -911,6 +1124,28 @@ export async function runInstallCommand(
             ),
           );
         }
+      }
+      if (selected.length === 0) {
+        process.exitCode = 1;
+        if (options.json) {
+          console.log(
+            JSON.stringify(
+              {
+                source: redactUrlCredentials(source),
+                private: isPrivateInstall,
+                installed: [],
+                skipped: [],
+                skippedPrivateShadow: [],
+                blocked: [],
+                auditWarnings: [],
+                notFound,
+              },
+              null,
+              2,
+            ),
+          );
+        }
+        return;
       }
     }
 
@@ -1008,18 +1243,29 @@ export async function runInstallCommand(
     }
 
     // Interactive picker when --select is passed, OR safety prompt for large repos in TTY
+    if (options.select && selected.length > 1 && !isInteractiveTty()) {
+      console.error(
+        pc.red(
+          "`--select` requires an interactive TTY. Pass `--skill <name>` or `--all` in non-interactive environments.",
+        ),
+      );
+      process.exitCode = 1;
+      return;
+    }
+
     const shouldPromptSelect =
       selected.length > 1 &&
+      !options.json &&
       (options.select ||
         (!options.all &&
           !options.skill?.length &&
           !options.plugin &&
           selected.length > LARGE_REPO_PROMPT_THRESHOLD &&
-          Boolean(process.stdout.isTTY && process.stdin.isTTY)));
+          isInteractiveTty()));
 
     if (shouldPromptSelect) {
       const chosen = await p.multiselect({
-        message: `Found ${selected.length} skills in ${sanitizeTerminalText(source)} — select skills to install (or re-run with --all):`,
+        message: `Found ${selected.length} skills in ${sanitizeTerminalText(redactUrlCredentials(source))} — select skills to install (or re-run with --all):`,
         options: selected.map((item) => ({
           value: item.name,
           label: sanitizeTerminalText(item.name),
@@ -1042,22 +1288,33 @@ export async function runInstallCommand(
 
     const installed: string[] = [];
     const skipped: string[] = [];
+    const skippedPrivateShadow: string[] = [];
     const blocked: Array<{ name: string; reasons: BlockedAuditReason[] }> = [];
     const auditWarnings: Array<{ name: string; count: number }> = [];
     const overriddenAuditCodes = new Map<string, string[]>();
+    const preIndex = await loadLibraryIndex(config.libraryPath);
 
     for (const item of selected) {
       const skillName = item.name;
       const destDir = resolveSafeChildPath(destBaseDir, skillName);
 
-      let exists = false;
-      try {
-        await fs.access(destDir);
-        exists = true;
-      } catch {
-        exists = false;
+      // Guard against installing a public copy that would be silently shadowed by an existing private skill
+      let existingPrivDirToRemove: string | null = null;
+      if (!isPrivateInstall) {
+        const existingPrivDir = resolveSafeChildPath(privateLibraryDir, skillName);
+        if (
+          (await pathExists(existingPrivDir)) ||
+          preIndex.skills[skillName]?.private
+        ) {
+          if (!options.overwrite) {
+            skippedPrivateShadow.push(skillName);
+            continue;
+          }
+          existingPrivDirToRemove = existingPrivDir;
+        }
       }
 
+      const exists = await pathExists(destDir);
       if (exists && !options.overwrite) {
         skipped.push(skillName);
         continue;
@@ -1093,9 +1350,11 @@ export async function runInstallCommand(
       if (expectedHash) {
         const actualHash = await computeDirHash(item.dir);
         if (actualHash !== expectedHash) {
-          console.error(
-            `${badge("HASH MISMATCH", "red")} ${pc.yellow(`Upstream "${sanitizeTerminalText(skillName)}" hash (${actualHash}) differs from manifest lock hash (${sanitizeTerminalText(expectedHash)}).`)}`,
-          );
+          if (!options.json) {
+            console.error(
+              `${badge("HASH MISMATCH", "red")} ${pc.yellow(`Upstream "${sanitizeTerminalText(skillName)}" hash (${actualHash}) differs from manifest lock hash (${sanitizeTerminalText(expectedHash)}).`)}`,
+            );
+          }
           if (options.strictIntegrity) {
             blocked.push({
               name: skillName,
@@ -1112,6 +1371,9 @@ export async function runInstallCommand(
       }
 
       await copySkillDir(item.dir, destDir);
+      if (existingPrivDirToRemove) {
+        await fs.rm(existingPrivDirToRemove, { recursive: true, force: true });
+      }
       installed.push(skillName);
     }
 
@@ -1192,8 +1454,8 @@ export async function runInstallCommand(
         : npmPkgSpec
           ? `npm:${npmPkgSpec}`
           : isLocal
-            ? path.resolve(source)
-            : parsedCanonicalSource ?? source;
+            ? localResolved
+            : redactUrlCredentials(parsedCanonicalSource ?? source);
       for (const skillName of installed) {
         const extraIgnores = overriddenAuditCodes.get(skillName);
         const mergedAuditIgnore = extraIgnores
@@ -1207,7 +1469,7 @@ export async function runInstallCommand(
         if (extraIgnores) {
           savedIgnoreRulesCount += extraIgnores.length;
         }
-        index.skills[skillName] = {
+        const nextEntry = {
           ...(index.skills[skillName] ?? {}),
           source: recordedSource,
           ...(isPrivateInstall ? { private: true } : {}),
@@ -1220,6 +1482,10 @@ export async function runInstallCommand(
             ? { auditIgnore: mergedAuditIgnore }
             : {}),
         };
+        if (!isPrivateInstall) {
+          delete nextEntry.private;
+        }
+        index.skills[skillName] = nextEntry;
       }
       if (groupName && allowedSelected.length > 0) {
         const groupMembers = allowedSelected.map((s) => s.name);
@@ -1236,6 +1502,39 @@ export async function runInstallCommand(
         await syncGlobal(config, index);
         await syncRaycast(config, index);
       }
+    }
+
+    if (options.json) {
+      console.log(
+        JSON.stringify(
+          {
+            source: redactUrlCredentials(source),
+            private: isPrivateInstall,
+            installed: installed.sort(),
+            skipped: skipped.sort(),
+            skippedPrivateShadow: skippedPrivateShadow.sort(),
+            blocked: blocked.map((b) => ({
+              name: b.name,
+              reasons: b.reasons.map((r) => r.summary),
+              findings: b.reasons,
+            })),
+            auditWarnings,
+            notFound,
+          },
+          null,
+          2,
+        ),
+      );
+      if (blocked.length > 0) process.exitCode = 1;
+      return;
+    }
+
+    if (skippedPrivateShadow.length > 0) {
+      console.log(
+        pc.yellow(
+          `Skipped skill(s) that already exist in private-skills/ (pass --overwrite to replace with public copy): ${skippedPrivateShadow.map(sanitizeTerminalText).join(", ")}`,
+        ),
+      );
     }
 
     if (installed.length > 0) {
@@ -1348,8 +1647,7 @@ export async function runInstallCommand(
         } catch {
           resolvedProjectForPrompt = process.cwd();
         }
-        const isHomeDir =
-          path.resolve(resolvedProjectForPrompt) === path.resolve(getHomeDir());
+        const isHomeDir = isHomeDirectory(resolvedProjectForPrompt);
         const installedSet = new Set(installed);
         const totalDescChars = inspected
           .filter((i) => installedSet.has(i.name))
@@ -1437,8 +1735,8 @@ export async function runInstallCommand(
 
 async function collectRelativeFiles(
   rootDir: string,
-): Promise<Map<string, string>> {
-  const out = new Map<string, string>();
+): Promise<Map<string, Buffer>> {
+  const out = new Map<string, Buffer>();
 
   async function walk(dir: string): Promise<void> {
     let entries;
@@ -1456,7 +1754,7 @@ async function collectRelativeFiles(
       if (lstat.isDirectory()) {
         await walk(full);
       } else if (lstat.isFile()) {
-        out.set(rel, await fs.readFile(full, "utf8"));
+        out.set(rel, await fs.readFile(full));
       }
     }
   }
@@ -1478,9 +1776,10 @@ async function diffSkillDirs(
   const removed: string[] = [];
 
   for (const [rel, upContent] of upstreamFiles) {
-    if (!localFiles.has(rel)) {
+    const localContent = localFiles.get(rel);
+    if (!localContent) {
       added.push(rel);
-    } else if (localFiles.get(rel) !== upContent) {
+    } else if (!localContent.equals(upContent)) {
       modified.push(rel);
     }
   }
@@ -1576,7 +1875,7 @@ export async function runUpdateCommand(
   const details: Array<{
     name: string;
     source: string;
-    status: "updated" | "would-update" | "unchanged" | "blocked" | "pinned";
+    status: "updated" | "would-update" | "unchanged" | "blocked" | "pinned" | "skipped";
     previousCommit?: string;
     upstreamCommit?: string;
     added: string[];
@@ -1601,17 +1900,17 @@ export async function runUpdateCommand(
   const nowIso = new Date().toISOString();
 
   for (const [source, wanted] of bySource) {
+    const safeSource = redactUrlCredentials(source);
     let searchRoot = path.resolve(source);
     let repoRootForGit = searchRoot;
     let tempDir: string | null = null;
     let npmPkgSpec: string | null = null;
     try {
-      let isLocal = false;
-      try {
-        await fs.access(searchRoot);
-        isLocal = true;
-      } catch {
-        isLocal = false;
+      const localResolved = await resolveLocalSkillSource(source);
+      const isLocal = localResolved !== null;
+      if (localResolved) {
+        searchRoot = localResolved;
+        repoRootForGit = localResolved;
       }
 
       if (!isLocal) {
@@ -1619,6 +1918,17 @@ export async function runUpdateCommand(
         if (npmPkgSpec) {
           const anyPrivate = wanted.some((n) => index.skills[n]?.private);
           if (anyPrivate && !effectiveToken) {
+            for (const name of wanted) {
+              details.push({
+                name,
+                source: safeSource,
+                status: "skipped",
+                previousCommit: index.skills[name]?.commit,
+                added: [],
+                modified: [],
+                removed: [],
+              });
+            }
             if (!options.json) {
               console.log(
                 `${badge("private", "yellow")} ${pc.dim(`Skipping ${npmPkgSpec} (${wanted.join(", ")}) — pass --token=... or SKILLCTL_INSTALL_TOKEN=... to update.`)}`,
@@ -1641,6 +1951,7 @@ export async function runUpdateCommand(
             token: effectiveToken,
             sandboxRoot: tempDir,
             workDir,
+            silent: Boolean(options.json),
           });
           repoRootForGit = tempDir;
           searchRoot = tempDir;
@@ -1648,7 +1959,11 @@ export async function runUpdateCommand(
           const parsed = parseGitSource(source);
           if (!parsed) {
             if (!options.json) {
-              console.error(pc.red(`Invalid source "${source}", skipping.`));
+              console.error(
+                pc.red(
+                  `Invalid source "${sanitizeTerminalText(safeSource)}", skipping.`,
+                ),
+              );
             }
             continue;
           }
@@ -1656,7 +1971,11 @@ export async function runUpdateCommand(
             path.join(os.tmpdir(), "skillctl-update-"),
           );
           if (!options.json) {
-            console.log(pc.dim(`Checking ${parsed.repoUrl}...`));
+            console.log(
+              pc.dim(
+                `Checking ${sanitizeTerminalText(redactUrlCredentials(parsed.repoUrl))}...`,
+              ),
+            );
           }
           const cloneArgs = ["clone", "--depth", "1"];
           if (parsed.branch) {
@@ -1669,8 +1988,8 @@ export async function runUpdateCommand(
             ? path.resolve(tempDir, parsed.subpath)
             : tempDir;
           if (
-            searchRoot !== tempDir &&
-            !searchRoot.startsWith(tempDir + path.sep)
+            !pathsEqual(searchRoot, tempDir) &&
+            !isPathInside(searchRoot, tempDir)
           ) {
             if (!options.json) {
               console.error(
@@ -1687,8 +2006,8 @@ export async function runUpdateCommand(
               fs.realpath(searchRoot),
             ]);
             if (
-              realSearch !== realTemp &&
-              !realSearch.startsWith(realTemp + path.sep)
+              !pathsEqual(realSearch, realTemp) &&
+              !isPathInside(realSearch, realTemp)
             ) {
               if (!options.json) {
                 console.error(
@@ -1834,7 +2153,7 @@ export async function runUpdateCommand(
     if (
       !shouldSaveIgnore &&
       !options.json &&
-      Boolean(process.stdout.isTTY && process.stdin.isTTY)
+      isInteractiveTty()
     ) {
       const previewList = [...overriddenUpdateCodes.entries()]
         .map(([s, codes]) => `${sanitizeTerminalText(s)} (${codes.join(", ")})`)
@@ -2230,6 +2549,8 @@ export async function runMigrateCommand(options: {
   const config = await loadConfig();
   await ensureLibraryScaffold(config.libraryPath);
   const librarySkillsDir = getLibrarySkillsDir(config.libraryPath);
+  const privateLibraryDir = getPrivateLibraryPath(config);
+  const index = await loadLibraryIndex(config.libraryPath);
 
   const home = getHomeDir();
   const sources = [
@@ -2241,6 +2562,7 @@ export async function runMigrateCommand(options: {
   const migrated: string[] = [];
   const skipped: string[] = [];
   const blocked: Array<{ name: string; reasons: BlockedAuditReason[] }> = [];
+  const seenNames = new Set<string>();
 
   for (const srcRoot of sources) {
     let entries;
@@ -2254,6 +2576,7 @@ export async function runMigrateCommand(options: {
 
     for (const entry of entries) {
       if (entry.name.startsWith(".") || !isSafeSkillSegment(entry.name)) continue;
+      if (seenNames.has(entry.name)) continue;
       const fullPath = path.join(srcRoot, entry.name);
       try {
         const lstat = await fs.lstat(fullPath);
@@ -2264,14 +2587,17 @@ export async function runMigrateCommand(options: {
         continue;
       }
 
-      const destDir = resolveSafeChildPath(librarySkillsDir, entry.name);
-      let exists = false;
-      try {
-        await fs.access(destDir);
-        exists = true;
-      } catch {
-        exists = false;
+      seenNames.add(entry.name);
+
+      // Never migrate a skill that is marked private into the public library
+      const privDir = resolveSafeChildPath(privateLibraryDir, entry.name);
+      if (index.skills[entry.name]?.private || (await pathExists(privDir))) {
+        skipped.push(entry.name);
+        continue;
       }
+
+      const destDir = resolveSafeChildPath(librarySkillsDir, entry.name);
+      const exists = await pathExists(destDir);
 
       if (exists && !options.overwrite) {
         skipped.push(entry.name);

@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import {
@@ -9,6 +10,7 @@ import {
 import { discoverPackageSkills } from "./detect.js";
 import {
   computeDirHash,
+  copySkillDir,
   loadLibraryIndex,
   resolveSkillSourceDir,
 } from "./library.js";
@@ -25,7 +27,10 @@ import {
   getProjectLocalManifestPath,
   getProjectTempSkillsDir,
   getRaycastSkillsDir,
+  isPathInside,
   isSafeSkillSegment,
+  normalizePathForCompare,
+  pathsEqual,
   resolveSafeChildPath,
 } from "./paths.js";
 import type {
@@ -34,6 +39,8 @@ import type {
   LibraryIndex,
   ProjectManifest,
 } from "./types.js";
+
+export { copySkillDir };
 
 const GIT_EXCLUDE_START = "# >>> skillctl managed >>>";
 const GIT_EXCLUDE_END = "# <<< skillctl managed <<<";
@@ -60,8 +67,8 @@ export async function isSymlinkToLibrary(
     const resolvedTarget = path.resolve(path.dirname(entryPath), rawTarget);
     const resolvedLib = path.resolve(librarySkillsDir);
     return (
-      resolvedTarget === resolvedLib ||
-      resolvedTarget.startsWith(resolvedLib + path.sep)
+      pathsEqual(resolvedTarget, resolvedLib) ||
+      isPathInside(resolvedTarget, resolvedLib)
     );
   } catch {
     return false;
@@ -94,6 +101,7 @@ export const DIR_SYMLINK_TYPE: "junction" | "dir" =
 export async function ensureSymlink(
   targetPath: string,
   linkPath: string,
+  options?: { replaceRealDir?: boolean },
 ): Promise<"created" | "updated" | "unchanged"> {
   await fs.mkdir(path.dirname(linkPath), { recursive: true });
   const resolvedTarget = path.resolve(targetPath);
@@ -103,15 +111,56 @@ export async function ensureSymlink(
     if (stat.isSymbolicLink()) {
       const existing = await fs.readlink(linkPath);
       const resolvedExisting = path.resolve(path.dirname(linkPath), existing);
-      if (resolvedExisting === resolvedTarget) {
+      if (pathsEqual(resolvedExisting, resolvedTarget)) {
         return "unchanged";
       }
-      await fs.unlink(linkPath);
-      await fs.symlink(resolvedTarget, linkPath, DIR_SYMLINK_TYPE);
-      return "updated";
+      const nonce = `${process.pid}-${crypto.randomBytes(4).toString("hex")}`;
+      const tmpLink = path.join(
+        path.dirname(linkPath),
+        `.${path.basename(linkPath)}.skillctl-link-${nonce}`,
+      );
+      await fs.symlink(resolvedTarget, tmpLink, DIR_SYMLINK_TYPE);
+      try {
+        await fs.rename(tmpLink, linkPath);
+        return "updated";
+      } catch {
+        await fs.rm(tmpLink, { recursive: true, force: true }).catch(() => {});
+        // Fallback for Windows junctions where rename over existing link may fail
+        const bakLink = path.join(
+          path.dirname(linkPath),
+          `.${path.basename(linkPath)}.skillctl-bak-${nonce}`,
+        );
+        await fs.rename(linkPath, bakLink);
+        try {
+          await fs.symlink(resolvedTarget, linkPath, DIR_SYMLINK_TYPE);
+        } catch (symErr) {
+          await fs.rename(bakLink, linkPath).catch(() => {});
+          throw symErr;
+        }
+        await fs.rm(bakLink, { recursive: true, force: true }).catch(() => {});
+        return "updated";
+      }
     }
-    await fs.rm(linkPath, { recursive: true, force: true });
-    await fs.symlink(resolvedTarget, linkPath, DIR_SYMLINK_TYPE);
+
+    if (!options?.replaceRealDir) {
+      throw new Error(
+        `Refusing to replace non-symlink entry at "${linkPath}". Back up or remove it first, or re-run with --force.`,
+      );
+    }
+
+    const nonce = `${process.pid}-${crypto.randomBytes(4).toString("hex")}`;
+    const bakPath = path.join(
+      path.dirname(linkPath),
+      `.${path.basename(linkPath)}.skillctl-bak-${nonce}`,
+    );
+    await fs.rename(linkPath, bakPath);
+    try {
+      await fs.symlink(resolvedTarget, linkPath, DIR_SYMLINK_TYPE);
+    } catch (symErr) {
+      await fs.rename(bakPath, linkPath).catch(() => {});
+      throw symErr;
+    }
+    await fs.rm(bakPath, { recursive: true, force: true }).catch(() => {});
     return "updated";
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === "ENOENT") {
@@ -122,25 +171,13 @@ export async function ensureSymlink(
   }
 }
 
-export async function copySkillDir(
-  sourceDir: string,
-  destDir: string,
-): Promise<string> {
-  await fs.mkdir(path.dirname(destDir), { recursive: true });
-  await fs.rm(destDir, { recursive: true, force: true });
-  await fs.cp(sourceDir, destDir, {
-    recursive: true,
-    filter: async (src) => {
-      const stat = await fs.lstat(src);
-      return !stat.isSymbolicLink();
-    },
-  });
-  return computeDirHash(destDir);
-}
-
 export interface SyncProjectOptions {
   gitIgnore?: GitIgnoreTarget;
   fromPackages?: boolean;
+  /** Overwrite locally drifted --copy skills and replace non-symlink directories. */
+  force?: boolean;
+  /** Scoped set of skill names whose non-symlink directory may be replaced by a symlink (without clobbering unrelated drifted copies). */
+  replaceRealDirSkills?: Set<string>;
 }
 
 export interface MissingPrivateSkill {
@@ -156,6 +193,7 @@ export interface SyncResult {
   missing: string[];
   missingPrivate?: MissingPrivateSkill[];
   skippedGlobal?: string[];
+  skippedDrifted?: string[];
 }
 
 async function cleanupStaleLibraryLinks(
@@ -294,7 +332,7 @@ export async function resolveGitInfo(
           ? path.dirname(commonGitDir)
           : path.resolve(projectDir);
       return {
-        isWorktree: commonGitDir !== gitDir,
+        isWorktree: !pathsEqual(commonGitDir, gitDir),
         gitDir,
         commonGitDir,
         mainWorktreeDir,
@@ -305,6 +343,29 @@ export async function resolveGitInfo(
   }
 
   return null;
+}
+
+function stripManagedLines(
+  existing: string,
+  startMarker: string,
+  endMarker: string,
+): { base: string; hadBlock: boolean } {
+  const lines = existing.split(/\r?\n/);
+  const startLineIdx = lines.findIndex((l) => l.trim() === startMarker);
+  const endLineIdx =
+    startLineIdx === -1
+      ? -1
+      : lines.findIndex((l, idx) => idx > startLineIdx && l.trim() === endMarker);
+  if (startLineIdx === -1 || endLineIdx === -1) {
+    return { base: existing, hadBlock: false };
+  }
+  const before = lines.slice(0, startLineIdx).join("\n").trimEnd();
+  const after = lines
+    .slice(endLineIdx + 1)
+    .join("\n")
+    .replace(/^\r?\n/, "");
+  const base = [before, after].filter(Boolean).join("\n");
+  return { base, hadBlock: true };
 }
 
 async function writeManagedIgnoreFile(
@@ -328,20 +389,18 @@ async function writeManagedIgnoreFile(
     return false;
   }
 
-  await fs.mkdir(path.dirname(filePath), { recursive: true });
+  const { base: strippedBase, hadBlock } = stripManagedLines(
+    existing,
+    startMarker,
+    endMarker,
+  );
 
-  const startIdx = existing.indexOf(startMarker);
-  const endIdx = existing.indexOf(endMarker);
-  let base = existing;
-  if (startIdx !== -1 && endIdx !== -1 && endIdx > startIdx) {
-    const before = existing.slice(0, startIdx).trimEnd();
-    const after = existing
-      .slice(endIdx + endMarker.length)
-      .replace(/^\r?\n/, "");
-    base = [before, after].filter(Boolean).join("\n");
-  } else {
-    base = existing.trimEnd();
+  // Never rewrite an existing file (e.g. tracked .gitignore) when no managed block exists and no patterns are added
+  if (fileExisted && !hadBlock && uniquePatterns.length === 0) {
+    return false;
   }
+
+  const base = hadBlock ? strippedBase : existing.trimEnd();
 
   let nextContent = base;
   if (uniquePatterns.length > 0) {
@@ -351,6 +410,11 @@ async function writeManagedIgnoreFile(
     nextContent += "\n";
   }
 
+  if (fileExisted && nextContent === existing) {
+    return false;
+  }
+
+  await fs.mkdir(path.dirname(filePath), { recursive: true });
   await fs.writeFile(filePath, nextContent, "utf8");
   return true;
 }
@@ -378,7 +442,7 @@ export async function findEnclosingGitRepo(
       }
       return null;
     }
-    if (current === homeRoot) break;
+    if (pathsEqual(current, homeRoot)) break;
     const parent = path.dirname(current);
     if (parent === current) break;
     current = parent;
@@ -459,6 +523,22 @@ export async function syncGitExclude(
   const gitInfo = await resolveGitInfo(projectDir);
   if (!gitInfo) return false;
   const excludePath = path.join(gitInfo.commonGitDir, "info", "exclude");
+  // Scope the managed block per linked worktree so syncing worktree B does not
+  // clobber worktree A's patterns in the shared commonGitDir/info/exclude.
+  if (gitInfo.isWorktree) {
+    const wtKey = crypto
+      .createHash("sha256")
+      .update(normalizePathForCompare(projectDir))
+      .digest("hex")
+      .slice(0, 8);
+    return writeManagedIgnoreFile(
+      excludePath,
+      patterns,
+      true,
+      `# >>> skillctl managed (${wtKey}) >>>`,
+      `# <<< skillctl managed (${wtKey}) <<<`,
+    );
+  }
   return writeManagedIgnoreFile(excludePath, patterns, true);
 }
 
@@ -533,6 +613,7 @@ export async function syncProject(
   const fromPackages = new Set<string>();
   const removed = new Set<string>();
   const missing = new Set<string>();
+  const skippedDrifted = new Set<string>();
   const missingPrivateMap = new Map<string, MissingPrivateSkill>();
   const skillIgnorePatterns: string[] = [];
   const localOnlyExcludePatterns: string[] = [];
@@ -544,9 +625,87 @@ export async function syncProject(
     localOnlyExcludePatterns.push(".skillctl.local.json");
   }
 
+  // Ensure every target directory exists before pre-flight copy drift checks
   for (const target of targets) {
     await ensureRealDirectory(target.dir);
+  }
 
+  // Pre-compute resolved sources and cross-target drift for copied skills so
+  // editing ANY target protects ALL targets and never mutates baseline entry.hash.
+  const copyPlans = new Map<
+    string,
+    {
+      resolvedDir: string;
+      libHash: string;
+      drifted: boolean;
+      targetHashes: Map<string, string>;
+    }
+  >();
+
+  for (const [skillName, entry] of Object.entries(manifest.skills)) {
+    if (!isSafeSkillSegment(skillName)) {
+      throw new Error(
+        `Refusing to sync unsafe skill name "${skillName}" from project manifest.`,
+      );
+    }
+    let resolved = await resolveSkillSourceDir(config, skillName);
+    if (entry.temp) {
+      const tempCandidate = resolveSafeChildPath(projectTempDir, skillName);
+      try {
+        if ((await fs.stat(tempCandidate)).isDirectory()) {
+          resolved = { dir: tempCandidate, isPrivate: false };
+        }
+      } catch {
+        // temp dir missing or broken
+      }
+    }
+    const isPrivateSkill = Boolean(
+      resolved?.isPrivate ||
+        entry.private ||
+        libraryIndex.skills[skillName]?.private,
+    );
+    if (!resolved) continue;
+    if (isPrivateSkill && entry.mode === "copy") {
+      throw new Error(
+        `Refusing to copy private skill "${skillName}" into project repository. Private skills can only use symlink mode (--link or --private-ref).`,
+      );
+    }
+    if (entry.mode !== "copy") continue;
+
+    const libHash = await computeDirHash(resolved.dir);
+    const targetHashes = new Map<string, string>();
+    let drifted = false;
+
+    if (!options?.force && entry.hash) {
+      for (const target of targets) {
+        const destPath = resolveSafeChildPath(target.dir, skillName);
+        try {
+          const destLstat = await fs.lstat(destPath);
+          if (!destLstat.isSymbolicLink() && destLstat.isDirectory()) {
+            const currentHash = await computeDirHash(destPath);
+            targetHashes.set(target.dir, currentHash);
+            if (currentHash !== libHash && currentHash !== entry.hash) {
+              drifted = true;
+            }
+          }
+        } catch {
+          // dest missing -> not drifted
+        }
+      }
+    }
+
+    if (drifted) {
+      skippedDrifted.add(skillName);
+    }
+    copyPlans.set(skillName, {
+      resolvedDir: resolved.dir,
+      libHash,
+      drifted,
+      targetHashes,
+    });
+  }
+
+  for (const target of targets) {
     for (const [skillName, entry] of Object.entries(manifest.skills)) {
       if (!isSafeSkillSegment(skillName)) {
         throw new Error(
@@ -556,8 +715,12 @@ export async function syncProject(
       let resolved = await resolveSkillSourceDir(config, skillName);
       if (entry.temp) {
         const tempCandidate = resolveSafeChildPath(projectTempDir, skillName);
-        if (await pathExists(tempCandidate)) {
-          resolved = { dir: tempCandidate, isPrivate: false };
+        try {
+          if ((await fs.stat(tempCandidate)).isDirectory()) {
+            resolved = { dir: tempCandidate, isPrivate: false };
+          }
+        } catch {
+          // temp dir missing or broken
         }
       }
       const isPrivateSkill = Boolean(
@@ -586,28 +749,31 @@ export async function syncProject(
 
       const destPath = resolveSafeChildPath(target.dir, skillName);
       if (entry.mode === "copy") {
-        const hash = await copySkillDir(resolved.dir, destPath);
-        const libCommit = libraryIndex.skills[skillName]?.commit;
-        if (entry.hash !== hash || (libCommit && entry.commit !== libCommit)) {
-          entry.hash = hash;
-          if (libCommit) entry.commit = libCommit;
-          if (manifestOverride) {
-            overrideDirty = true;
-          } else if (loaded.local?.skills[skillName]) {
-            loaded.local.skills[skillName].hash = hash;
-            if (libCommit) loaded.local.skills[skillName].commit = libCommit;
-            localDirty = true;
-          } else if (loaded.shared?.skills[skillName]) {
-            loaded.shared.skills[skillName].hash = hash;
-            if (libCommit) loaded.shared.skills[skillName].commit = libCommit;
-            sharedDirty = true;
-          }
+        const plan = copyPlans.get(skillName);
+        if (!plan || plan.drifted) {
+          continue;
         }
-        copied.add(skillName);
+        const existingHash = plan.targetHashes.get(target.dir);
+        if (!options?.force && existingHash === plan.libHash) {
+          copied.add(skillName);
+        } else {
+          await copySkillDir(plan.resolvedDir, destPath);
+          copied.add(skillName);
+        }
       } else {
-        await ensureSymlink(resolved.dir, destPath);
+        await ensureSymlink(resolved.dir, destPath, {
+          replaceRealDir: Boolean(
+            options?.force || options?.replaceRealDirSkills?.has(skillName),
+          ),
+        });
         linked.add(skillName);
-        skillIgnorePatterns.push(`${target.relPrefix}/${skillName}`);
+        const relPattern = `${target.relPrefix}/${skillName}`;
+        if (entry.temp) {
+          // Never write ephemeral `try` skills into committed .gitignore
+          localOnlyExcludePatterns.push(relPattern);
+        } else {
+          skillIgnorePatterns.push(relPattern);
+        }
       }
     }
 
@@ -634,14 +800,13 @@ export async function syncProject(
     );
     for (const s of staleLib) removed.add(s);
 
-    if (includePackages) {
-      const stalePkg = await cleanupStaleLibraryLinks(
-        target.dir,
-        nodeModulesDir,
-        pkgSkillNames,
-      );
-      for (const s of stalePkg) removed.add(s);
-    }
+    // Always clean stale node_modules links, including when --from-packages is disabled
+    const stalePkg = await cleanupStaleLibraryLinks(
+      target.dir,
+      nodeModulesDir,
+      includePackages ? pkgSkillNames : new Set<string>(),
+    );
+    for (const s of stalePkg) removed.add(s);
   }
 
   const effectiveGitIgnore: GitIgnoreTarget =
@@ -659,8 +824,35 @@ export async function syncProject(
     ]);
     await syncGitIgnoreFile(projectDir, []);
   } else {
-    await syncGitExclude(projectDir, []);
+    // Keep personal .skillctl.local.json excluded unless gitExclude was explicitly disabled
+    await syncGitExclude(
+      projectDir,
+      manifest.gitExclude === false ? [] : localOnlyExcludePatterns,
+    );
     await syncGitIgnoreFile(projectDir, []);
+  }
+
+  // Commit updated lock hashes/commits only after ALL targets succeeded without drift
+  for (const [skillName, plan] of copyPlans) {
+    if (plan.drifted) continue;
+    const entry = manifest.skills[skillName];
+    if (!entry) continue;
+    const libCommit = libraryIndex.skills[skillName]?.commit;
+    if (entry.hash !== plan.libHash || (libCommit && entry.commit !== libCommit)) {
+      entry.hash = plan.libHash;
+      if (libCommit) entry.commit = libCommit;
+      if (manifestOverride) {
+        overrideDirty = true;
+      } else if (loaded.local?.skills[skillName]) {
+        loaded.local.skills[skillName].hash = plan.libHash;
+        if (libCommit) loaded.local.skills[skillName].commit = libCommit;
+        localDirty = true;
+      } else if (loaded.shared?.skills[skillName]) {
+        loaded.shared.skills[skillName].hash = plan.libHash;
+        if (libCommit) loaded.shared.skills[skillName].commit = libCommit;
+        sharedDirty = true;
+      }
+    }
   }
 
   if (overrideDirty && manifestOverride) {
@@ -686,6 +878,9 @@ export async function syncProject(
     removed: [...removed].sort(),
     missing: [...missing].sort(),
     ...(missingPrivate.length > 0 ? { missingPrivate } : {}),
+    ...(skippedDrifted.size > 0
+      ? { skippedDrifted: [...skippedDrifted].sort() }
+      : {}),
   };
 }
 
@@ -726,14 +921,35 @@ export async function syncRaycast(
 
   const globalSet = new Set(index.global);
   const candidateSkills = new Set<string>(config.raycast.pinned);
+  const tempSkillDirs = new Map<string, string>();
+  const cleanupRoots = [librarySkillsDir, privateLibraryDir];
 
   if (config.raycast.activeProject) {
-    const { merged } = await loadMergedProjectManifest(
-      config.raycast.activeProject,
-    );
+    const projectTempDir = getProjectTempSkillsDir(config.raycast.activeProject);
+    cleanupRoots.push(projectTempDir);
+    let merged: ProjectManifest | null = null;
+    try {
+      const loaded = await loadMergedProjectManifest(
+        config.raycast.activeProject,
+      );
+      merged = loaded.merged;
+    } catch {
+      // Never abort Raycast/global sync because an active project manifest is malformed
+      merged = null;
+    }
     if (merged) {
-      for (const skillName of Object.keys(merged.skills)) {
+      for (const [skillName, entry] of Object.entries(merged.skills)) {
         candidateSkills.add(skillName);
+        if (entry.temp && isSafeSkillSegment(skillName)) {
+          const tempCandidate = resolveSafeChildPath(projectTempDir, skillName);
+          try {
+            if ((await fs.stat(tempCandidate)).isDirectory()) {
+              tempSkillDirs.set(skillName, tempCandidate);
+            }
+          } catch {
+            // temp skill missing on disk
+          }
+        }
       }
     }
   }
@@ -753,7 +969,10 @@ export async function syncRaycast(
 
   for (const skillName of desired) {
     if (!isSafeSkillSegment(skillName)) continue;
-    const resolved = await resolveSkillSourceDir(config, skillName);
+    const tempDir = tempSkillDirs.get(skillName);
+    const resolved = tempDir
+      ? { dir: tempDir, isPrivate: false }
+      : await resolveSkillSourceDir(config, skillName);
     if (!resolved) {
       missing.push(skillName);
       continue;
@@ -767,7 +986,7 @@ export async function syncRaycast(
 
   const removed = await cleanupStaleLibraryLinks(
     raycastDir,
-    [librarySkillsDir, privateLibraryDir],
+    cleanupRoots,
     desired,
   );
 

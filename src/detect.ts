@@ -1,8 +1,19 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import YAML from "yaml";
-import { isSafeSkillSegment } from "./paths.js";
+import { normalizeProjectTargetPath } from "./config.js";
+import { isPathInside, isSafeSkillSegment, pathsEqual } from "./paths.js";
 import type { DetectionMatch, LibraryIndex } from "./types.js";
+
+const SAFE_NPM_DEP_NAME_RE =
+  /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/i;
+
+function isSafeNpmDepName(dep: string): boolean {
+  if (!dep || dep.includes("..") || dep.includes("\\") || dep.includes("\0")) {
+    return false;
+  }
+  return SAFE_NPM_DEP_NAME_RE.test(dep);
+}
 
 export interface PackageBundledSkill {
   name: string;
@@ -31,7 +42,7 @@ function extractPackageDeps(pkg: Record<string, unknown>, target: Set<string>): 
     "optionalDependencies",
   ]) {
     const group = pkg[field];
-    if (group && typeof group === "object") {
+    if (group && typeof group === "object" && !Array.isArray(group)) {
       for (const dep of Object.keys(group as Record<string, unknown>)) {
         target.add(dep);
       }
@@ -39,17 +50,24 @@ function extractPackageDeps(pkg: Record<string, unknown>, target: Set<string>): 
   }
 }
 
+const MAX_WORKSPACE_DEPTH = 6;
+
 async function expandWorkspacePattern(
   baseDir: string,
   segments: string[],
   out: Set<string>,
-  depth = 0,
+  visited: Set<string>,
+  dirDepth = 0,
 ): Promise<void> {
-  if (depth > 3) return;
+  if (dirDepth > MAX_WORKSPACE_DEPTH) return;
+  const stateKey = `${path.resolve(baseDir)}\0${segments.join("/")}`;
+  if (visited.has(stateKey)) return;
+  visited.add(stateKey);
+
   if (segments.length === 0) {
     try {
-      const stat = await fs.stat(baseDir);
-      if (stat.isDirectory()) {
+      const lstat = await fs.lstat(baseDir);
+      if (lstat.isDirectory() && !lstat.isSymbolicLink()) {
         out.add(path.resolve(baseDir));
       }
     } catch {
@@ -60,7 +78,7 @@ async function expandWorkspacePattern(
 
   const [head, ...rest] = segments;
   if (!head || head === ".") {
-    await expandWorkspacePattern(baseDir, rest, out, depth);
+    await expandWorkspacePattern(baseDir, rest, out, visited, dirDepth);
     return;
   }
   if (head === "..") {
@@ -68,8 +86,10 @@ async function expandWorkspacePattern(
   }
 
   if (head === "**") {
-    // Match zero levels and one/two nested levels
-    await expandWorkspacePattern(baseDir, rest, out, depth + 1);
+    // Match zero levels here, then recurse into subdirectories with `segments`
+    // (each recursive step checks zero-level `rest` via the line above — no exponential duplication)
+    await expandWorkspacePattern(baseDir, rest, out, visited, dirDepth);
+    if (dirDepth >= MAX_WORKSPACE_DEPTH) return;
     let entries;
     try {
       entries = await fs.readdir(baseDir, { withFileTypes: true });
@@ -77,17 +97,22 @@ async function expandWorkspacePattern(
       return;
     }
     for (const entry of entries) {
-      if (!entry.isDirectory()) continue;
+      if (!entry.isDirectory() || entry.isSymbolicLink()) continue;
       if (entry.name.startsWith(".") || SKIP_DIRS.has(entry.name)) continue;
       const nextDir = path.join(baseDir, entry.name);
-      await expandWorkspacePattern(nextDir, rest, out, depth + 1);
-      await expandWorkspacePattern(nextDir, segments, out, depth + 1);
+      await expandWorkspacePattern(nextDir, segments, out, visited, dirDepth + 1);
     }
     return;
   }
 
   if (!head.includes("*")) {
-    await expandWorkspacePattern(path.join(baseDir, head), rest, out, depth + 1);
+    await expandWorkspacePattern(
+      path.join(baseDir, head),
+      rest,
+      out,
+      visited,
+      dirDepth + 1,
+    );
     return;
   }
 
@@ -98,14 +123,15 @@ async function expandWorkspacePattern(
     return;
   }
   for (const entry of entries) {
-    if (!entry.isDirectory()) continue;
+    if (!entry.isDirectory() || entry.isSymbolicLink()) continue;
     if (entry.name.startsWith(".") || SKIP_DIRS.has(entry.name)) continue;
     if (fileMatchesPattern(entry.name, head)) {
       await expandWorkspacePattern(
         path.join(baseDir, entry.name),
         rest,
         out,
-        depth + 1,
+        visited,
+        dirDepth + 1,
       );
     }
   }
@@ -174,14 +200,28 @@ export async function discoverWorkspaceDirs(
       rootDir,
       segments,
       isNegated ? excluded : included,
+      new Set<string>(),
     );
+  }
+
+  let realRootDir = rootDir;
+  try {
+    realRootDir = await fs.realpath(rootDir);
+  } catch {
+    // keep rootDir
   }
 
   const results: string[] = [];
   for (const dir of included) {
-    if (dir === rootDir) continue;
-    if (!dir.startsWith(rootDir + path.sep)) continue;
+    if (pathsEqual(dir, rootDir)) continue;
+    if (!isPathInside(dir, rootDir)) continue;
     if (excluded.has(dir)) continue;
+    try {
+      const realDir = await fs.realpath(dir);
+      if (!isPathInside(realDir, realRootDir)) continue;
+    } catch {
+      continue;
+    }
     results.push(dir);
   }
 
@@ -208,8 +248,10 @@ export async function discoverPackageSkills(
     ];
 
     for (const dep of [...depNames].sort()) {
+      if (!isSafeNpmDepName(dep)) continue;
       for (const nodeModulesDir of nodeModulesRoots) {
-        const pkgRoot = path.join(nodeModulesDir, ...dep.split("/"));
+        const pkgRoot = path.resolve(nodeModulesDir, ...dep.split("/"));
+        if (!isPathInside(pkgRoot, nodeModulesDir)) continue;
         const candidateRoots = [
           path.join(pkgRoot, "skills"),
           path.join(pkgRoot, ".agents", "skills"),
@@ -293,7 +335,7 @@ async function scanSingleDirFacts(
   if (composer) {
     for (const field of ["require", "require-dev"]) {
       const group = composer[field];
-      if (group && typeof group === "object") {
+      if (group && typeof group === "object" && !Array.isArray(group)) {
         for (const dep of Object.keys(group as Record<string, unknown>)) {
           deps.add(dep);
         }
@@ -301,13 +343,84 @@ async function scanSingleDirFacts(
     }
   }
 
-  // pyproject.toml (best-effort package name extraction)
+  // pyproject.toml (section-scoped PEP 621 / Poetry dependency extraction)
   if (localFiles.has("pyproject.toml")) {
     try {
       const raw = await fs.readFile(path.join(dir, "pyproject.toml"), "utf8");
-      const matches = raw.matchAll(/["']([a-zA-Z0-9_.-]+)(?:[><=!~;[\s"'])/g);
-      for (const m of matches) {
-        if (m[1]) deps.add(m[1].toLowerCase());
+      let section = "";
+      let inPep621DepsArray = false;
+      const stripTomlComment = (input: string): string => {
+        let inSingle = false;
+        let inDouble = false;
+        let escaped = false;
+        for (let i = 0; i < input.length; i++) {
+          const ch = input[i]!;
+          if (escaped) {
+            escaped = false;
+            continue;
+          }
+          if (inDouble && ch === "\\") {
+            escaped = true;
+            continue;
+          }
+          if (!inSingle && ch === '"') inDouble = !inDouble;
+          else if (!inDouble && ch === "'") inSingle = !inSingle;
+          else if (!inSingle && !inDouble && ch === "#") {
+            return input.slice(0, i);
+          }
+        }
+        return input;
+      };
+      for (const rawLine of raw.split(/\r?\n/)) {
+        const line = stripTomlComment(rawLine).trim();
+        if (!line) continue;
+        const secMatch = line.match(/^\[([^\]]+)\]$/);
+        if (secMatch?.[1]) {
+          section = secMatch[1].trim().toLowerCase();
+          inPep621DepsArray = false;
+          continue;
+        }
+        if (
+          section === "project" ||
+          section === "project.optional-dependencies" ||
+          section === "dependency-groups"
+        ) {
+          const startsDepsArray =
+            section === "project"
+              ? /^dependencies\s*=\s*\[/i.test(line)
+              : /^[a-z0-9_.-]+\s*=\s*\[/i.test(line);
+          if (startsDepsArray) {
+            inPep621DepsArray = true;
+          }
+          if (inPep621DepsArray) {
+            // Skip `{include-group = "..."}` inline tables in [dependency-groups]
+            const sanitizedLine = line.replace(
+              /\{\s*include-group\s*=\s*["'][^"']*["']\s*\}/gi,
+              "",
+            );
+            const matches = sanitizedLine.matchAll(
+              /["']([a-zA-Z0-9][a-zA-Z0-9_.-]*)(?:[><=!~;[\s"'])/g,
+            );
+            for (const m of matches) {
+              if (m[1]) deps.add(m[1].toLowerCase());
+            }
+            if (line.includes("]")) {
+              inPep621DepsArray = false;
+            }
+          }
+        } else if (
+          section === "tool.poetry.dependencies" ||
+          section === "tool.poetry.dev-dependencies" ||
+          /^tool\.poetry\.group\.[^.]+\.dependencies$/.test(section)
+        ) {
+          const eq = line.indexOf("=");
+          if (eq > 0) {
+            const pkgName = line.slice(0, eq).trim().replace(/^["']|["']$/g, "");
+            if (pkgName && pkgName.toLowerCase() !== "python") {
+              deps.add(pkgName.toLowerCase());
+            }
+          }
+        }
       }
     } catch {
       // ignore
@@ -430,7 +543,7 @@ export async function scanProjectFacts(
   return { deps, files, workspaces };
 }
 
-function fileMatchesPattern(fileName: string, pattern: string): boolean {
+export function fileMatchesPattern(fileName: string, pattern: string): boolean {
   if (!pattern.includes("*")) {
     return fileName === pattern;
   }
@@ -468,10 +581,14 @@ async function projectHasFilePattern(
 ): Promise<string | null> {
   // Nested path like .github/workflows or src/app.vue
   if (pattern.includes("/")) {
+    const safeRel = normalizeProjectTargetPath(pattern);
+    if (!safeRel) return null;
     for (const dir of searchDirs) {
+      const candidate = path.resolve(dir, safeRel);
+      if (!isPathInside(candidate, dir)) continue;
       try {
-        await fs.access(path.join(dir, pattern));
-        return pattern;
+        await fs.access(candidate);
+        return safeRel;
       } catch {
         continue;
       }
@@ -493,6 +610,7 @@ export async function detectProjectSkills(
   availableSkillNames: Set<string>,
 ): Promise<DetectionMatch[]> {
   const facts = await scanProjectFacts(projectDir);
+  const lowerDeps = new Set([...facts.deps].map((d) => d.toLowerCase()));
   const searchDirs = [projectDir, ...facts.workspaces];
   const matches: DetectionMatch[] = [];
 
@@ -504,7 +622,7 @@ export async function detectProjectSkills(
     const reasons: string[] = [];
 
     for (const dep of rule.deps ?? []) {
-      if (facts.deps.has(dep)) {
+      if (facts.deps.has(dep) || lowerDeps.has(dep.toLowerCase())) {
         reasons.push(`dep "${dep}"`);
       }
     }

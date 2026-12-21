@@ -98,13 +98,18 @@ const STOPWORDS = new Set([
   "request",
 ]);
 
-export function extractDescriptionKeywords(description: string): Set<string> {
+export function stripNegativeTriggerClauses(description: string): string {
   // Strip negative trigger clauses ("Do not use...", "When NOT to use...", etc.)
-  // so explicit disambiguation text does not falsely trigger collisions.
-  const positivePart = description.replace(
-    /\b(?:do\s+not\s+use|don't\s+use|when\s+not\s+to\s+use|not\s+intended\s+for|not\s+for|avoid\s+using)[^.;\n]*/gi,
+  // up to a sentence boundary (`. ` / end / `;` / newline) so dotted tokens like
+  // `Next.js` or `.env` inside a negative clause don't prematurely end stripping.
+  return description.replace(
+    /\b(?:do\s+not\s+use|don't\s+use|when\s+not\s+to\s+use|not\s+intended\s+for|not\s+for|avoid\s+using)(?:[^.;\n]|\.(?!\s|$))*/gi,
     " ",
   );
+}
+
+export function extractDescriptionKeywords(description: string): Set<string> {
+  const positivePart = stripNegativeTriggerClauses(description);
 
   const tokens = positivePart
     .toLowerCase()

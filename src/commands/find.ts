@@ -1,6 +1,13 @@
 import * as p from "@clack/prompts";
 import pc from "picocolors";
-import { badge, formatSkillRow, icons, sanitizeTerminalText, sectionHeader } from "../ui.js";
+import {
+  badge,
+  formatSkillRow,
+  icons,
+  isInteractiveTty,
+  sanitizeTerminalText,
+  sectionHeader,
+} from "../ui.js";
 import { runInstallCommand } from "./install.js";
 import { runTryCommand } from "./try.js";
 
@@ -97,6 +104,14 @@ export async function searchRemoteSkills(
     throw new Error(`Registry search failed (HTTP ${res.status})`);
   }
 
+  const contentLengthHeader = res.headers?.get?.("content-length");
+  if (contentLengthHeader) {
+    const declaredBytes = Number.parseInt(contentLengthHeader, 10);
+    if (Number.isFinite(declaredBytes) && declaredBytes > MAX_REGISTRY_RESPONSE_BYTES) {
+      throw new Error("Registry response exceeded size limit.");
+    }
+  }
+
   let data: {
     skills?: Array<{
       id?: unknown;
@@ -106,7 +121,29 @@ export async function searchRemoteSkills(
       installs?: unknown;
     }>;
   };
-  if (typeof res.text === "function") {
+  if (res.body && typeof res.body.getReader === "function") {
+    const reader = res.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let totalBytes = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value) {
+          totalBytes += value.byteLength;
+          if (totalBytes > MAX_REGISTRY_RESPONSE_BYTES) {
+            await reader.cancel().catch(() => {});
+            throw new Error("Registry response exceeded size limit.");
+          }
+          chunks.push(value);
+        }
+      }
+    } finally {
+      reader.releaseLock();
+    }
+    const rawText = Buffer.concat(chunks).toString("utf8");
+    data = JSON.parse(rawText);
+  } else if (typeof res.text === "function") {
     const rawText = await res.text();
     if (Buffer.byteLength(rawText, "utf8") > MAX_REGISTRY_RESPONSE_BYTES) {
       throw new Error("Registry response exceeded size limit.");
@@ -271,7 +308,7 @@ export async function runFindCommand(
       );
       return;
     }
-    if (!process.stdout.isTTY || !process.stdin.isTTY) {
+    if (!isInteractiveTty()) {
       console.error(
         pc.red(
           `\nInteractive --${modeLabel} requires a TTY. Run \`skillctl ${modeLabel} <owner/repo> --skill <name>\` directly.`,
@@ -314,6 +351,10 @@ export async function runFindCommand(
 
   const top = installable[0];
   if (top) {
+    const safeQueryArg = sanitizeTerminalText(cleaned);
+    const quotedQuery = /\s/.test(safeQueryArg)
+      ? `"${safeQueryArg.replace(/"/g, '\\"')}"`
+      : safeQueryArg;
     console.log("");
     console.log(
       `  ${icons.arrow} ${pc.dim("Try in this project:")}  ${pc.cyan(`skillctl try ${top.source} --skill ${top.name}`)}`,
@@ -322,7 +363,7 @@ export async function runFindCommand(
       `  ${icons.arrow} ${pc.dim("Install to library:")}  ${pc.cyan(`skillctl install ${top.source} --skill ${top.name}`)}`,
     );
     console.log(
-      `  ${icons.arrow} ${pc.dim("Interactive picker:")}  ${pc.dim(`skillctl find ${sanitizeTerminalText(cleaned)} --try`)} ${pc.dim("or")} ${pc.dim(`--install`)}\n`,
+      `  ${icons.arrow} ${pc.dim("Interactive picker:")}  ${pc.dim(`skillctl find ${quotedQuery} --try`)} ${pc.dim("or")} ${pc.dim(`--install`)}\n`,
     );
   } else {
     console.log(

@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import * as p from "@clack/prompts";
 import pc from "picocolors";
+import { auditSkillDir } from "../audit.js";
 import {
   configExists,
   loadConfig,
@@ -20,13 +21,22 @@ import {
   listLibrarySkills,
   loadLibraryIndex,
 } from "../library.js";
-import { syncProject } from "../linker.js";
+import {
+  removeProjectSkillFiles,
+  syncGitExclude,
+  syncGitIgnoreFile,
+  syncProject,
+} from "../linker.js";
 import {
   getPrivateLibraryPath,
   getProjectLocalManifestPath,
   getProjectManifestPath,
+  getProjectTempSkillsDir,
+  isHomeDirectory,
+  isSafeSkillSegment,
+  resolveSafeChildPath,
 } from "../paths.js";
-import { sanitizeTerminalText } from "../ui.js";
+import { isInteractiveTty, sanitizeTerminalText } from "../ui.js";
 import type {
   GitIgnoreTarget,
   InstallMode,
@@ -42,7 +52,36 @@ export interface InitOptions {
 }
 
 export async function runInitCommand(options: InitOptions): Promise<void> {
+  if (options.copy && options.link) {
+    console.error(pc.red("Cannot combine --copy with --link."));
+    process.exitCode = 1;
+    return;
+  }
   const projectDir = path.resolve(options.dir ?? process.cwd());
+  if (isHomeDirectory(projectDir)) {
+    console.error(
+      pc.red(
+        `Refusing to initialize a project in your home directory (${projectDir}) because ~/.agents/skills is your global directory.`,
+      ),
+    );
+    console.error(
+      pc.dim(
+        "  Run inside a project repository, pass --dir <project>, or use `skillctl global add` instead.",
+      ),
+    );
+    process.exitCode = 1;
+    return;
+  }
+
+  if (!options.yes && !isInteractiveTty()) {
+    console.error(
+      pc.red(
+        "Interactive `skillctl init` requires a TTY. Pass `--yes` in non-interactive environments.",
+      ),
+    );
+    process.exitCode = 1;
+    return;
+  }
 
   // Zero-friction first run: guide new users through setup automatically
   if (!options.yes && !(await configExists())) {
@@ -68,9 +107,11 @@ export async function runInitCommand(options: InitOptions): Promise<void> {
   // Track any skills imported from the project during this init run
   const importedModes = new Map<string, InstallMode>();
   const removedImported = new Set<string>();
+  const deferredRemovals: string[] = [];
+  const deferredRemovalNames = new Set<string>();
 
   if (!options.yes) {
-    p.intro(pc.cyan(`skillctl init — ${path.basename(projectDir)}`));
+    p.intro(pc.cyan(`skillctl init — ${sanitizeTerminalText(path.basename(projectDir))}`));
 
     // Step 1: Discover project skills not yet in the central library
     const unmanaged = await discoverProjectUnmanagedSkills(
@@ -83,7 +124,7 @@ export async function runInitCommand(options: InitOptions): Promise<void> {
       const listPreview = unmanaged
         .map(
           (u) =>
-            `  ${pc.yellow("•")} ${pc.bold(u.name)} ${pc.dim(`(${u.relativeSource})`)}`,
+            `  ${pc.yellow("•")} ${pc.bold(sanitizeTerminalText(u.name))} ${pc.dim(`(${sanitizeTerminalText(u.relativeSource)})`)}`,
         )
         .join("\n");
       p.log.info(
@@ -94,8 +135,8 @@ export async function runInitCommand(options: InitOptions): Promise<void> {
         message: "Save any of these project skills into your central library?",
         options: unmanaged.map((u) => ({
           value: u.name,
-          label: u.name,
-          hint: u.relativeSource,
+          label: sanitizeTerminalText(u.name),
+          hint: sanitizeTerminalText(u.relativeSource),
         })),
         required: false,
       });
@@ -108,60 +149,72 @@ export async function runInitCommand(options: InitOptions): Promise<void> {
       const saveNames = toSave as string[];
       if (saveNames.length > 0) {
         const unmanagedByName = new Map(unmanaged.map((u) => [u.name, u]));
-        for (const name of saveNames) {
-          const item = unmanagedByName.get(name);
-          if (item) {
-            await importSkillDirToLibrary(
-              item.sourcePath,
-              config.libraryPath,
-              item.name,
-            );
-          }
-        }
-        p.log.success(
-          `Saved ${saveNames.length} skill(s) to library: ${saveNames.join(", ")}`,
-        );
-
-        const disposition = await p.select({
-          message:
-            "What should happen to those saved skill(s) in this project?",
-          options: [
-            {
-              value: "keep-repo",
-              label: "Keep in repo (shared / copy)",
-              hint: "Tracked in .skillctl.json so teammates keep them",
-            },
-            {
-              value: "keep-local",
-              label: "Replace with personal symlink (git-excluded)",
-              hint: "Tracked in .skillctl.local.json and excluded via .git/info/exclude",
-            },
-            {
-              value: "remove",
-              label: "Remove from project (keep in library only)",
-              hint: "Deletes the project folder copy now that it's saved in your library",
-            },
-          ],
-          initialValue: "keep-repo",
-        });
-
-        if (p.isCancel(disposition)) {
-          p.cancel("Init cancelled.");
-          return;
-        }
-
+        const savedOk: string[] = [];
         for (const name of saveNames) {
           const item = unmanagedByName.get(name);
           if (!item) continue;
-          if (disposition === "remove") {
-            await fs.rm(item.sourcePath, { recursive: true, force: true });
-            removedImported.add(name);
-          } else if (disposition === "keep-repo") {
-            importedModes.set(name, "copy");
-          } else if (disposition === "keep-local") {
-            // If it came from .cursor/skills or another path, remove old copy so symlink takes over in .agents/skills
-            await fs.rm(item.sourcePath, { recursive: true, force: true });
-            importedModes.set(name, "link");
+          const audit = await auditSkillDir(item.sourcePath, item.name);
+          if (audit.criticalCount > 0) {
+            p.log.warn(
+              `Skipped importing "${sanitizeTerminalText(item.name)}" — security audit found ${audit.criticalCount} critical issue(s). Run \`skillctl audit --project\` to inspect.`,
+            );
+            continue;
+          }
+          await importSkillDirToLibrary(
+            item.sourcePath,
+            config.libraryPath,
+            item.name,
+          );
+          savedOk.push(name);
+        }
+        if (savedOk.length > 0) {
+          p.log.success(
+            `Saved ${savedOk.length} skill(s) to library: ${savedOk.map(sanitizeTerminalText).join(", ")}`,
+          );
+
+          const disposition = await p.select({
+            message:
+              "What should happen to those saved skill(s) in this project?",
+            options: [
+              {
+                value: "keep-repo",
+                label: "Keep in repo (shared / copy)",
+                hint: "Tracked in .skillctl.json so teammates keep them",
+              },
+              {
+                value: "keep-local",
+                label: "Replace with personal symlink (git-excluded)",
+                hint: "Tracked in .skillctl.local.json and excluded via .git/info/exclude",
+              },
+              {
+                value: "remove",
+                label: "Remove from project (keep in library only)",
+                hint: "Deletes the project folder copy now that it's saved in your library",
+              },
+            ],
+            initialValue: "keep-repo",
+          });
+
+          if (p.isCancel(disposition)) {
+            p.cancel("Init cancelled.");
+            return;
+          }
+
+          for (const name of savedOk) {
+            const item = unmanagedByName.get(name);
+            if (!item) continue;
+            if (disposition === "remove") {
+              // Defer deleting original project directory until all prompts succeed
+              deferredRemovals.push(item.sourcePath);
+              deferredRemovalNames.add(name);
+              removedImported.add(name);
+            } else if (disposition === "keep-repo") {
+              importedModes.set(name, "copy");
+            } else if (disposition === "keep-local") {
+              deferredRemovals.push(item.sourcePath);
+              deferredRemovalNames.add(name);
+              importedModes.set(name, "link");
+            }
           }
         }
       }
@@ -187,7 +240,14 @@ export async function runInitCommand(options: InitOptions): Promise<void> {
   const matches = await detectProjectSkills(projectDir, index, availableNames);
   const matchMap = new Map(matches.map((m) => [m.skill, m.reasons]));
 
-  const defaultMode: InstallMode = options.copy ? "copy" : "link";
+  const explicitMode: InstallMode | undefined = options.copy
+    ? "copy"
+    : options.link
+      ? "link"
+      : undefined;
+  const privateSkillSet = new Set(
+    librarySkills.filter((s) => s.isPrivate).map((s) => s.name),
+  );
 
   if (options.yes) {
     const selected = matches
@@ -195,32 +255,60 @@ export async function runInitCommand(options: InitOptions): Promise<void> {
       .filter((name) => !globalSet.has(name));
 
     const sharedManifest: ProjectManifest = {
+      ...(existing.shared ?? {}),
       skills: { ...(existing.shared?.skills ?? {}) },
       claude: options.claude ?? existing.shared?.claude ?? config.agents.claude,
     };
     const localManifest: ProjectManifest = {
+      ...(existing.local ?? {}),
       skills: { ...(existing.local?.skills ?? {}) },
       claude: options.claude ?? existing.local?.claude ?? config.agents.claude,
-      gitExclude: true,
+      gitExclude: existing.local?.gitExclude ?? true,
     };
 
+    const switchedToLinkNames = new Set<string>();
     for (const skill of selected) {
-      const mode = index.skills[skill]?.defaultMode ?? defaultMode;
+      let mode = explicitMode ?? index.skills[skill]?.defaultMode ?? "link";
+      // Guardrail: private skills can never be copied into a repo
+      if (mode === "copy" && (privateSkillSet.has(skill) || index.skills[skill]?.private)) {
+        mode = "link";
+      }
       if (mode === "copy") {
-        sharedManifest.skills[skill] = { mode: "copy" };
+        sharedManifest.skills[skill] = {
+          ...(sharedManifest.skills[skill] ?? {}),
+          mode: "copy",
+        };
+        delete localManifest.skills[skill];
       } else {
-        localManifest.skills[skill] = { mode: "link" };
+        if (sharedManifest.skills[skill]?.mode === "copy") {
+          switchedToLinkNames.add(skill);
+        }
+        localManifest.skills[skill] = {
+          ...(localManifest.skills[skill] ?? {}),
+          mode: "link",
+        };
+        delete sharedManifest.skills[skill];
       }
     }
 
-    if (Object.keys(sharedManifest.skills).length > 0) {
+    if (Object.keys(sharedManifest.skills).length > 0 || existing.shared) {
       await saveProjectManifest(projectDir, sharedManifest);
+      await removeManifestIfEmpty(getProjectManifestPath(projectDir), {
+        claude: config.agents.claude,
+      });
     }
-    if (Object.keys(localManifest.skills).length > 0) {
+    if (Object.keys(localManifest.skills).length > 0 || existing.local) {
       await saveProjectLocalManifest(projectDir, localManifest);
+      await removeManifestIfEmpty(getProjectLocalManifestPath(projectDir), {
+        claude: config.agents.claude,
+      });
     }
     await trackProject(config, projectDir);
-    const result = await syncProject(projectDir, config);
+    const result = await syncProject(projectDir, config, undefined, {
+      ...(switchedToLinkNames.size > 0
+        ? { replaceRealDirSkills: switchedToLinkNames }
+        : {}),
+    });
     console.log(
       pc.green(
         `Initialized ${path.basename(projectDir)}: ${result.linked.length} linked, ${result.copied.length} copied.`,
@@ -376,12 +464,12 @@ export async function runInitCommand(options: InitOptions): Promise<void> {
   }
 
   // Safety guardrail: private skills can never be copied into a shared git repo
-  const privateSkillSet = new Set(
-    librarySkills.filter((s) => s.isPrivate).map((s) => s.name),
-  );
   const forcedLocalPrivate: string[] = [];
   for (const [skillName, mode] of skillModes) {
-    if (mode === "copy" && privateSkillSet.has(skillName)) {
+    if (
+      mode === "copy" &&
+      (privateSkillSet.has(skillName) || index.skills[skillName]?.private)
+    ) {
       skillModes.set(skillName, "link");
       forcedLocalPrivate.push(skillName);
     }
@@ -437,45 +525,108 @@ export async function runInitCommand(options: InitOptions): Promise<void> {
   }
 
   const sharedManifest: ProjectManifest = {
+    ...(existing.shared?.$schema ? { $schema: existing.shared.$schema } : {}),
     skills: {},
     claude: Boolean(claudeAnswer),
     ...(gitIgnore === "gitignore" ? { gitIgnore } : {}),
+    ...(existing.shared?.includePackageSkills !== undefined
+      ? { includePackageSkills: existing.shared.includePackageSkills }
+      : {}),
   };
   const localManifest: ProjectManifest = {
+    ...(existing.local?.$schema ? { $schema: existing.local.$schema } : {}),
     skills: {},
     claude: Boolean(claudeAnswer),
     gitExclude: gitIgnore !== "none",
     gitIgnore,
+    ...(existing.local?.includePackageSkills !== undefined
+      ? { includePackageSkills: existing.local.includePackageSkills }
+      : {}),
   };
 
+  const convertedToLinkNames = new Set<string>(deferredRemovalNames);
   for (const [skillName, mode] of skillModes) {
-    const prevHash =
-      existing.shared?.skills[skillName]?.hash ??
-      existing.local?.skills[skillName]?.hash;
+    const prevSharedEntry = existing.shared?.skills[skillName];
+    const prevEntry = existing.local?.skills[skillName] ?? prevSharedEntry;
     if (mode === "copy") {
       sharedManifest.skills[skillName] = {
+        ...(prevEntry?.source ? { source: prevEntry.source } : {}),
+        ...(prevEntry?.commit ? { commit: prevEntry.commit } : {}),
+        ...(prevEntry?.hash ? { hash: prevEntry.hash } : {}),
         mode: "copy",
-        ...(prevHash ? { hash: prevHash } : {}),
       };
+    } else if (prevSharedEntry?.private && prevSharedEntry.mode === "link") {
+      // Preserve team-shared `--private-ref` entries in .skillctl.json
+      sharedManifest.skills[skillName] = { ...prevSharedEntry };
     } else {
-      localManifest.skills[skillName] = { mode: "link" };
+      if (prevSharedEntry?.mode === "copy") {
+        convertedToLinkNames.add(skillName);
+      }
+      localManifest.skills[skillName] = {
+        ...(prevEntry?.source ? { source: prevEntry.source } : {}),
+        ...(prevEntry?.temp ? { temp: true } : {}),
+        ...(prevEntry?.createdAt ? { createdAt: prevEntry.createdAt } : {}),
+        mode: "link",
+      };
+    }
+  }
+
+  // Apply deferred unmanaged directory removals only after all prompts succeeded
+  for (const srcPath of deferredRemovals) {
+    await fs.rm(srcPath, { recursive: true, force: true });
+  }
+
+  // Remove any previously managed skills that the user deselected
+  const useClaudeFinal = Boolean(claudeAnswer);
+  const projectTempDir = getProjectTempSkillsDir(projectDir);
+  for (const [prevName, prevEntry] of Object.entries(
+    existing.merged?.skills ?? {},
+  )) {
+    if (!skillModes.has(prevName)) {
+      await removeProjectSkillFiles(
+        projectDir,
+        prevName,
+        useClaudeFinal || Boolean(existing.merged?.claude),
+        config.extraTargets?.project,
+      );
+      if (prevEntry.temp && isSafeSkillSegment(prevName)) {
+        await fs.rm(resolveSafeChildPath(projectTempDir, prevName), {
+          recursive: true,
+          force: true,
+        });
+      }
     }
   }
 
   if (Object.keys(sharedManifest.skills).length > 0) {
     await saveProjectManifest(projectDir, sharedManifest);
-  } else {
-    await removeManifestIfEmpty(getProjectManifestPath(projectDir));
+  } else if (existing.shared) {
+    await saveProjectManifest(projectDir, sharedManifest);
+    await removeManifestIfEmpty(getProjectManifestPath(projectDir), {
+      claude: config.agents.claude,
+    });
   }
 
   if (Object.keys(localManifest.skills).length > 0) {
     await saveProjectLocalManifest(projectDir, localManifest);
-  } else {
-    await removeManifestIfEmpty(getProjectLocalManifestPath(projectDir));
+  } else if (existing.local) {
+    await saveProjectLocalManifest(projectDir, localManifest);
+    await removeManifestIfEmpty(getProjectLocalManifestPath(projectDir), {
+      claude: config.agents.claude,
+    });
   }
 
   await trackProject(config, projectDir);
-  const result = await syncProject(projectDir, config);
+  const result = await syncProject(projectDir, config, undefined, {
+    ...(convertedToLinkNames.size > 0
+      ? { replaceRealDirSkills: convertedToLinkNames }
+      : {}),
+  });
+  const afterSync = await loadMergedProjectManifest(projectDir);
+  if (!afterSync.merged) {
+    await syncGitExclude(projectDir, []);
+    await syncGitIgnoreFile(projectDir, []);
+  }
 
   const parts: string[] = [];
   if (result.linked.length > 0)
