@@ -167,7 +167,7 @@ program
   .option("--owner <owner>", "Filter remote results by GitHub owner")
   .option("--install", "With --remote, interactively pick a result to install into your library")
   .option("--try", "With --remote, interactively pick a result to try temporarily in this project")
-  .option("--dir <path>", "Target project directory (with --remote --try)")
+  .option("--dir <path>", "Target project directory (with --remote --try or --install)")
   .option("--json", "Output machine-readable JSON")
   .action(lazy(() => import("./commands/library.js").then((m) => m.runSearchCommand)));
 
@@ -178,7 +178,7 @@ program
   .option("--owner <owner>", "Filter results by GitHub owner")
   .option("--install", "Interactively pick a result to install into your library")
   .option("--try", "Interactively pick a result to try temporarily in this project")
-  .option("--dir <path>", "Target project directory (with --try)")
+  .option("--dir <path>", "Target project directory (with --try or --install)")
   .option("--json", "Output machine-readable JSON")
   .action(lazy(() => import("./commands/find.js").then((m) => m.runFindCommand)));
 

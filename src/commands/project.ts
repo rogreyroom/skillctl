@@ -29,6 +29,7 @@ import {
 } from "../linker.js";
 import { parseNpmInstallSource, runInstallCommand } from "./install.js";
 import {
+  getHomeDir,
   getPrivateLibraryPath,
   getProjectAgentsSkillsDir,
   getProjectLocalManifestPath,
@@ -61,6 +62,20 @@ export async function runProjectAddCommand(
   options: AddOptions,
 ): Promise<void> {
   const projectDir = await resolveProjectDir(options.dir);
+  if (path.resolve(projectDir) === path.resolve(getHomeDir())) {
+    console.error(
+      pc.red(
+        `Refusing to add project skills in your home directory (${projectDir}) because ~/.agents/skills is your global directory.`,
+      ),
+    );
+    console.error(
+      pc.dim(
+        "  Run inside a project repository, pass --dir <project>, or use `skillctl global add` instead.",
+      ),
+    );
+    process.exitCode = 1;
+    return;
+  }
   const config = await loadConfig();
   const index = await loadLibraryIndex(config.libraryPath);
   const librarySkills = await listLibrarySkills(
@@ -715,8 +730,9 @@ export async function runListCommand(options: {
       }
     }
   }
+  // Only consult ephemeral `temp` skill metadata in project mode (-p) so library mode never gets shadowed
   const getSkillMeta = (name: string): SkillInfo | undefined =>
-    localSkills[name]?.temp
+    options.project && localSkills[name]?.temp
       ? tempByName.get(name) ?? libraryByName.get(name)
       : libraryByName.get(name);
 
@@ -746,7 +762,8 @@ export async function runListCommand(options: {
         name,
         description: meta?.description ?? null,
         private: Boolean(
-          meta?.isPrivate ||
+          libraryByName.get(name)?.isPrivate ||
+            meta?.isPrivate ||
             sharedSkills[name]?.private ||
             localSkills[name]?.private ||
             index.skills[name]?.private,
@@ -818,7 +835,8 @@ export async function runListCommand(options: {
       for (const name of projectSkillNames) {
         const meta = getSkillMeta(name);
         const isPrivate = Boolean(
-          meta?.isPrivate ||
+          libraryByName.get(name)?.isPrivate ||
+            meta?.isPrivate ||
             sharedSkills[name]?.private ||
             localSkills[name]?.private ||
             index.skills[name]?.private,

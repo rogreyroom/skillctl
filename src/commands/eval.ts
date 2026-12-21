@@ -15,7 +15,13 @@ import {
 } from "../evals.js";
 import { listLibrarySkills } from "../library.js";
 import { getPrivateLibraryPath } from "../paths.js";
-import { badge, icons, sanitizeTerminalText, sectionHeader } from "../ui.js";
+import {
+  badge,
+  icons,
+  isInteractiveTty,
+  sanitizeTerminalText,
+  sectionHeader,
+} from "../ui.js";
 
 export interface EvalCommandOptions {
   agent?: string;
@@ -37,7 +43,7 @@ export async function runEvalInitCommand(
 
   let targetName = skillName?.trim();
   if (!targetName) {
-    if (options.json || !process.stdout.isTTY || !process.stdin.isTTY) {
+    if (options.json || !isInteractiveTty()) {
       console.error(
         pc.red("Specify a skill name: `skillctl eval init <skill>`"),
       );

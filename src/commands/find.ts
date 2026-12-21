@@ -306,6 +306,7 @@ export async function runFindCommand(
     } else {
       await runInstallCommand(`https://github.com/${src}.git`, {
         skill: [skillName],
+        dir: options.dir,
       });
     }
     return;

@@ -12,6 +12,7 @@ import {
   isValidAuditRuleCode,
   type BlockedAuditReason,
 } from "../audit.js";
+import { findProjectDuplicates } from "../duplicates.js";
 import { loadConfig } from "../config.js";
 import {
   computeDirHash,
@@ -40,7 +41,13 @@ import {
   syncGlobal,
   syncRaycast,
 } from "../linker.js";
-import { badge, formatSkillRow, sanitizeTerminalText, sectionHeader } from "../ui.js";
+import {
+  badge,
+  formatSkillRow,
+  isInteractiveTty,
+  sanitizeTerminalText,
+  sectionHeader,
+} from "../ui.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -570,6 +577,25 @@ export async function runInstallCommand(
     return;
   }
 
+  // Prevent accidentally running `install --project` against $HOME (whose .agents/skills IS global)
+  if (options.project) {
+    const resolvedDir = await resolveProjectDir(options.dir);
+    if (path.resolve(resolvedDir) === path.resolve(getHomeDir())) {
+      console.error(
+        pc.red(
+          `Refusing to use --project in your home directory (${resolvedDir}) because ~/.agents/skills is your global directory.`,
+        ),
+      );
+      console.error(
+        pc.dim(
+          "  Run inside a project repository, pass --dir <project>, or use --global instead.",
+        ),
+      );
+      process.exitCode = 1;
+      return;
+    }
+  }
+
   const pinRef = options.pin?.trim();
   if (pinRef && !isValidGitRef(pinRef)) {
     console.error(
@@ -1059,8 +1085,9 @@ export async function runInstallCommand(
       let shouldRemovePublic = Boolean(options.overwrite);
       if (
         !shouldRemovePublic &&
+        !options.yes &&
         !options.json &&
-        Boolean(process.stdout.isTTY && process.stdin.isTTY)
+        isInteractiveTty()
       ) {
         const answer = await p.confirm({
           message: `Found ${shadowedPublic.length} matching skill(s) in your public library (${shadowedPublic.join(", ")}). Remove superseded public copies so private-skills/ is the single source of truth?`,
@@ -1086,8 +1113,9 @@ export async function runInstallCommand(
       let shouldSaveIgnore = Boolean(options.saveIgnore);
       if (
         !shouldSaveIgnore &&
+        !options.yes &&
         !options.json &&
-        Boolean(process.stdout.isTTY && process.stdin.isTTY)
+        isInteractiveTty()
       ) {
         const previewList = [...overriddenAuditCodes.entries()]
           .map(([s, codes]) => `${sanitizeTerminalText(s)} (${codes.join(", ")})`)
@@ -1257,7 +1285,7 @@ export async function runInstallCommand(
         !options.json &&
         options.recordPin !== false &&
         !options.expectedHashes &&
-        Boolean(process.stdout.isTTY && process.stdin.isTTY);
+        isInteractiveTty();
 
       let resolvedProjectForPrompt: string | undefined;
       if (shouldAskPostScope) {
@@ -1266,6 +1294,8 @@ export async function runInstallCommand(
         } catch {
           resolvedProjectForPrompt = process.cwd();
         }
+        const isHomeDir =
+          path.resolve(resolvedProjectForPrompt) === path.resolve(getHomeDir());
         const installedSet = new Set(installed);
         const totalDescChars = inspected
           .filter((i) => installedSet.has(i.name))
@@ -1276,25 +1306,35 @@ export async function runInstallCommand(
             ? ` (~${descTokens} desc tokens in every session)`
             : "";
 
+        const scopeOptions: Array<{
+          value: PostInstallScope;
+          label: string;
+          hint?: string;
+        }> = [
+          {
+            value: "library",
+            label: "Library only",
+            hint: "keep in central library; add per-project later with `skillctl add`",
+          },
+          ...(!isHomeDir
+            ? [
+                {
+                  value: "project" as const,
+                  label: `Add to current project (${sanitizeTerminalText(path.basename(resolvedProjectForPrompt))})`,
+                  hint: "link as personal symlink(s) in .skillctl.local.json",
+                },
+              ]
+            : []),
+          {
+            value: "global",
+            label: "Enable globally (~/.agents/skills)",
+            hint: `active in every project${tokenNote}`,
+          },
+        ];
+
         const chosenScope = await p.select<PostInstallScope>({
           message: `Activate ${installed.length === 1 ? `"${sanitizeTerminalText(installed[0]!)}"` : `these ${installed.length} skill(s)`} now?`,
-          options: [
-            {
-              value: "library",
-              label: "Library only",
-              hint: "keep in central library; add per-project later with `skillctl add`",
-            },
-            {
-              value: "project",
-              label: `Add to current project (${sanitizeTerminalText(path.basename(resolvedProjectForPrompt))})`,
-              hint: "link as personal symlink(s) in .skillctl.local.json",
-            },
-            {
-              value: "global",
-              label: "Enable globally (~/.agents/skills)",
-              hint: `active in every project${tokenNote}`,
-            },
-          ],
+          options: scopeOptions,
         });
         if (!p.isCancel(chosenScope)) {
           postScope = chosenScope;
@@ -1318,6 +1358,20 @@ export async function runInstallCommand(
             `Enabled ${installed.length} skill(s) globally: ${installed.map(sanitizeTerminalText).join(", ")}`,
           ),
         );
+        const projectsToCheck = [
+          ...new Set([
+            ...(resolvedProjectForPrompt ? [resolvedProjectForPrompt] : []),
+            ...config.trackedProjects,
+          ]),
+        ];
+        const dupProjects = await findProjectDuplicates(installed, projectsToCheck);
+        if (dupProjects.length > 0) {
+          console.log(
+            pc.yellow(
+              `Note: installed global skill(s) also exist in ${dupProjects.length} project manifest(s). Run \`skillctl doctor --all --fix\` to remove project duplicates.`,
+            ),
+          );
+        }
       }
     }
   } finally {
@@ -1877,6 +1931,21 @@ export async function runPinCommand(
   skillNames: string[],
   options: { ref?: string; list?: boolean; json?: boolean } = {},
 ): Promise<void> {
+  if (options.list && skillNames.length > 0) {
+    console.error(
+      pc.red("Cannot combine --list with skill names on `skillctl pin`."),
+    );
+    process.exitCode = 1;
+    return;
+  }
+
+  const pinRef = options.ref?.trim();
+  if (pinRef && !isValidGitRef(pinRef)) {
+    console.error(pc.red(`Invalid git ref "${sanitizeTerminalText(pinRef)}".`));
+    process.exitCode = 1;
+    return;
+  }
+
   const config = await loadConfig();
   const index = await loadLibraryIndex(config.libraryPath);
 
@@ -1892,10 +1961,7 @@ export async function runPinCommand(
       }))
       .sort((a, b) => a.name.localeCompare(b.name));
 
-    const canPrompt =
-      !options.list &&
-      !options.json &&
-      Boolean(process.stdout.isTTY && process.stdin.isTTY);
+    const canPrompt = !options.list && !options.json && isInteractiveTty();
 
     if (canPrompt) {
       const librarySkills = await listLibrarySkills(
@@ -1912,7 +1978,7 @@ export async function runPinCommand(
             value: s.name,
             label: sanitizeTerminalText(s.name),
             hint: index.skills[s.name]?.commit
-              ? `@${index.skills[s.name]!.commit!.slice(0, 7)}`
+              ? `@${sanitizeTerminalText(index.skills[s.name]!.commit!.slice(0, 7))}`
               : index.skills[s.name]?.source
                 ? sanitizeTerminalText(index.skills[s.name]!.source!)
                 : undefined,
@@ -1964,13 +2030,6 @@ export async function runPinCommand(
       console.log("");
       return;
     }
-  }
-
-  const pinRef = options.ref?.trim();
-  if (pinRef && !isValidGitRef(pinRef)) {
-    console.error(pc.red(`Invalid git ref "${sanitizeTerminalText(pinRef)}".`));
-    process.exitCode = 1;
-    return;
   }
 
   const pinned: string[] = [];
@@ -2032,7 +2091,7 @@ export async function runUnpinCommand(
 
   let targets = [...skillNames];
   if (targets.length === 0) {
-    if (!options.json && process.stdout.isTTY && process.stdin.isTTY) {
+    if (!options.json && isInteractiveTty()) {
       const currentlyPinned = Object.entries(index.skills)
         .filter(([, entry]) => Boolean(entry.pinned))
         .sort(([a], [b]) => a.localeCompare(b));
@@ -2048,7 +2107,7 @@ export async function runUnpinCommand(
           hint: entry.ref
             ? `@ ${sanitizeTerminalText(entry.ref)}`
             : entry.commit
-              ? `@ ${entry.commit.slice(0, 7)}`
+              ? `@ ${sanitizeTerminalText(entry.commit.slice(0, 7))}`
               : undefined,
         })),
         required: false,

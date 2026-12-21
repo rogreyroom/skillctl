@@ -41,7 +41,7 @@ skillctl prune                       # remove deleted repos from trackedProjects
 
 # Compare and push local edits in --copy skills back to the central library
 skillctl diff [skill]
-skillctl promote [skill]
+skillctl promote [skill] [--yes]
 
 # Validate frontmatter, quality lints, context budgets, trigger collisions, broken symlinks, duplicates, and copy drift
 skillctl doctor --json
@@ -61,8 +61,8 @@ skillctl suggest --json
 skillctl suggest --apply-rules
 skillctl suggest --prompt
 
-# Scaffold a new best-practice skill in the central library
-skillctl new <name> --template workflow --deps <pkgs> --files <globs>
+# Scaffold a new best-practice skill in the central library (interactive wizard in TTY when flags omitted)
+skillctl new [name] --template workflow --deps <pkgs> --files <globs> [--yes]
 
 # Inspect library usage analytics, unused skills, and global promote/demote candidates
 skillctl stats --json
@@ -72,9 +72,9 @@ skillctl unused --json
 skillctl hook install
 skillctl raycast hook zsh
 
-# Import skills from GitHub or tokenized npm installers (auto-marked PRIVATE in git-ignored private-skills/)
+# Import skills from GitHub, skills.sh URLs, or tokenized npm installers (auto-marked PRIVATE in git-ignored private-skills/)
 skillctl install owner/repo --list
-skillctl install owner/repo --plugin <name> --group <name>
+skillctl install owner/repo --plugin <name> --group <name> [--project|--global|--yes]
 skillctl install @aiforui/install@latest --token=<YOUR_TOKEN>
 skillctl add <private-skill> --private-ref   # reference-only in .skillctl.json for licensed teammates
 skillctl private list
@@ -87,22 +87,22 @@ skillctl library export-plugin
 skillctl raycast use
 
 # Discover remote community skills & try temporarily without adding to dotfiles
-skillctl find <query> --limit 10
+skillctl find <query> --limit 10 [--try|--install]
 skillctl try <owner/repo> --skill <name>
-skillctl try --keep <name>           # graduate temp skill into central library
+skillctl try --keep <name> [--project|--global|--library] [--save-ignore]
 skillctl try --clean                 # remove all temporary skills from project
 
 # Pin / unpin upstream versions & verify lockfile hashes on install-missing
-skillctl install <owner/repo> --pin <tag|sha>
-skillctl pin <skill> [--ref <tag|sha>]
-skillctl unpin <skill>
+skillctl install <owner/repo> --pin <tag|sha> [--yes]
+skillctl pin [skill...] [--ref <tag|sha>] [--list]
+skillctl unpin [skill...]
 skillctl sync --install-missing --strict
 
 # Extract bloated CLAUDE.md / AGENTS.md sections into on-demand skills
 skillctl extract CLAUDE.md --section "<heading>" --replace --link
 
 # Validate & run skill evals (evals.yaml)
-skillctl eval init <skill>
+skillctl eval init [skill]
 skillctl eval --json
 skillctl eval <skill> --agent claude
 

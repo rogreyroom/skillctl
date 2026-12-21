@@ -160,3 +160,10 @@ export function formatSkillRow(opts: {
 
   return `${prefix}  ${pc.dim(truncate(safeDesc, remaining))}`;
 }
+
+/**
+ * True when both stdout and stdin are attached to an interactive terminal and not running in CI.
+ */
+export function isInteractiveTty(): boolean {
+  return Boolean(process.stdout.isTTY && process.stdin.isTTY) && !process.env.CI;
+}

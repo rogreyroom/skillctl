@@ -25,6 +25,7 @@ import {
   badge,
   formatSkillRow,
   icons,
+  isInteractiveTty,
   renderCard,
   sanitizeTerminalText,
   sectionHeader,
@@ -57,9 +58,7 @@ export async function runNewSkillCommand(
   rawName?: string,
   options: NewSkillOptions = {},
 ): Promise<void> {
-  const isInteractive = Boolean(
-    !options.yes && process.stdout.isTTY && process.stdin.isTTY,
-  );
+  const isInteractive = !options.yes && isInteractiveTty();
 
   let name = rawName?.trim() ?? "";
   if (!name) {
@@ -109,8 +108,18 @@ export async function runNewSkillCommand(
     return;
   }
 
+  const config = await loadConfig();
+  const skillDir = path.join(getLibrarySkillsDir(config.libraryPath), name);
+  if (await pathExists(skillDir)) {
+    console.error(
+      pc.red(`Skill "${sanitizeTerminalText(name)}" already exists at ${skillDir}.`),
+    );
+    process.exitCode = 1;
+    return;
+  }
+
   let template: SkillTemplate;
-  if (options.template) {
+  if (options.template !== undefined) {
     const rawTemplate = options.template.trim().toLowerCase();
     if (!VALID_TEMPLATES.has(rawTemplate as SkillTemplate)) {
       console.error(
@@ -164,7 +173,7 @@ export async function runNewSkillCommand(
   let includeAssets = Boolean(options.withAssets);
 
   if (
-    !options.template &&
+    options.template === undefined &&
     !options.withScripts &&
     !options.withReferences &&
     !options.withAssets &&
@@ -193,39 +202,42 @@ export async function runNewSkillCommand(
     includeAssets = chosenSet.has("assets");
   }
 
-  const config = await loadConfig();
-  await ensureLibraryScaffold(config.libraryPath);
-  const skillDir = path.join(getLibrarySkillsDir(config.libraryPath), name);
-
-  if (await pathExists(skillDir)) {
-    console.error(
-      pc.red(`Skill "${name}" already exists at ${skillDir}.`),
-    );
-    process.exitCode = 1;
-    return;
-  }
-
-  let description = options.description?.trim();
-  if (!description) {
-    const answer = await p.text({
-      message: 'Description (third person — what it does + "Use when..."):',
-      placeholder: "Processes ... Use when working with ...",
-      validate: (val) =>
-        !val || !val.trim()
-          ? "Description is required for agents and Raycast."
-          : undefined,
-    });
-    if (p.isCancel(answer)) {
-      p.cancel("Cancelled.");
-      return;
-    }
-    description = answer.trim();
-  }
-
   const title = name
     .split("-")
     .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
     .join(" ");
+
+  let description = options.description?.trim();
+  if (!description) {
+    if (isInteractive) {
+      const answer = await p.text({
+        message: 'Description (third person — what it does + "Use when..."):',
+        placeholder: "Processes ... Use when working with ...",
+        validate: (val) =>
+          !val || !val.trim()
+            ? "Description is required for agents and Raycast."
+            : undefined,
+      });
+      if (p.isCancel(answer)) {
+        p.cancel("Cancelled.");
+        return;
+      }
+      description = answer.trim();
+    } else if (options.yes) {
+      const topic = title.toLowerCase();
+      description = `Handles ${topic} workflows and guidelines. Use when working with ${topic}.`;
+    } else {
+      console.error(
+        pc.red(
+          'Description is required in non-interactive mode. Pass `-d "<description>"` or `--yes`.',
+        ),
+      );
+      process.exitCode = 1;
+      return;
+    }
+  }
+
+  await ensureLibraryScaffold(config.libraryPath);
 
   const frontmatterObj: Record<string, string> = {
     name,
@@ -512,13 +524,13 @@ export async function runInfoCommand(skillName?: string): Promise<void> {
 
   let targetName = skillName?.trim();
   if (!targetName) {
-    if (skills.length === 0) {
-      console.log(pc.yellow("No skills found in library."));
-      return;
-    }
-    if (!process.stdout.isTTY || !process.stdin.isTTY) {
+    if (!isInteractiveTty()) {
       console.error(pc.red("Specify a skill name: `skillctl info <skill>`"));
       process.exitCode = 1;
+      return;
+    }
+    if (skills.length === 0) {
+      console.log(pc.yellow("No skills found in library."));
       return;
     }
     const chosen = await p.select({

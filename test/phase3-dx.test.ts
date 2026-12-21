@@ -348,4 +348,103 @@ describe("Phase 3 Interactive DX & Ergonomic Polish", () => {
       errSpy.mockRestore();
     }
   });
+
+  it("enforces Phase 3 review hardening (new --yes without -d, $HOME --project guard, CI=true no-prompt, promote missing-on-disk, list library isolation, pin --list conflict)", async () => {
+    const logs: string[] = [];
+    const logSpy = vi.spyOn(console, "log").mockImplementation((...args: unknown[]) => {
+      logs.push(args.map(String).join(" "));
+    });
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const origCi = process.env.CI;
+
+    try {
+      // 1. `new --yes` without `-d` never prompts and generates a valid default description
+      const restoreTty = setTty(true);
+      try {
+        await runNewSkillCommand("auto-desc-skill", { yes: true });
+        expect(prompts.text).not.toHaveBeenCalled();
+        expect(prompts.select).not.toHaveBeenCalled();
+        const createdMd = await fs.readFile(
+          path.join(getLibrarySkillsDir(libraryPath), "auto-desc-skill", "SKILL.md"),
+          "utf8",
+        );
+        expect(createdMd).toContain("Handles auto desc skill workflows");
+
+        // Non-TTY without `-d` and without `--yes` fails cleanly instead of hanging
+        const restoreNonTty = setTty(false);
+        try {
+          process.exitCode = 0;
+          await runNewSkillCommand("needs-desc", {});
+          expect(process.exitCode).toBe(1);
+          expect(prompts.text).not.toHaveBeenCalled();
+        } finally {
+          restoreNonTty();
+        }
+
+        // 2. `install --project --dir $HOME` is refused (protects global ~/.agents/skills)
+        const srcRepo = path.join(tmpHome, "home-guard-src");
+        await fs.mkdir(path.join(srcRepo, "safe-one"), { recursive: true });
+        await fs.writeFile(
+          path.join(srcRepo, "safe-one", "SKILL.md"),
+          "---\nname: safe-one\ndescription: Safe skill. Use when testing.\n---\n# Safe\n",
+          "utf8",
+        );
+        process.exitCode = 0;
+        await runInstallCommand(srcRepo, { project: true, dir: tmpHome });
+        expect(process.exitCode).toBe(1);
+
+        // 3. `CI=true` suppresses interactive prompts even when isTTY is true
+        process.env.CI = "true";
+        vi.mocked(prompts.select).mockClear();
+        await runInstallCommand(srcRepo, { skill: ["safe-one"], dir: projectDir });
+        expect(prompts.select).not.toHaveBeenCalled();
+        delete process.env.CI;
+
+        // 4. `pin --list <skill>` and `pin --ref --bad` fail upfront without prompting
+        vi.mocked(prompts.multiselect).mockClear();
+        process.exitCode = 0;
+        await runPinCommand(["safe-one"], { list: true });
+        expect(process.exitCode).toBe(1);
+
+        process.exitCode = 0;
+        await runPinCommand([], { ref: "--evil-flag" });
+        expect(process.exitCode).toBe(1);
+        expect(prompts.multiselect).not.toHaveBeenCalled();
+
+        // 5. `promote` in TTY catches missing-on-disk copied skills instead of reporting in-sync
+        await runProjectAddCommand(["safe-one"], { copy: true, dir: projectDir });
+        await fs.rm(path.join(getProjectAgentsSkillsDir(projectDir), "safe-one"), {
+          recursive: true,
+          force: true,
+        });
+        process.exitCode = 0;
+        await runPromoteCommand(undefined, { dir: projectDir });
+        expect(process.exitCode).toBe(1);
+
+        // 6. `list --json` (library mode, without `-p`) is NOT shadowed by a local temp skill of the same name
+        const shadowTemp = path.join(tmpHome, "shadow-temp", "safe-one");
+        await fs.mkdir(shadowTemp, { recursive: true });
+        await fs.writeFile(
+          path.join(shadowTemp, "SKILL.md"),
+          "---\nname: safe-one\ndescription: SHADOWED TEMP DESCRIPTION\n---\n# Temp\n",
+          "utf8",
+        );
+        await runTryCommand(shadowTemp, { dir: projectDir, json: true });
+        logs.length = 0;
+        await runListCommand({ dir: projectDir, json: true });
+        const libListJson = JSON.parse(logs.join("\n"));
+        const libEntry = libListJson.skills.find(
+          (s: { name: string }) => s.name === "safe-one",
+        );
+        expect(libEntry.description).toBe("Safe skill. Use when testing.");
+      } finally {
+        restoreTty();
+      }
+    } finally {
+      if (origCi === undefined) delete process.env.CI;
+      else process.env.CI = origCi;
+      logSpy.mockRestore();
+      errSpy.mockRestore();
+    }
+  });
 });

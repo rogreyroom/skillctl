@@ -18,7 +18,13 @@ import {
   resolveProjectDir,
   resolveSafeChildPath,
 } from "../paths.js";
-import { badge, icons, sanitizeTerminalText, sectionHeader } from "../ui.js";
+import {
+  badge,
+  icons,
+  isInteractiveTty,
+  sanitizeTerminalText,
+  sectionHeader,
+} from "../ui.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -147,18 +153,17 @@ export async function runPromoteCommand(
   const librarySkillsDir = getLibrarySkillsDir(config.libraryPath);
   const projectSkillsDir = getProjectAgentsSkillsDir(projectDir);
 
-  // In interactive TTY without an explicit skill name, let the user pick which drifted skills to promote
-  if (
-    !skillName &&
-    !options.yes &&
-    copySkills.length > 1 &&
-    Boolean(process.stdout.isTTY && process.stdin.isTTY)
-  ) {
+  // In interactive TTY without an explicit skill name, scan for drifted skills and let the user pick
+  if (!skillName && !options.yes && copySkills.length >= 1 && isInteractiveTty()) {
     const drifted: Array<{ name: string; hint: string }> = [];
+    const missingOnDisk: string[] = [];
     for (const name of copySkills) {
       if (!isSafeSkillSegment(name)) continue;
       const projPath = resolveSafeChildPath(projectSkillsDir, name);
-      if (!(await pathExists(projPath))) continue;
+      if (!(await pathExists(projPath))) {
+        missingOnDisk.push(name);
+        continue;
+      }
       const libPath = resolveSafeChildPath(librarySkillsDir, name);
       if (!(await pathExists(libPath))) {
         drifted.push({ name, hint: "new in project (missing in library)" });
@@ -173,10 +178,23 @@ export async function runPromoteCommand(
       }
     }
 
+    if (missingOnDisk.length > 0) {
+      for (const name of missingOnDisk) {
+        console.error(
+          pc.red(
+            `Skill "${sanitizeTerminalText(name)}" not found in ${projectSkillsDir}.`,
+          ),
+        );
+      }
+      process.exitCode = 1;
+    }
+
     if (drifted.length === 0) {
-      console.log(
-        pc.green("All copied (--copy) skills are already in sync with your library."),
-      );
+      if (missingOnDisk.length === 0) {
+        console.log(
+          pc.green("All copied (--copy) skills are already in sync with your library."),
+        );
+      }
       return;
     }
 

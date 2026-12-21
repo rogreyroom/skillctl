@@ -4284,7 +4284,7 @@ jobs:
       },
       {
         base: "skillctl install",
-        args: ["<source>", "--list", "--plugin", "--group", "--pin <ref>", "--project|--global", "--private", "--token", "--allow-unsafe", "--save-ignore"],
+        args: ["<source>", "--list", "--plugin", "--group", "--pin <ref>", "--project|--global", "--yes", "--private", "--token", "--allow-unsafe", "--save-ignore"],
         copy: "skillctl install owner/repo --list",
         cat: "library",
         desc: "Import skills from GitHub (<code>owner/repo</code>, tree URLs, <code>skills.sh</code> URLs), plugin repos, local folders, or tokenized npm installers (<code>@scope/pkg --token=...</code>) with automatic security auditing, optional version pinning, and post-install scope activation (library, project, or global).",
