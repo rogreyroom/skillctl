@@ -424,6 +424,7 @@ export async function runSearchCommand(
     owner?: string;
     install?: boolean;
     try?: boolean;
+    offline?: boolean;
     dir?: string;
     json?: boolean;
   } = {},
@@ -434,6 +435,7 @@ export async function runSearchCommand(
       owner: options.owner,
       install: options.install,
       try: options.try,
+      offline: options.offline,
       dir: options.dir,
       json: options.json,
     });
@@ -477,6 +479,9 @@ export async function runSearchCommand(
       JSON.stringify(
         {
           query,
+          ...(options.offline || process.env.SKILLCTL_OFFLINE === "1"
+            ? { offline: true }
+            : {}),
           count: matches.length,
           results: matches.map((s) => ({
             name: s.name,

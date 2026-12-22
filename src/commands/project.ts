@@ -30,7 +30,10 @@ import {
   syncProject,
   syncRaycast,
 } from "../linker.js";
-import { parseNpmInstallSource } from "../install/sources.js";
+import {
+  parseNpmInstallSource,
+  resolveLocalSkillSource,
+} from "../install/sources.js";
 import { runInstallCommand } from "./install.js";
 import {
   getPrivateLibraryPath,
@@ -444,9 +447,10 @@ async function installMissingProjectSkills(
   projectDir: string,
   config: Awaited<ReturnType<typeof loadConfig>>,
   strictIntegrity = false,
-): Promise<{ attempted: string[]; integrityFailed: boolean }> {
+  offline = false,
+): Promise<{ attempted: string[]; skippedOffline: string[]; integrityFailed: boolean }> {
   const { merged } = await loadMergedProjectManifest(projectDir);
-  if (!merged) return { attempted: [], integrityFailed: false };
+  if (!merged) return { attempted: [], skippedOffline: [], integrityFailed: false };
 
   const index = await loadLibraryIndex(config.libraryPath);
   const bySourceAndCommit = new Map<
@@ -504,10 +508,25 @@ async function installMissingProjectSkills(
   }
 
   const attempted: string[] = [];
+  const skippedOffline: string[] = [];
   for (const { source, commit, names, expectedHashes: bucketHashes } of bySourceAndCommit.values()) {
+    if (offline) {
+      const localDir = await resolveLocalSkillSource(source);
+      if (!localDir) {
+        skippedOffline.push(...names);
+        console.log(
+          `${badge("offline", "yellow")} ${pc.yellow(`Skipped remote install of ${names.map(sanitizeTerminalText).join(", ")} from ${sanitizeTerminalText(redactUrlCredentials(source))} (--offline mode; re-run without --offline when online).`)}`,
+        );
+        if (strictIntegrity) {
+          integrityFailed = true;
+          process.exitCode = 1;
+        }
+        continue;
+      }
+    }
     console.log(
       pc.cyan(
-        `Installing missing skill(s) from ${sanitizeTerminalText(source)}${commit ? ` @ ${sanitizeTerminalText(commit.slice(0, 7))}` : ""}: ${names.map(sanitizeTerminalText).join(", ")}...`,
+        `Installing missing skill(s) from ${sanitizeTerminalText(redactUrlCredentials(source))}${commit ? ` @ ${sanitizeTerminalText(commit.slice(0, 7))}` : ""}: ${names.map(sanitizeTerminalText).join(", ")}...`,
       ),
     );
     await runInstallCommand(source, {
@@ -561,7 +580,7 @@ async function installMissingProjectSkills(
     }
   }
 
-  return { attempted, integrityFailed };
+  return { attempted, skippedOffline, integrityFailed };
 }
 
 export async function runProjectSyncCommand(options: {
@@ -572,7 +591,9 @@ export async function runProjectSyncCommand(options: {
   installMissing?: boolean;
   strict?: boolean;
   force?: boolean;
+  offline?: boolean;
 }): Promise<void> {
+  const isOffline = Boolean(options.offline || process.env.SKILLCTL_OFFLINE === "1");
   const config = await loadConfig();
   const syncOpts = {
     ...(options.gitignore ? { gitIgnore: "gitignore" as const } : {}),
@@ -609,6 +630,7 @@ export async function runProjectSyncCommand(options: {
           dir,
           config,
           Boolean(options.strict),
+          isOffline,
         );
         if (res.integrityFailed && options.strict) {
           console.error(
@@ -675,6 +697,7 @@ export async function runProjectSyncCommand(options: {
       projectDir,
       config,
       Boolean(options.strict),
+      isOffline,
     );
     if (installRes.integrityFailed && options.strict) {
       console.error(

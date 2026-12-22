@@ -121,6 +121,7 @@ program
   .option("--from-packages", "Also link skills bundled inside installed node_modules packages")
   .option("--install-missing", "Auto-install missing public skills that have a recorded source (honoring pinned commit & verifying lock hashes)")
   .option("--strict", "Exit with code 1 on lockfile hash mismatch during --install-missing")
+  .option("--offline", "Strict no-network mode (skip remote fetches during --install-missing)")
   .option("-f, --force", "Overwrite locally modified copied skills or non-symlink directories")
   .option("--gitignore", "Write managed ignore block to .gitignore instead of .git/info/exclude")
   .option("--dir <path>", "Target project directory")
@@ -207,6 +208,7 @@ program
   .option("--owner <owner>", "Filter remote results by GitHub owner")
   .option("--install", "With --remote, interactively pick a result to install into your library")
   .option("--try", "With --remote, interactively pick a result to try temporarily in this project")
+  .option("--offline", "Strict no-network mode (blocks --remote queries; local search still works)")
   .option("--dir <path>", "Target project directory (with --remote --try or --install)")
   .option("--json", "Output machine-readable JSON")
   .action(lazy(() => import("./commands/library.js").then((m) => m.runSearchCommand)));
@@ -218,6 +220,7 @@ program
   .option("--owner <owner>", "Filter results by GitHub owner")
   .option("--install", "Interactively pick a result to install into your library")
   .option("--try", "Interactively pick a result to try temporarily in this project")
+  .option("--offline", "Strict no-network mode (refuses remote registry queries)")
   .option("--dir <path>", "Target project directory (with --try or --install)")
   .option("--json", "Output machine-readable JSON")
   .action(lazy(() => import("./commands/find.js").then((m) => m.runFindCommand)));
@@ -586,6 +589,7 @@ program
   .option("--fix", "Automatically repair fixable issues")
   .option("-a, --all", "Audit library, globals, Raycast, and every tracked project")
   .option("--no-allowlist", "Bypass doctorIgnore suppressions in index.yaml and report all findings")
+  .option("--offline", "Strict no-network mode (guarantees zero outbound network requests)")
   .option("--strict", "Exit with code 1 on warnings as well as errors (drift, missing links, etc.)")
   .option("--ci", "Alias for --strict (recommended for CI pipelines)")
   .option("--dir <path>", "Target project directory")
@@ -654,7 +658,11 @@ function isCliEntrypoint(): boolean {
 
 if (isCliEntrypoint()) {
   const program = createProgram();
-  const updateNotifier = startUpdateCheck();
+  const isOfflineInvocation =
+    process.argv.includes("--offline") || process.env.SKILLCTL_OFFLINE === "1";
+  const updateNotifier = isOfflineInvocation
+    ? { notifyIfAvailable: () => {} }
+    : startUpdateCheck();
 
   const isBareInteractiveRun =
     process.argv.length <= 2 &&

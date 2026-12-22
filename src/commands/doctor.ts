@@ -12,9 +12,13 @@ export async function runDoctorCommand(options: {
   ci?: boolean;
   allowlist?: boolean;
   noAllowlist?: boolean;
+  offline?: boolean;
   dir?: string;
   json?: boolean;
 }): Promise<void> {
+  const isOffline = Boolean(
+    options.offline || process.env.SKILLCTL_OFFLINE === "1",
+  );
   const config = await loadConfig();
   const projectDir = options.all ? undefined : await resolveProjectDir(options.dir);
   const noAllowlist = options.allowlist === false || Boolean(options.noAllowlist);
@@ -66,6 +70,7 @@ export async function runDoctorCommand(options: {
           healthy: errorCount === 0 && warnCount === 0 && fixFailureCount === 0,
           strict: isStrict,
           allowlistApplied: !noAllowlist,
+          ...(isOffline ? { offline: true } : {}),
           passed: !failed,
           ...(options.all
             ? { checkedProjects: config.trackedProjects.length }
@@ -87,9 +92,14 @@ export async function runDoctorCommand(options: {
     return;
   }
 
-  const headerSubtitle = options.all
+  const baseSubtitle = options.all
     ? `all tracked projects (${config.trackedProjects.length})`
     : projectDir;
+  const headerSubtitle = isOffline
+    ? baseSubtitle
+      ? `offline · ${baseSubtitle}`
+      : "offline"
+    : baseSubtitle;
   console.log(sectionHeader("skillctl doctor", headerSubtitle));
 
   if (issues.length === 0) {

@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import YAML from "yaml";
 import { AUDIT_RULE_CODES, sanitizeSarifText } from "../src/audit.js";
-import { createDefaultConfig, saveConfig } from "../src/config.js";
+import { createDefaultConfig, saveConfig, saveProjectManifest } from "../src/config.js";
 import { validateSafeRegexPattern } from "../src/evals.js";
 import { ensureLibraryScaffold } from "../src/library.js";
 import {
@@ -13,8 +13,14 @@ import {
   getProjectAgentsSkillsDir,
 } from "../src/paths.js";
 import { runAuditCommand } from "../src/commands/audit.js";
+import { runDoctorCommand } from "../src/commands/doctor.js";
 import { runEvalCommand } from "../src/commands/eval.js";
-import { runProjectAddCommand } from "../src/commands/project.js";
+import { runFindCommand } from "../src/commands/find.js";
+import { runSearchCommand } from "../src/commands/library.js";
+import {
+  runProjectAddCommand,
+  runProjectSyncCommand,
+} from "../src/commands/project.js";
 
 const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -289,5 +295,82 @@ describe("Phase 6 (v0.15.0): SARIF 2.1.0, Expanded Evals, and Offline Mode", () 
     expect(mdOut).toContain("`opencode`");
     expect(mdOut).toContain("| `release-helper` | FAIL |");
     expect(mdOut).toContain("### Failures");
+  });
+
+  it("enforces strict --offline mode across find, search, doctor, and sync --install-missing", async () => {
+    const pubSkillsDir = getLibrarySkillsDir(libraryPath);
+    await writeSkill(
+      pubSkillsDir,
+      "local-skill",
+      "Local offline skill for testing search and doctor.",
+    );
+
+    // 1. `find --offline` refuses without ever invoking fetch
+    let fetchCalled = false;
+    const guardFetch: typeof fetch = async () => {
+      fetchCalled = true;
+      throw new Error("Network should never be called in --offline mode");
+    };
+    const findCap = captureLogs();
+    await runFindCommand("postgres", {
+      offline: true,
+      json: true,
+      fetchImpl: guardFetch,
+    });
+    findCap.restore();
+    expect(fetchCalled).toBe(false);
+    expect(process.exitCode).toBe(1);
+    const findPayload = JSON.parse(findCap.logs.join("\n"));
+    expect(findPayload.offline).toBe(true);
+    expect(findPayload.error).toContain("Offline mode");
+    process.exitCode = 0;
+
+    // 2. `search --remote --offline` blocks remote query, while local `search --offline` succeeds
+    const remoteSearchCap = captureLogs();
+    await runSearchCommand("postgres", {
+      remote: true,
+      offline: true,
+      json: true,
+    });
+    remoteSearchCap.restore();
+    expect(process.exitCode).toBe(1);
+    expect(JSON.parse(remoteSearchCap.logs.join("\n")).offline).toBe(true);
+    process.exitCode = 0;
+
+    const localSearchCap = captureLogs();
+    await runSearchCommand("local-skill", { offline: true, json: true });
+    localSearchCap.restore();
+    expect(process.exitCode).toBe(0);
+    const localSearchPayload = JSON.parse(localSearchCap.logs.join("\n"));
+    expect(localSearchPayload.offline).toBe(true);
+    expect(localSearchPayload.count).toBe(1);
+
+    // 3. `doctor --offline --json` runs completely locally and tags `offline: true`
+    const docCap = captureLogs();
+    await runDoctorCommand({ dir: projectDir, offline: true, json: true });
+    docCap.restore();
+    const docPayload = JSON.parse(docCap.logs.join("\n"));
+    expect(docPayload.offline).toBe(true);
+    expect(docPayload.passed).toBe(true);
+
+    // 4. `sync --install-missing --offline` skips remote sources without network calls (and fails under --strict)
+    await saveProjectManifest(projectDir, {
+      skills: {
+        "missing-remote": {
+          mode: "link",
+          source: "acme/nonexistent-remote-repo",
+        },
+      },
+    });
+    const syncCap = captureLogs();
+    await runProjectSyncCommand({
+      dir: projectDir,
+      installMissing: true,
+      offline: true,
+      strict: true,
+    });
+    syncCap.restore();
+    expect(process.exitCode).toBe(1);
+    expect(syncCap.logs.join("\n")).toContain("Skipped remote install of missing-remote");
   });
 });

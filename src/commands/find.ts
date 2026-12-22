@@ -32,6 +32,7 @@ export interface FindCommandOptions {
   owner?: string;
   install?: boolean;
   try?: boolean;
+  offline?: boolean;
   dir?: string;
   json?: boolean;
   fetchImpl?: typeof fetch;
@@ -86,6 +87,9 @@ export async function searchRemoteSkills(
   query: string,
   options: { limit?: number; owner?: string; fetchImpl?: typeof fetch } = {},
 ): Promise<{ results: RemoteSkillResult[]; registry: string }> {
+  if (process.env.SKILLCTL_OFFLINE === "1") {
+    throw new Error("Offline mode (SKILLCTL_OFFLINE=1): remote registry queries are disabled.");
+  }
   if (
     options.limit !== undefined &&
     (!Number.isFinite(options.limit) || options.limit < 1)
@@ -217,6 +221,33 @@ export async function runFindCommand(
   }
   if (options.install && options.try) {
     console.error(pc.red("Cannot combine --install with --try. Pick one."));
+    process.exitCode = 1;
+    return;
+  }
+
+  const isOffline = Boolean(
+    options.offline || process.env.SKILLCTL_OFFLINE === "1",
+  );
+  if (isOffline) {
+    const msg =
+      "Offline mode (--offline): cannot query remote skill registry. Use `skillctl search <query>` to search your local library.";
+    if (options.json) {
+      console.log(
+        JSON.stringify(
+          {
+            offline: true,
+            query: cleaned,
+            count: 0,
+            results: [],
+            error: msg,
+          },
+          null,
+          2,
+        ),
+      );
+    } else {
+      console.error(`${badge("offline", "yellow")} ${pc.red(msg)}`);
+    }
     process.exitCode = 1;
     return;
   }
