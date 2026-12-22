@@ -363,6 +363,9 @@ export async function runOutdatedCommand(
         2,
       ),
     );
+    if (errors.length > 0) {
+      process.exitCode = 1;
+    }
     return;
   }
 
@@ -402,7 +405,16 @@ export async function runOutdatedCommand(
         `\n${outdated.length} skill(s) have upstream updates. Run \`skillctl update\` (or \`skillctl update ${outdated.map((n) => sanitizeTerminalText(n)).join(" ")}\`).`,
       ),
     );
-  } else if (errors.length === 0) {
+  } else if (errors.length === 0 && unknown.length === 0) {
     console.log(pc.green("\nAll tracked skills are up to date."));
+  } else if (errors.length === 0 && unknown.length > 0) {
+    console.log(
+      pc.dim(
+        `\nNo outdated skills detected (${unknown.length} could not be checked via git ls-remote).`,
+      ),
+    );
+  }
+  if (errors.length > 0) {
+    process.exitCode = 1;
   }
 }

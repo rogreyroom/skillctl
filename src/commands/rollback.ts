@@ -210,6 +210,13 @@ export async function runRollbackCommand(
       `${icons.ok} Restored ${pc.bold(sanitizeTerminalText(result.skill))} from snapshot ${pc.cyan(sanitizeTerminalText(result.backup.id))} ${pc.dim(`(${sanitizeTerminalText(result.backup.reason)}, hash ${sanitizeTerminalText(result.hash)})`)}`,
     );
     console.log(pc.dim(`  Location: ${sanitizeTerminalText(result.destDir)}`));
+    if (result.shadowedPublicDir) {
+      console.log(
+        pc.yellow(
+          `  Note: a public copy also exists at ${sanitizeTerminalText(result.shadowedPublicDir)}. The private version takes precedence — run \`skillctl doctor --fix\` or remove the public copy to avoid duplicates.`,
+        ),
+      );
+    }
     if (result.backup.renamedTo) {
       console.log(
         pc.dim(

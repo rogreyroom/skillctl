@@ -382,6 +382,12 @@ export async function runUninstallSkillCommand(
           indexDirty = true;
           if (next.length === 0) {
             delete index.groups[groupName];
+            if (index.groupMatch) {
+              delete index.groupMatch[groupName];
+              if (Object.keys(index.groupMatch).length === 0) {
+                delete index.groupMatch;
+              }
+            }
           } else {
             index.groups[groupName] = next;
           }
@@ -389,6 +395,7 @@ export async function runUninstallSkillCommand(
       }
       if (Object.keys(index.groups).length === 0) {
         delete index.groups;
+        delete index.groupMatch;
         indexDirty = true;
       }
     }

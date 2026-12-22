@@ -69,6 +69,7 @@ export interface RestoreSkillBackupResult {
   isPrivate: boolean;
   hash: string;
   preRollbackBackupId?: string;
+  shadowedPublicDir?: string;
 }
 
 function formatBackupTimestamp(date: Date = new Date()): string {
@@ -333,14 +334,17 @@ export async function restoreSkillBackup(
   const librarySkillsDir = getLibrarySkillsDir(config.libraryPath);
   const privateLibraryDir = getPrivateLibraryPath(config);
 
-  const existingPrivate = await pathExists(
-    resolveSafeChildPath(privateLibraryDir, skillName),
-  );
+  const existingPrivatePath = resolveSafeChildPath(privateLibraryDir, skillName);
+  const existingPublicPath = resolveSafeChildPath(librarySkillsDir, skillName);
+  const existingPrivate = await pathExists(existingPrivatePath);
+  const existingPublic = await pathExists(existingPublicPath);
   const isPrivate = Boolean(
     existingPrivate || index.skills[skillName]?.private || target.isPrivate,
   );
   const destBase = isPrivate ? privateLibraryDir : librarySkillsDir;
   const destDir = resolveSafeChildPath(destBase, skillName);
+  const shadowedPublicDir =
+    isPrivate && existingPublic ? existingPublicPath : undefined;
 
   // Guard against mutating a symlinked or non-directory library entry
   try {
@@ -362,15 +366,21 @@ export async function restoreSkillBackup(
   }
 
   // Save current state before rollback if it exists and differs from the snapshot.
+  // If restoring a private snapshot after the skill was moved to public, snapshot the current public copy.
   // Defer pruning until after copySkillDir so we never prune `target` while reading it!
   let preRollbackBackupId: string | undefined;
-  if (await pathExists(destDir)) {
-    const currentHash = await computeDirHash(destDir);
+  const currentSourceForPreBackup = (await pathExists(destDir))
+    ? { dir: destDir, isPrivate }
+    : shadowedPublicDir
+      ? { dir: shadowedPublicDir, isPrivate: false }
+      : null;
+  if (currentSourceForPreBackup) {
+    const currentHash = await computeDirHash(currentSourceForPreBackup.dir);
     if (currentHash !== target.hash) {
-      const pre = await createSkillBackup(destDir, {
+      const pre = await createSkillBackup(currentSourceForPreBackup.dir, {
         skill: skillName,
         reason: "rollback",
-        isPrivate,
+        isPrivate: currentSourceForPreBackup.isPrivate,
         commit: index.skills[skillName]?.commit,
         source: index.skills[skillName]?.source,
         skipPrune: true,
@@ -391,7 +401,7 @@ export async function restoreSkillBackup(
     await pruneSkillBackups(skillName, MAX_BACKUPS_PER_SKILL);
   }
 
-  // Restore commit/source/private metadata if present on the snapshot
+  // Restore commit/source/private metadata to match the snapshot (clear stale commit when snapshot had none)
   const prevEntry = index.skills[skillName] ?? {};
   const nextEntry = {
     ...prevEntry,
@@ -400,6 +410,12 @@ export async function restoreSkillBackup(
     ...(target.source && !prevEntry.source ? { source: target.source } : {}),
     updatedAt: new Date().toISOString(),
   };
+  if (!target.commit) {
+    delete nextEntry.commit;
+  }
+  if (!isPrivate) {
+    delete nextEntry.private;
+  }
   index.skills[skillName] = nextEntry;
   await saveLibraryIndex(config.libraryPath, index);
 
@@ -411,5 +427,6 @@ export async function restoreSkillBackup(
     isPrivate,
     hash: newHash,
     ...(preRollbackBackupId ? { preRollbackBackupId } : {}),
+    ...(shadowedPublicDir ? { shadowedPublicDir } : {}),
   };
 }

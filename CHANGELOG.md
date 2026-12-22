@@ -5,6 +5,26 @@ All notable changes to `skillctl` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.14.0] - 2026-12-22
+
+### Added
+- **Pre-mutation skill snapshots & `skillctl rollback`**:
+  - Automatically snapshots existing library skills under `~/.config/skillctl/backups/<skill>/<timestamp>/` before `update`, `promote`, `extract --overwrite`, `split`, and `rename` (with atomic directory claiming and last-5 retention per skill).
+  - `skillctl rollback [skill] [--list] [--to <id>] [--json]`: inspect or restore previous snapshots (with interactive pickers in TTY, automatic pre-rollback snapshot for easy undo, stale-commit cleanup, and private-skill guardrails with `shadowedPublicDir` warnings).
+- **Lightweight upstream checks (`skillctl outdated`) & group updates (`skillctl update --group`)**:
+  - `skillctl outdated [--group @name] [--json]`: checks tracked upstream skills for newer commits via lightweight `git ls-remote` (grouped per repo, supporting peeled annotated tags `^{}`, lightweight tags, branches, pinned skills, and non-zero exit on remote query errors) without cloning full repositories.
+  - `skillctl update --group @name` (and positional `@group` arguments): updates all skills belonging to a `@group` in `index.yaml`.
+- **Skill section splitting (`skillctl split`)**:
+  - `skillctl split [skill] [--section <heading>] [--dry-run] [--json]`: moves heavy `##` sections from `SKILL.md` into `references/<slug>.md`, inserts relative links, rewrites relative markdown links inside moved sections (`references/...`, `scripts/...`, `assets/...`) while preserving code blocks and CRLF line endings, validates via `inspectSkillDir`, backs up automatically, and cleans up partial writes on failure.
+- **Group-level `match:` rules in `index.yaml`**:
+  - Supports object-form group entries (`{ skills: [...], match: { deps, files } }`) in `index.yaml` and `docs/schemas/index.schema.json` alongside backward-compatible plain arrays, surfacing matching `@group` bundles in `detect`, `init`, `suggest` (including `--prompt` and `--json`), and `group list`.
+- **Similar-skill overlap warnings during `find` and `install`**:
+  - Reuses the keyword-overlap engine in `src/collisions.ts` (`findSimilarLibrarySkills`) to flag exact-name and keyword-overlapping skills already in your library during `skillctl find` and `skillctl install` (both text and `--json`).
+
+### Fixed
+- **Cross-platform canonical path handling** — canonicalized filesystem paths across Windows 8.3 short paths and symlinks (`b0233b9`).
+- **Phase 5 review hardening** — peeled annotated tag resolution in `git ls-remote`, terminal output sanitization, CRLF preservation & dry-run line counting in `split`, ambiguous `--section` rejection, relative-link rewriting when splitting into `references/`, stale-commit cleanup & `shadowedPublicDir` reporting in `rollback`, `commit`/`source` preservation in `extract` backups, and in-memory `groupMatch` cleanup on group deletion.
+
 ## [0.13.0] - 2026-12-21
 
 ### Added

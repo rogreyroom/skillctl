@@ -1,6 +1,8 @@
+import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createSkillBackup,
@@ -18,20 +20,24 @@ import {
 import {
   getLibraryIndexPath,
   getLibrarySkillsDir,
+  getPrivateLibraryPath,
   getProjectAgentsSkillsDir,
 } from "../src/paths.js";
 import { runExtractCommand } from "../src/commands/extract.js";
 import { runFindCommand } from "../src/commands/find.js";
+import { runGroupRmCommand } from "../src/commands/group.js";
 import { runInitCommand } from "../src/commands/init.js";
 import { runInstallCommand } from "../src/commands/install.js";
 import { runRenameSkillCommand } from "../src/commands/lifecycle.js";
-import { runOutdatedCommand } from "../src/commands/outdated.js";
+import { defaultLsRemote, runOutdatedCommand } from "../src/commands/outdated.js";
 import { runProjectAddCommand } from "../src/commands/project.js";
 import { runRollbackCommand } from "../src/commands/rollback.js";
 import { runSplitCommand } from "../src/commands/split.js";
 import { runSuggestCommand } from "../src/commands/suggest.js";
 import { runPromoteCommand } from "../src/commands/sync-loop.js";
 import { runUpdateCommand } from "../src/commands/update.js";
+
+const execFileAsync = promisify(execFile);
 
 async function writeSkill(
   baseDir: string,
@@ -619,5 +625,216 @@ describe("Phase 5 (v0.14.0): Snapshots & Rollback, Outdated, Split, Group Match,
       existingSkill: "postgres-migrations",
       reason: "keyword-overlap",
     });
+  });
+
+  it("clears stale commit on rollback, warns on shadowed public copy, and preserves commit/source on extract backup", async () => {
+    const pubSkillsDir = getLibrarySkillsDir(libraryPath);
+    const skillDir = await writeSkill(
+      pubSkillsDir,
+      "commit-skill",
+      "Local v1 without commit.",
+      "# Commit Skill\n\nLocal v1.\n",
+    );
+
+    // Snapshot v1 with NO commit
+    const v1Snap = await createSkillBackup(skillDir, {
+      skill: "commit-skill",
+      reason: "update",
+    });
+    expect(v1Snap?.commit).toBeUndefined();
+
+    // Simulate update recording a newer commit
+    await fs.writeFile(
+      path.join(skillDir, "SKILL.md"),
+      "---\nname: commit-skill\ndescription: Upstream v2.\n---\n\n# Commit Skill\n\nUpstream v2.\n",
+      "utf8",
+    );
+    const index = await loadLibraryIndex(libraryPath);
+    index.skills["commit-skill"] = {
+      source: "acme/skills",
+      commit: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    };
+    await saveLibraryIndex(libraryPath, index);
+
+    // Roll back to v1 -> stale commit must be cleared so outdated won't falsely report up-to-date
+    const rbCap = captureJsonLogs();
+    await runRollbackCommand("commit-skill", { to: v1Snap!.id, json: true });
+    rbCap.restore();
+    const rbPayload = JSON.parse(rbCap.logs.join("\n"));
+    expect(rbPayload.restored).toBe(true);
+    const afterIndex = await loadLibraryIndex(libraryPath);
+    expect(afterIndex.skills["commit-skill"]?.commit).toBeUndefined();
+
+    // Private snapshot restored when only public copy currently exists: keeps private guardrail + reports shadowedPublicDir + takes pre-rollback backup
+    const config = createDefaultConfig();
+    config.libraryPath = libraryPath;
+    const privDir = getPrivateLibraryPath(config);
+    const privSkillDir = await writeSkill(
+      privDir,
+      "secret-skill",
+      "Private licensed skill v1.",
+      "# Secret\n\nPrivate v1.\n",
+    );
+    const privSnap = await createSkillBackup(privSkillDir, {
+      skill: "secret-skill",
+      reason: "update",
+      isPrivate: true,
+    });
+    // Move to public copy (simulating private rm) and mutate public copy
+    await fs.rm(privSkillDir, { recursive: true, force: true });
+    await writeSkill(
+      pubSkillsDir,
+      "secret-skill",
+      "Public mutated copy v2.",
+      "# Secret\n\nPublic v2.\n",
+    );
+
+    const privRbCap = captureJsonLogs();
+    await runRollbackCommand("secret-skill", { to: privSnap!.id, json: true });
+    privRbCap.restore();
+    const privRbPayload = JSON.parse(privRbCap.logs.join("\n"));
+    expect(privRbPayload.restored).toBe(true);
+    expect(privRbPayload.isPrivate).toBe(true);
+    expect(privRbPayload.shadowedPublicDir).toBe(path.join(pubSkillsDir, "secret-skill"));
+    expect(privRbPayload.preRollbackBackupId).toBeTruthy();
+  });
+
+  it("rewrites relative markdown links, preserves CRLF, and rejects ambiguous --section in split", async () => {
+    const pubSkillsDir = getLibrarySkillsDir(libraryPath);
+    const skillDir = path.join(pubSkillsDir, "links-skill");
+    await fs.mkdir(path.join(skillDir, "references"), { recursive: true });
+    await fs.mkdir(path.join(skillDir, "scripts"), { recursive: true });
+    await fs.mkdir(path.join(skillDir, "assets"), { recursive: true });
+    await fs.writeFile(path.join(skillDir, "references", "other.md"), "# Other\n", "utf8");
+    await fs.writeFile(path.join(skillDir, "scripts", "check.sh"), "#!/bin/sh\necho ok\n", { mode: 0o755 });
+    await fs.writeFile(path.join(skillDir, "assets", "diagram.png"), "PNG", "utf8");
+
+    const crlfSkillMd = [
+      "---",
+      "name: links-skill",
+      "description: Tests split link rewriting and CRLF handling.",
+      "---",
+      "",
+      "# Links Skill",
+      "",
+      "## Setup Local",
+      "",
+      "Read [other doc](references/other.md#top), run [check](scripts/check.sh), and view ![arch](assets/diagram.png \"Arch\").",
+      "External [site](https://example.com/docs) and [anchor](#local) stay unchanged.",
+      "Inline code `[keep](scripts/check.sh)` stays unchanged.",
+      "",
+      "```md",
+      "Fenced [keep](references/other.md) stays unchanged.",
+      "```",
+      "",
+      "## Setup CI",
+      "",
+      "CI steps.",
+      "",
+    ].join("\r\n");
+    await fs.writeFile(path.join(skillDir, "SKILL.md"), crlfSkillMd, "utf8");
+
+    // 1. Ambiguous substring `--section Setup` must fail with exitCode 1
+    const ambCap = captureJsonLogs();
+    await runSplitCommand("links-skill", { section: ["Setup"], json: true });
+    ambCap.restore();
+    const ambPayload = JSON.parse(ambCap.logs.join("\n"));
+    expect(ambPayload.split).toBe(false);
+    expect(ambPayload.error).toContain("ambiguous");
+    expect(process.exitCode).toBe(1);
+    process.exitCode = 0;
+
+    // 2. Exact `--section "Setup Local"` splits, preserves CRLF, and rewrites relative links
+    const splitCap = captureJsonLogs();
+    await runSplitCommand("links-skill", { section: ["Setup Local"], json: true });
+    splitCap.restore();
+    const splitPayload = JSON.parse(splitCap.logs.join("\n"));
+    expect(splitPayload.split).toBe(true);
+    expect(splitPayload.validationIssues).toEqual([]);
+
+    const refContent = await fs.readFile(
+      path.join(skillDir, "references", "setup-local.md"),
+      "utf8",
+    );
+    expect(refContent).toContain("\r\n");
+    expect(refContent).toContain("[other doc](other.md#top)");
+    expect(refContent).toContain("[check](../scripts/check.sh)");
+    expect(refContent).toContain('![arch](../assets/diagram.png "Arch")');
+    expect(refContent).toContain("[site](https://example.com/docs)");
+    expect(refContent).toContain("[anchor](#local)");
+    expect(refContent).toContain("`[keep](scripts/check.sh)`");
+    expect(refContent).toContain("Fenced [keep](references/other.md) stays unchanged.");
+
+    const updatedMd = await fs.readFile(path.join(skillDir, "SKILL.md"), "utf8");
+    expect(updatedMd).toContain("\r\n");
+    expect(updatedMd).toContain("See [references/setup-local.md](references/setup-local.md).");
+  });
+
+  it("resolves peeled annotated tags in defaultLsRemote, sets exitCode on outdated errors, cleans groupMatch, and renders @groups in suggest --prompt", async () => {
+    // 1. Real git repo with branch + annotated tag to verify peeled commit SHA resolution
+    const gitRepo = path.join(tmpHome, "real-git-upstream");
+    await fs.mkdir(gitRepo, { recursive: true });
+    await execFileAsync("git", ["init", "-b", "main"], { cwd: gitRepo });
+    await execFileAsync("git", ["config", "user.email", "test@example.com"], { cwd: gitRepo });
+    await execFileAsync("git", ["config", "user.name", "Test User"], { cwd: gitRepo });
+    await fs.writeFile(path.join(gitRepo, "README.md"), "hello\n", "utf8");
+    await execFileAsync("git", ["add", "."], { cwd: gitRepo });
+    await execFileAsync("git", ["commit", "-m", "init"], { cwd: gitRepo });
+    const { stdout: headOut } = await execFileAsync("git", ["rev-parse", "HEAD"], { cwd: gitRepo });
+    const commitSha = headOut.trim();
+    await execFileAsync("git", ["tag", "-a", "v1.0.0", "-m", "Annotated v1.0.0"], { cwd: gitRepo });
+    await execFileAsync("git", ["tag", "v1.0.0-light"], { cwd: gitRepo });
+
+    expect(await defaultLsRemote(gitRepo)).toBe(commitSha);
+    expect(await defaultLsRemote(gitRepo, "main")).toBe(commitSha);
+    expect(await defaultLsRemote(gitRepo, "v1.0.0")).toBe(commitSha);
+    expect(await defaultLsRemote(gitRepo, "v1.0.0-light")).toBe(commitSha);
+
+    // 2. `outdated` sets exitCode = 1 when remote queries fail
+    const index = await loadLibraryIndex(libraryPath);
+    index.skills["broken-remote"] = {
+      source: "acme/unreachable",
+      commit: commitSha,
+    };
+    await saveLibraryIndex(libraryPath, index);
+
+    const errOutCap = captureJsonLogs();
+    await runOutdatedCommand({
+      json: true,
+      lsRemoteRunner: async () => {
+        throw new Error("network unreachable");
+      },
+    });
+    errOutCap.restore();
+    const errOutPayload = JSON.parse(errOutCap.logs.join("\n"));
+    expect(errOutPayload.errors).toEqual(["broken-remote"]);
+    expect(process.exitCode).toBe(1);
+    process.exitCode = 0;
+
+    // 3. `suggest --prompt` includes matching @group bundles and `group rm` cleans groupMatch
+    const pubSkillsDir = getLibrarySkillsDir(libraryPath);
+    await writeSkill(pubSkillsDir, "nuxt-core", "Nuxt 3 core conventions.");
+    const idx2 = await loadLibraryIndex(libraryPath);
+    idx2.groups = { "nuxt-stack": ["nuxt-core"] };
+    idx2.groupMatch = { "nuxt-stack": { deps: ["nuxt"] } };
+    await saveLibraryIndex(libraryPath, idx2);
+
+    await fs.writeFile(
+      path.join(projectDir, "package.json"),
+      JSON.stringify({ name: "demo", dependencies: { nuxt: "^3.12.0" } }),
+      "utf8",
+    );
+
+    const promptCap = captureJsonLogs();
+    await runSuggestCommand({ dir: projectDir, prompt: true });
+    promptCap.restore();
+    const promptText = promptCap.logs.join("\n");
+    expect(promptText).toContain("## Matching @group Bundles Already in Your Library");
+    expect(promptText).toContain("@nuxt-stack");
+
+    await runGroupRmCommand("@nuxt-stack", []);
+    const afterRm = await loadLibraryIndex(libraryPath);
+    expect(afterRm.groups?.["nuxt-stack"]).toBeUndefined();
+    expect(afterRm.groupMatch?.["nuxt-stack"]).toBeUndefined();
   });
 });

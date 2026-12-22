@@ -382,7 +382,10 @@ export async function saveLibraryIndex(
             .sort(([a], [b]) => a.localeCompare(b))
             .map(([k, v]) => {
               const sortedSkills = [...new Set(v)].sort();
-              const rule = index.groupMatch?.[k];
+              const rule =
+                index.groupMatch && Object.hasOwn(index.groupMatch, k)
+                  ? index.groupMatch[k]
+                  : undefined;
               const deps = rule?.deps?.filter(Boolean) ?? [];
               const files = rule?.files?.filter(Boolean) ?? [];
               if (deps.length > 0 || files.length > 0) {

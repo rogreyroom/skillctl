@@ -379,6 +379,7 @@ export async function runExtractCommand(
     }
 
     await ensureLibraryScaffold(config.libraryPath);
+    const index = await loadLibraryIndex(config.libraryPath);
     // Guard against following symlinks on --overwrite, and snapshot existing real directory
     let existingSkillDirStat: Awaited<ReturnType<typeof fs.lstat>> | null = null;
     try {
@@ -395,6 +396,8 @@ export async function runExtractCommand(
         skill: skillName,
         reason: "extract",
         isPrivate: false,
+        commit: index.skills[skillName]?.commit,
+        source: index.skills[skillName]?.source,
       });
     }
     await fs.mkdir(skillDir, { recursive: true });
@@ -408,7 +411,6 @@ export async function runExtractCommand(
     }
     await fs.writeFile(skillMdPath, skillMdContent, "utf8");
 
-    const index = await loadLibraryIndex(config.libraryPath);
     index.skills[skillName] = { ...(index.skills[skillName] ?? {}) };
     await saveLibraryIndex(config.libraryPath, index);
 

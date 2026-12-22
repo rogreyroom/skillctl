@@ -887,6 +887,16 @@ export function buildAgentSkillPrompt(suggestions: ProjectSuggestions): string {
     "",
   ];
 
+  if (suggestions.groupsToEnable.length > 0) {
+    lines.push("## Matching @group Bundles Already in Your Library");
+    for (const grp of suggestions.groupsToEnable) {
+      lines.push(
+        `- \`@${sanitizePromptFragment(grp.group)}\` (${grp.skills.map((s) => `\`${sanitizePromptFragment(s)}\``).join(", ")}) — matched by ${grp.reasons.map(sanitizePromptFragment).join(", ")} → run \`skillctl add @${sanitizePromptFragment(grp.group)}\``,
+      );
+    }
+    lines.push("");
+  }
+
   if (suggestions.stackGaps.length > 0) {
     lines.push("## Uncovered Stack Areas (candidates for new skills)");
     for (const gap of suggestions.stackGaps) {

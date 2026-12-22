@@ -143,37 +143,47 @@ export async function runUpdateCommand(
   const config = await loadConfig();
   const index = await loadLibraryIndex(config.libraryPath);
 
-  let requestedNames = [...skillNames];
-  if (options.group !== undefined) {
-    const groupName = options.group.trim().replace(/^@/, "");
+  const failMissingGroup = (groupName: string): void => {
+    const msg = `Group "@${sanitizeTerminalText(groupName)}" not found in index.yaml.`;
+    if (options.json) {
+      console.log(
+        JSON.stringify(
+          {
+            error: msg,
+            dryRun,
+            updated: [],
+            unchanged: [],
+            blocked: [],
+            pinned: [],
+            details: [],
+          },
+          null,
+          2,
+        ),
+      );
+    } else {
+      console.error(pc.red(msg));
+    }
+    process.exitCode = 1;
+  };
+
+  const resolveGroupMembers = (rawGroup: string): string[] | null => {
+    const groupName = rawGroup.trim().replace(/^@/, "");
     const members =
       index.groups && Object.hasOwn(index.groups, groupName)
         ? index.groups[groupName]
         : undefined;
     if (!Array.isArray(members)) {
-      const msg = `Group "@${sanitizeTerminalText(groupName)}" not found in index.yaml.`;
-      if (options.json) {
-        console.log(
-          JSON.stringify(
-            {
-              error: msg,
-              dryRun,
-              updated: [],
-              unchanged: [],
-              blocked: [],
-              pinned: [],
-              details: [],
-            },
-            null,
-            2,
-          ),
-        );
-      } else {
-        console.error(pc.red(msg));
-      }
-      process.exitCode = 1;
-      return;
+      failMissingGroup(groupName);
+      return null;
     }
+    return members;
+  };
+
+  let requestedNames = [...skillNames];
+  if (options.group !== undefined) {
+    const members = resolveGroupMembers(options.group);
+    if (!members) return;
     requestedNames.push(...members);
   }
 
@@ -181,35 +191,8 @@ export async function runUpdateCommand(
   const expandedNames: string[] = [];
   for (const raw of requestedNames) {
     if (raw.startsWith("@")) {
-      const groupName = raw.slice(1);
-      const members =
-        index.groups && Object.hasOwn(index.groups, groupName)
-          ? index.groups[groupName]
-          : undefined;
-      if (!Array.isArray(members)) {
-        const msg = `Group "@${sanitizeTerminalText(groupName)}" not found in index.yaml.`;
-        if (options.json) {
-          console.log(
-            JSON.stringify(
-              {
-                error: msg,
-                dryRun,
-                updated: [],
-                unchanged: [],
-                blocked: [],
-                pinned: [],
-                details: [],
-              },
-              null,
-              2,
-            ),
-          );
-        } else {
-          console.error(pc.red(msg));
-        }
-        process.exitCode = 1;
-        return;
-      }
+      const members = resolveGroupMembers(raw);
+      if (!members) return;
       expandedNames.push(...members);
     } else {
       expandedNames.push(raw);
@@ -232,6 +215,14 @@ export async function runUpdateCommand(
           { dryRun, updated: [], unchanged: [], blocked: [], pinned: [], details: [] },
           null,
           2,
+        ),
+      );
+      return;
+    }
+    if (options.group !== undefined && skillNames.length === 0) {
+      console.log(
+        pc.yellow(
+          `Group "@${sanitizeTerminalText(options.group.trim().replace(/^@/, ""))}" has no skills.`,
         ),
       );
       return;

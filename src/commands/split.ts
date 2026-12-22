@@ -67,6 +67,206 @@ function countBodyLines(markdown: string): number {
   const trimmedBody = lines.slice(startIdx).join("\n").trim();
   return trimmedBody ? trimmedBody.split(/\r?\n/).length : 0;
 }
+function rewriteSingleRelativeLinkTarget(rawTarget: string): string {
+  const trimmed = rawTarget.trim();
+  if (!trimmed) return rawTarget;
+
+  let wrapped = false;
+  let dest = trimmed;
+  let rest = "";
+  if (trimmed.startsWith("<")) {
+    const closeIdx = trimmed.indexOf(">");
+    if (closeIdx === -1) return rawTarget;
+    wrapped = true;
+    dest = trimmed.slice(1, closeIdx);
+    rest = trimmed.slice(closeIdx + 1);
+  } else {
+    const wsIdx = trimmed.search(/\s/);
+    if (wsIdx !== -1) {
+      dest = trimmed.slice(0, wsIdx);
+      rest = trimmed.slice(wsIdx);
+    }
+  }
+
+  if (
+    !dest ||
+    dest.startsWith("#") ||
+    dest.startsWith("/") ||
+    /^[A-Za-z][A-Za-z0-9+.-]*:/.test(dest)
+  ) {
+    return rawTarget;
+  }
+
+  const suffixIdx = dest.search(/[?#]/);
+  const pathPart = suffixIdx === -1 ? dest : dest.slice(0, suffixIdx);
+  const suffix = suffixIdx === -1 ? "" : dest.slice(suffixIdx);
+  if (!pathPart) return rawTarget;
+
+  const normalizedFromSkillRoot = path.posix.normalize(
+    pathPart.replace(/\\/g, "/"),
+  );
+  if (
+    normalizedFromSkillRoot === ".." ||
+    normalizedFromSkillRoot.startsWith("../")
+  ) {
+    return rawTarget;
+  }
+
+  const rewritten =
+    path.posix.relative("references", normalizedFromSkillRoot) || ".";
+  const trimmedStart = rawTarget.indexOf(trimmed);
+  const leadingWs = rawTarget.slice(0, trimmedStart);
+  const trailingWs = rawTarget.slice(trimmedStart + trimmed.length);
+  const formattedDest = wrapped
+    ? `<${rewritten}${suffix}>`
+    : `${rewritten}${suffix}`;
+  return `${leadingWs}${formattedDest}${rest}${trailingWs}`;
+}
+
+function rewriteMarkdownLinksInLine(line: string): string {
+  let out = "";
+  let i = 0;
+  const len = line.length;
+
+  while (i < len) {
+    const ch = line[i]!;
+
+    // Skip escaped characters
+    if (ch === "\\" && i + 1 < len) {
+      out += line.slice(i, i + 2);
+      i += 2;
+      continue;
+    }
+
+    // Skip inline code spans (`...`)
+    if (ch === "`") {
+      let tickEnd = i;
+      while (tickEnd < len && line[tickEnd] === "`") tickEnd++;
+      const tickCount = tickEnd - i;
+      const closeMarker = "`".repeat(tickCount);
+      let searchIdx = tickEnd;
+      let foundClose = -1;
+      while (searchIdx < len) {
+        const idx = line.indexOf(closeMarker, searchIdx);
+        if (idx === -1) break;
+        const beforeOk = idx === 0 || line[idx - 1] !== "`";
+        const afterOk =
+          idx + tickCount >= len || line[idx + tickCount] !== "`";
+        if (beforeOk && afterOk) {
+          foundClose = idx;
+          break;
+        }
+        searchIdx = idx + 1;
+      }
+      if (foundClose !== -1) {
+        out += line.slice(i, foundClose + tickCount);
+        i = foundClose + tickCount;
+      } else {
+        out += line.slice(i, tickEnd);
+        i = tickEnd;
+      }
+      continue;
+    }
+
+    // Match markdown link/image label `[...](target)`
+    if (ch === "[") {
+      let j = i + 1;
+      let bracketDepth = 1;
+      while (j < len && bracketDepth > 0) {
+        const c = line[j]!;
+        if (c === "\\" && j + 1 < len) {
+          j += 2;
+          continue;
+        }
+        if (c === "`") {
+          let te = j;
+          while (te < len && line[te] === "`") te++;
+          const tc = te - j;
+          const cm = line.indexOf("`".repeat(tc), te);
+          j = cm !== -1 ? cm + tc : te;
+          continue;
+        }
+        if (c === "[") bracketDepth++;
+        else if (c === "]") bracketDepth--;
+        j++;
+      }
+
+      if (bracketDepth === 0 && j < len && line[j] === "(") {
+        const label = line.slice(i, j); // includes `[` and `]`
+        let k = j + 1;
+        let parenDepth = 1;
+        let inAngle = false;
+        while (k < len && parenDepth > 0) {
+          const c = line[k]!;
+          if (c === "\\" && k + 1 < len) {
+            k += 2;
+            continue;
+          }
+          if (c === "<") inAngle = true;
+          else if (c === ">") inAngle = false;
+          else if (!inAngle) {
+            if (c === "(") parenDepth++;
+            else if (c === ")") parenDepth--;
+          }
+          k++;
+        }
+        if (parenDepth === 0) {
+          const inner = line.slice(j + 1, k - 1);
+          const rewritten = rewriteSingleRelativeLinkTarget(inner);
+          out += `${label}(${rewritten})`;
+          i = k;
+          continue;
+        }
+      }
+    }
+
+    out += ch;
+    i++;
+  }
+
+  return out;
+}
+
+/**
+ * Rewrite relative markdown links when moving a section body from `<skill>/SKILL.md`
+ * into `<skill>/references/<slug>.md`, skipping fenced and inline code blocks.
+ */
+export function rewriteRelativeLinksForReferencesDir(
+  markdown: string,
+  eol: string = "\n",
+): string {
+  const lines = markdown.split(/\r?\n/);
+  const result: string[] = [];
+  let inFence: { char: "`" | "~"; len: number } | null = null;
+
+  for (const line of lines) {
+    if (!inFence) {
+      const openMatch = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
+      if (openMatch) {
+        const marker = openMatch[1]!;
+        const info = openMatch[2] ?? "";
+        const char = marker[0] as "`" | "~";
+        if (char === "~" || !info.includes("`")) {
+          inFence = { char, len: marker.length };
+          result.push(line);
+          continue;
+        }
+      }
+      result.push(rewriteMarkdownLinksInLine(line));
+    } else {
+      result.push(line);
+      const closeRe = new RegExp(
+        `^ {0,3}${inFence.char}{${inFence.len},}\\s*$`,
+      );
+      if (closeRe.test(line)) {
+        inFence = null;
+      }
+    }
+  }
+
+  return result.join(eol);
+}
+
 function toReferenceSlug(heading: string): string {
   const base = heading
     .toLowerCase()
@@ -222,6 +422,12 @@ export async function runSplitCommand(
         );
         return;
       }
+      if (exact.length === 0 && matches.length > 1) {
+        fail(
+          `Section "${sanitizeTerminalText(needleRaw)}" is ambiguous in ${sanitizeTerminalText(skillName)}/SKILL.md and matches multiple ## sections: ${matches.map((s) => `"${sanitizeTerminalText(s.heading)}"`).join(", ")}. Specify a more exact heading.`,
+        );
+        return;
+      }
       const picked = matches[0]!;
       pickedByStart.set(picked.startLine, picked);
     }
@@ -280,6 +486,7 @@ export async function runSplitCommand(
     const slug = toReferenceSlug(sec.heading);
     const fileName = await allocateUniqueRefFileName(referencesDir, slug, reserved);
     const relPath = `references/${fileName}`;
+    const rewrittenBody = rewriteRelativeLinksForReferencesDir(sec.body, eol);
     plans.push({
       heading: sec.heading,
       startLine: sec.startLine,
@@ -288,7 +495,7 @@ export async function runSplitCommand(
       fileName,
       tokens: sec.tokens,
       lines: sec.endLine - sec.startLine,
-      content: `# ${sec.heading}${eol}${eol}${sec.body.replace(/\r?\n/g, eol)}${eol}`,
+      content: `# ${sec.heading}${eol}${eol}${rewrittenBody}${eol}`,
     });
   }
 
@@ -328,12 +535,25 @@ export async function runSplitCommand(
     });
     backupId = backup?.id;
 
+    const createdRefsDir = !(await pathExists(referencesDir));
     await fs.mkdir(referencesDir, { recursive: true });
-    for (const plan of plans) {
-      const refPath = resolveSafeChildPath(referencesDir, plan.fileName);
-      await writeFileAtomic(refPath, plan.content);
+    const writtenRefPaths: string[] = [];
+    try {
+      for (const plan of plans) {
+        const refPath = resolveSafeChildPath(referencesDir, plan.fileName);
+        await writeFileAtomic(refPath, plan.content);
+        writtenRefPaths.push(refPath);
+      }
+      await writeFileAtomic(skillMdPath, updatedSkillMd);
+    } catch (err) {
+      for (const refPath of writtenRefPaths) {
+        await fs.rm(refPath, { force: true }).catch(() => {});
+      }
+      if (createdRefsDir) {
+        await fs.rmdir(referencesDir).catch(() => {});
+      }
+      throw err;
     }
-    await writeFileAtomic(skillMdPath, updatedSkillMd);
     afterInfo = await inspectSkillDir(skillDir);
   }
 

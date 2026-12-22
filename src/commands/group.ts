@@ -169,6 +169,12 @@ export async function runGroupRmCommand(
 
   if (skillNames.length === 0) {
     delete index.groups![groupName];
+    if (index.groupMatch) {
+      delete index.groupMatch[groupName];
+      if (Object.keys(index.groupMatch).length === 0) {
+        delete index.groupMatch;
+      }
+    }
     await saveLibraryIndex(config.libraryPath, index);
     console.log(`${icons.ok} ${pc.green(`Deleted group @${groupName}.`)}`);
     return;
@@ -186,6 +192,12 @@ export async function runGroupRmCommand(
   }
   if (nextMembers.length === 0) {
     delete index.groups![groupName];
+    if (index.groupMatch) {
+      delete index.groupMatch[groupName];
+      if (Object.keys(index.groupMatch).length === 0) {
+        delete index.groupMatch;
+      }
+    }
     await saveLibraryIndex(config.libraryPath, index);
     console.log(
       `${icons.ok} ${pc.green(`Removed all skills and deleted empty group @${groupName}.`)}`,
