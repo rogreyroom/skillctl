@@ -1,6 +1,6 @@
 {
   "name": "@rogreyroom/skillctl",
-  "version": "0.14.0",
+  "version": "0.15.0",
   "description": "Manage, audit & sync AI agent skills (SKILL.md) from one library across Claude Code, Cursor, Codex, Copilot, Windsurf, Gemini CLI & Raycast — with token budgets, evals, pinning & rollback.",
   "license": "MIT",
   "publishConfig": {
