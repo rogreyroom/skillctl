@@ -118,7 +118,7 @@ skillctl eval <skill> --agent <claude|codex|gemini|opencode> [--concurrency <n>]
 skillctl hook install|uninstall|status
 skillctl raycast use|clear|add|rm|status|hook <zsh|bash|fish>
 skillctl ui                          # interactive TUI dashboard (default bare `skillctl` in TTY)
-skillctl upgrade [--check] [--manager <npm|pnpm|bun>]
+skillctl upgrade [--check] [--bundled|--no-bundled] [--global] [--manager <npm|pnpm|bun>]  # upgrades CLI & auto-refreshes installed bundled skills
 ```
 
 ## Rules When Running `skillctl` as an Agent

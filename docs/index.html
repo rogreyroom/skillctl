@@ -4515,13 +4515,15 @@ jobs:
       },
       {
         base: "skillctl upgrade",
-        args: ["--check", "--force", "--manager <npm|pnpm|bun>", "--json"],
-        copy: "skillctl upgrade --check",
+        args: ["--check", "--force", "--bundled", "--no-bundled", "--global", "--manager <npm|pnpm|bun>", "--json"],
+        copy: "skillctl upgrade",
         cat: "setup",
-        desc: "Check npm for a newer version of <code>skillctl</code> and upgrade using your detected package manager.",
+        desc: "Check npm for a newer version of <code>skillctl</code>, upgrade using your detected package manager, and automatically refresh any already-installed built-in companion skills (with pre-overwrite snapshots; pass <code>--no-bundled</code> to skip or <code>--bundled --global</code> to install/refresh all).",
         examples: [
-          { cmd: "skillctl upgrade --check", note: "Check if a newer skillctl release is available" },
-          { cmd: "skillctl upgrade --manager pnpm", note: "Upgrade globally using pnpm" }
+          { cmd: "skillctl upgrade", note: "Upgrade CLI and auto-refresh already-installed bundled skills" },
+          { cmd: "skillctl upgrade --bundled --global", note: "Upgrade CLI and install/refresh all built-in skills globally" },
+          { cmd: "skillctl upgrade --no-bundled", note: "Upgrade only the CLI binary without touching bundled skills" },
+          { cmd: "skillctl upgrade --check", note: "Check if a newer skillctl release is available" }
         ]
       },
       {

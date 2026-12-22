@@ -27,6 +27,8 @@ import {
 export const MAX_BACKUPS_PER_SKILL = 5;
 
 export type BackupReason =
+  | "install"
+  | "upgrade"
   | "update"
   | "promote"
   | "extract"

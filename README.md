@@ -217,7 +217,7 @@ Run `skillctl --help` or `skillctl <command> --help` for all flags.
 | `skillctl audit [skills...]` | Scan library or current project (`-p`) skills for prompt injection, hidden Unicode, credential exfiltration, and dangerous shell patterns (`--format text\|json\|sarif`, `--ignore`, `--unignore`, `--no-allowlist`, `--verbose`, `--strict\|--ci`, `--json`) |
 | `skillctl eval [skills...]` | Validate `evals.yaml` harnesses (`eval init [skill]`, `expect_contains`/`expect_matches` regex assertions), score trigger heuristics (`--strict\|--ci`), run live tasks via `--agent claude\|codex\|gemini\|opencode` with `--concurrency <n>`, and export `--format text\|json\|junit\|markdown` |
 | `skillctl doctor [--all] [--fix] [--no-allowlist] [--offline] [--strict\|--ci] [--json]` | Audit current or all tracked projects for broken symlinks, duplicates, copy drift, quality lints (`doctorIgnore`), `evals.yaml` errors, `AGENTS.md`↔`CLAUDE.md` drift, combined context budgets, and trigger collisions |
-| `skillctl upgrade [--check] [--manager npm\|pnpm\|bun]` | Check for and install the latest version of `skillctl` itself from npm |
+| `skillctl upgrade [--check] [--bundled\|--no-bundled] [--global] [--manager npm\|pnpm\|bun]` | Check for and install the latest version of `skillctl` from npm; automatically refreshes already-installed built-in skills (`--no-bundled` to skip, `--bundled [--global]` to install/refresh all) |
 | `skillctl completion <zsh\|bash\|fish\|powershell>` | Print dynamic shell autocompletion script for subcommands, skills, and `@groups` |
 
 ## Security & Auditing

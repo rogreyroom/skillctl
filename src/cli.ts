@@ -598,9 +598,12 @@ program
 
 program
   .command("upgrade")
-  .description("Check for and install the latest version of skillctl from npm")
+  .description("Check for and install the latest version of skillctl from npm (auto-refreshes installed bundled skills)")
   .option("--check", "Only check if a newer version is available without installing")
-  .option("--force", "Reinstall @latest even if already on the latest version")
+  .option("--force", "Reinstall @latest even if already on the latest version (also overrides pinned bundled skills)")
+  .option("--bundled", "Install or refresh all built-in companion skills (even if not yet installed or CLI is already up to date)")
+  .option("--no-bundled", "Skip automatic refresh of already-installed built-in skills after upgrading")
+  .option("--global", "Also enable refreshed built-in skills globally")
   .option("--manager <npm|pnpm|bun>", "Override auto-detected global package manager")
   .option("--json", "Output machine-readable JSON (implies --check)")
   .action(lazy(() => import("./commands/upgrade.js").then((m) => m.runUpgradeCommand)));

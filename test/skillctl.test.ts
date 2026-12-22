@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { listSkillBackups } from "../src/backups.js";
 import { generateCompletionScript } from "../src/commands/completion.js";
 import { runDoctorCommand } from "../src/commands/doctor.js";
 import { runGroupAddCommand, runGroupRmCommand } from "../src/commands/group.js";
@@ -1119,6 +1120,171 @@ describe("skillctl core", () => {
         execFn: execMock,
       });
       expect(execMock).not.toHaveBeenCalled();
+    } finally {
+      logSpy.mockRestore();
+    }
+  });
+
+  it("auto-refreshes installed bundled skills after upgrade, respects --no-bundled/pin/third-party, and supports explicit --bundled --global with snapshots", async () => {
+    const fakeGlobalPkg = path.join(tmpHome, "fake-global-npm", "skillctl");
+    await fs.mkdir(fakeGlobalPkg, { recursive: true });
+    await writeSkill(
+      libraryPath,
+      "skillctl",
+      "skillctl",
+      "Old local version of bundled skillctl skill.",
+    );
+    await writeSkill(
+      libraryPath,
+      "extract-skill",
+      "extract-skill",
+      "Third-party skill with colliding name.",
+    );
+    const index = await loadLibraryIndex(libraryPath);
+    index.skills["skillctl"] = { source: "rogreyroom/skillctl" };
+    index.skills["extract-skill"] = { source: "acme/custom-extract" };
+    await saveLibraryIndex(libraryPath, index);
+
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ version: "1.2.0" }),
+    })) as unknown as typeof fetch;
+    const execMock = vi.fn();
+    const skillctlMock = vi.fn();
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+
+    try {
+      // 1. Default `upgrade` auto-refreshes ONLY `skillctl` via the newly installed binary (never touches third-party `extract-skill`)
+      await runUpgradeCommand({
+        currentVersion: "0.5.0",
+        pkgRoot: fakeGlobalPkg,
+        argv1: "/opt/homebrew/bin/skillctl",
+        fetchFn: fetchMock,
+        execFn: execMock,
+        runSkillctlFn: skillctlMock,
+      });
+      expect(execMock).toHaveBeenCalledTimes(1);
+      expect(skillctlMock).toHaveBeenCalledWith([
+        "install",
+        "--bundled",
+        "--overwrite",
+        "--yes",
+        "--skill",
+        "skillctl",
+      ]);
+
+      // 2. `--no-bundled` skips bundled skill refresh completely
+      skillctlMock.mockClear();
+      await runUpgradeCommand({
+        currentVersion: "0.5.0",
+        bundled: false,
+        pkgRoot: fakeGlobalPkg,
+        argv1: "/opt/homebrew/bin/skillctl",
+        fetchFn: fetchMock,
+        execFn: execMock,
+        runSkillctlFn: skillctlMock,
+      });
+      expect(skillctlMock).not.toHaveBeenCalled();
+
+      // 3. Pinned bundled skill is skipped unless `--force` is passed
+      const pinnedIdx = await loadLibraryIndex(libraryPath);
+      pinnedIdx.skills["skillctl"] = {
+        ...pinnedIdx.skills["skillctl"],
+        pinned: true,
+      };
+      await saveLibraryIndex(libraryPath, pinnedIdx);
+
+      skillctlMock.mockClear();
+      await runUpgradeCommand({
+        currentVersion: "0.5.0",
+        pkgRoot: fakeGlobalPkg,
+        argv1: "/opt/homebrew/bin/skillctl",
+        fetchFn: fetchMock,
+        execFn: execMock,
+        runSkillctlFn: skillctlMock,
+      });
+      expect(skillctlMock).not.toHaveBeenCalled();
+
+      await runUpgradeCommand({
+        currentVersion: "0.5.0",
+        force: true,
+        pkgRoot: fakeGlobalPkg,
+        argv1: "/opt/homebrew/bin/skillctl",
+        fetchFn: fetchMock,
+        execFn: execMock,
+        runSkillctlFn: skillctlMock,
+      });
+      expect(skillctlMock).toHaveBeenCalledWith([
+        "install",
+        "--bundled",
+        "--overwrite",
+        "--yes",
+        "--skill",
+        "skillctl",
+      ]);
+
+      // 4. Explicit `--bundled --global` refreshes in-process even when CLI is already up to date,
+      // saves a pre-overwrite snapshot, enables globally, and still leaves third-party `extract-skill` untouched
+      const unpinnedIdx = await loadLibraryIndex(libraryPath);
+      delete unpinnedIdx.skills["skillctl"]?.pinned;
+      await saveLibraryIndex(libraryPath, unpinnedIdx);
+
+      execMock.mockClear();
+      await runUpgradeCommand({
+        currentVersion: "1.2.0",
+        bundled: true,
+        global: true,
+        pkgRoot: fakeGlobalPkg,
+        argv1: "/opt/homebrew/bin/skillctl",
+        fetchFn: fetchMock,
+        execFn: execMock,
+      });
+      expect(execMock).not.toHaveBeenCalled();
+
+      const updatedIndex = await loadLibraryIndex(libraryPath);
+      expect(updatedIndex.global).toContain("skillctl");
+      expect(updatedIndex.global).not.toContain("extract-skill");
+      const updatedSkillMd = await fs.readFile(
+        path.join(libraryPath, "skills", "skillctl", "SKILL.md"),
+        "utf8",
+      );
+      expect(updatedSkillMd).toContain("skillctl upgrade");
+      const backups = await listSkillBackups("skillctl");
+      expect(backups.length).toBe(1);
+      expect(backups[0]?.reason).toBe("upgrade");
+
+      // 5. Re-running `--bundled` when already identical does NOT create redundant duplicate snapshots
+      await runUpgradeCommand({
+        currentVersion: "1.2.0",
+        bundled: true,
+        pkgRoot: fakeGlobalPkg,
+        argv1: "/opt/homebrew/bin/skillctl",
+        fetchFn: fetchMock,
+        execFn: execMock,
+      });
+      expect((await listSkillBackups("skillctl")).length).toBe(1);
+
+      // 6. Explicit `--bundled` after a real upgrade uses `--exclude` for third-party skills so brand-new bundled skills aren't missed
+      skillctlMock.mockClear();
+      await runUpgradeCommand({
+        currentVersion: "0.5.0",
+        bundled: true,
+        global: true,
+        pkgRoot: fakeGlobalPkg,
+        argv1: "/opt/homebrew/bin/skillctl",
+        fetchFn: fetchMock,
+        execFn: execMock,
+        runSkillctlFn: skillctlMock,
+      });
+      expect(skillctlMock).toHaveBeenCalledWith([
+        "install",
+        "--bundled",
+        "--overwrite",
+        "--yes",
+        "--exclude",
+        "extract-skill",
+        "--global",
+      ]);
     } finally {
       logSpy.mockRestore();
     }

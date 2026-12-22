@@ -1,8 +1,19 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
+import fsp from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import pc from "picocolors";
+import { configExists, loadConfig } from "../config.js";
+import { getBundledSkillsDir } from "../install/sources.js";
+import { loadLibraryIndex } from "../library.js";
+import { pathExists } from "../linker.js";
+import {
+  getLibrarySkillsDir,
+  getPrivateLibraryPath,
+  isSafeSkillSegment,
+  resolveSafeChildPath,
+} from "../paths.js";
 import { sanitizeTerminalText } from "../ui.js";
 import {
   compareSemver,
@@ -10,6 +21,7 @@ import {
   writeUpdateCache,
 } from "../update-check.js";
 import { PKG_NAME, PKG_VERSION } from "../version.js";
+import { runInstallCommand } from "./install.js";
 
 export type PackageManager = "npm" | "pnpm" | "bun";
 
@@ -63,9 +75,261 @@ export function getUpgradeCommand(
   };
 }
 
+function isBundledOriginSource(source?: string): boolean {
+  if (!source) return false;
+  const trimmed = source.trim().toLowerCase();
+  return (
+    trimmed === "rogreyroom/skillctl" ||
+    /^https?:\/\/github\.com\/rogreyroom\/skillctl(?:\/|\.git|$)/.test(trimmed) ||
+    /^git@github\.com:rogreyroom\/skillctl(?:\.git)?$/.test(trimmed)
+  );
+}
+
+interface InstalledBundledState {
+  allBundled: string[];
+  installedRefreshable: string[];
+  pinnedSkipped: string[];
+  privateSkipped: string[];
+  thirdPartySkipped: string[];
+}
+
+async function discoverInstalledBundledState(
+  force: boolean,
+): Promise<InstalledBundledState | null> {
+  const hasConfig = await configExists();
+  const config = await loadConfig();
+  const librarySkillsDir = getLibrarySkillsDir(config.libraryPath);
+  if (!hasConfig && !(await pathExists(librarySkillsDir))) return null;
+
+  const bundledDir = getBundledSkillsDir();
+  let allBundled: string[] = [];
+  try {
+    const entries = await fsp.readdir(bundledDir, { withFileTypes: true });
+    for (const entry of entries) {
+      if (!entry.isDirectory() || !isSafeSkillSegment(entry.name)) continue;
+      if (await pathExists(path.join(bundledDir, entry.name, "SKILL.md"))) {
+        allBundled.push(entry.name);
+      }
+    }
+  } catch {
+    return null;
+  }
+  allBundled = allBundled.sort();
+  if (allBundled.length === 0) return null;
+
+  const index = await loadLibraryIndex(config.libraryPath);
+  const privateLibraryDir = getPrivateLibraryPath(config);
+
+  const installedRefreshable: string[] = [];
+  const pinnedSkipped: string[] = [];
+  const privateSkipped: string[] = [];
+  const thirdPartySkipped: string[] = [];
+
+  for (const name of allBundled) {
+    const privPath = resolveSafeChildPath(privateLibraryDir, name);
+    const pubPath = resolveSafeChildPath(librarySkillsDir, name);
+    const entry = index.skills[name];
+
+    if ((await pathExists(privPath)) || entry?.private) {
+      privateSkipped.push(name);
+      continue;
+    }
+
+    if (!(await pathExists(pubPath))) {
+      continue;
+    }
+
+    if (!isBundledOriginSource(entry?.source)) {
+      thirdPartySkipped.push(name);
+      continue;
+    }
+
+    if (entry?.pinned && !force) {
+      pinnedSkipped.push(name);
+      continue;
+    }
+
+    installedRefreshable.push(name);
+  }
+
+  return {
+    allBundled,
+    installedRefreshable,
+    pinnedSkipped,
+    privateSkipped,
+    thirdPartySkipped,
+  };
+}
+
+function resolveInstalledSkillctlBinary(): {
+  command: string;
+  prefixArgs: string[];
+} {
+  if (process.platform !== "win32") {
+    return { command: "skillctl", prefixArgs: [] };
+  }
+  const pathEnv = process.env.PATH || process.env.Path || "";
+  const isRegularFile = (p: string): boolean => {
+    try {
+      return fs.statSync(p).isFile();
+    } catch {
+      return false;
+    }
+  };
+  for (const rawDir of pathEnv.split(path.delimiter)) {
+    const dir = rawDir.trim().replace(/^"(.*)"$/, "$1");
+    if (!dir) continue;
+    for (const ext of [".exe", ".EXE", ".cmd", ".CMD"]) {
+      const candidate = path.join(dir, `skillctl${ext}`);
+      if (!isRegularFile(candidate)) continue;
+      if (ext.toLowerCase() === ".exe") {
+        return { command: candidate, prefixArgs: [] };
+      }
+      // Parse npm/pnpm .cmd shim to spawn node.exe directly without shell:true
+      try {
+        const shim = fs.readFileSync(candidate, "utf8");
+        const m = shim.match(/"%(?:~?dp0)%[\\/]([^"\r\n]+\.(?:m?js|cjs))"/i);
+        if (m?.[1]) {
+          const scriptPath = path.resolve(path.dirname(candidate), m[1]);
+          if (isRegularFile(scriptPath)) {
+            return { command: process.execPath, prefixArgs: [scriptPath] };
+          }
+        }
+      } catch {
+        // continue scanning PATH
+      }
+    }
+  }
+  return { command: "skillctl", prefixArgs: [] };
+}
+
+function defaultRunInstalledSkillctl(args: string[]): void {
+  const resolved = resolveInstalledSkillctlBinary();
+  execFileSync(resolved.command, [...resolved.prefixArgs, ...args], {
+    stdio: "inherit",
+  });
+}
+
+async function refreshBundledSkillsAfterUpgrade(options: {
+  explicitBundled: boolean;
+  global?: boolean;
+  force?: boolean;
+  useSubprocess: boolean;
+  runSkillctlFn?: (args: string[]) => void;
+}): Promise<void> {
+  const state = await discoverInstalledBundledState(Boolean(options.force));
+
+  // If library isn't configured yet and --bundled wasn't explicitly requested, do nothing
+  if (!state && !options.explicitBundled) {
+    return;
+  }
+
+  const pinnedSkipped = state?.pinnedSkipped ?? [];
+  const privateSkipped = state?.privateSkipped ?? [];
+  const thirdPartySkipped = state?.thirdPartySkipped ?? [];
+  const excludedList = [
+    ...new Set([...pinnedSkipped, ...privateSkipped, ...thirdPartySkipped]),
+  ].sort();
+
+  const logSkippedNotes = (indent = "  ") => {
+    if (pinnedSkipped.length > 0) {
+      console.log(
+        pc.dim(
+          `${indent}Skipping pinned bundled skill(s): ${pinnedSkipped.join(", ")} (pass --force to override).`,
+        ),
+      );
+    }
+    if (privateSkipped.length > 0) {
+      console.log(
+        pc.dim(
+          `${indent}Skipping private skill(s): ${privateSkipped.join(", ")}.`,
+        ),
+      );
+    }
+    if (thirdPartySkipped.length > 0) {
+      console.log(
+        pc.dim(
+          `${indent}Skipping local/third-party skill(s) with non-bundled source: ${thirdPartySkipped.join(", ")}.`,
+        ),
+      );
+    }
+  };
+
+  let targetSkills: string[] | null = null;
+  let excludeSkills: string[] | null = null;
+  if (options.explicitBundled) {
+    if (excludedList.length > 0) {
+      if (state && state.allBundled.every((n) => excludedList.includes(n)) && !options.useSubprocess) {
+        logSkippedNotes("");
+        return;
+      }
+      // Use --exclude so any newly added bundled skill in the upgraded package is still installed
+      excludeSkills = excludedList;
+    }
+  } else {
+    if (!state || state.installedRefreshable.length === 0) {
+      if (pinnedSkipped.length > 0) {
+        logSkippedNotes("");
+      }
+      return;
+    }
+    targetSkills = state.installedRefreshable;
+  }
+
+  const cliArgs = ["install", "--bundled", "--overwrite", "--yes"];
+  if (targetSkills && targetSkills.length > 0) {
+    cliArgs.push("--skill", targetSkills.join(","));
+  }
+  if (excludeSkills && excludeSkills.length > 0) {
+    cliArgs.push("--exclude", excludeSkills.join(","));
+  }
+  if (options.global) {
+    cliArgs.push("--global");
+  }
+
+  const label = targetSkills
+    ? targetSkills.join(", ")
+    : "all built-in companion skills";
+  console.log(
+    `\n${pc.cyan("◆")} Refreshing bundled skill(s) (${pc.bold(label)})...`,
+  );
+  logSkippedNotes("  ");
+
+  try {
+    if (options.useSubprocess || options.runSkillctlFn) {
+      const runner = options.runSkillctlFn ?? defaultRunInstalledSkillctl;
+      runner(cliArgs);
+    } else {
+      await runInstallCommand(undefined, {
+        bundled: true,
+        overwrite: true,
+        yes: true,
+        ...(targetSkills ? { skill: targetSkills } : {}),
+        ...(excludeSkills ? { exclude: excludeSkills } : {}),
+        ...(options.global ? { global: true } : {}),
+      });
+    }
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.error(
+      pc.yellow(
+        `! Could not refresh bundled skill(s) automatically: ${sanitizeTerminalText(msg)}`,
+      ),
+    );
+    console.error(
+      pc.dim(
+        `  Run manually: skillctl ${cliArgs.join(" ")}`,
+      ),
+    );
+    process.exitCode = 1;
+  }
+}
+
 export interface UpgradeCommandOptions {
   check?: boolean;
   force?: boolean;
+  bundled?: boolean;
+  global?: boolean;
   manager?: string;
   json?: boolean;
   // Injectable hooks for tests
@@ -75,6 +339,7 @@ export interface UpgradeCommandOptions {
   argv1?: string;
   fetchFn?: typeof fetch;
   execFn?: (cmd: string, args: string[]) => void;
+  runSkillctlFn?: (args: string[]) => void;
 }
 
 export async function runUpgradeCommand(
@@ -170,6 +435,15 @@ export async function runUpgradeCommand(
     console.log(
       `${pc.green("✓")} ${pkgName} is already up to date (${pc.bold(`v${currentVersion}`)}).`,
     );
+    if (options.bundled === true) {
+      await refreshBundledSkillsAfterUpgrade({
+        explicitBundled: true,
+        global: options.global,
+        force: options.force,
+        useSubprocess: false,
+        runSkillctlFn: options.runSkillctlFn,
+      });
+    }
     return;
   }
 
@@ -180,6 +454,15 @@ export async function runUpgradeCommand(
     console.log(
       `  Update via ${pc.bold("git pull && pnpm build")}, or pass ${pc.bold("--manager npm|pnpm|bun")} to install globally.`,
     );
+    if (options.bundled === true) {
+      await refreshBundledSkillsAfterUpgrade({
+        explicitBundled: true,
+        global: options.global,
+        force: options.force,
+        useSubprocess: false,
+        runSkillctlFn: options.runSkillctlFn,
+      });
+    }
     return;
   }
 
@@ -222,5 +505,16 @@ export async function runUpgradeCommand(
     console.error(pc.red(`\nUpgrade failed: ${sanitizeTerminalText(msg)}`));
     console.error(pc.dim(`  Try running manually: ${upgradeCmd.display}`));
     process.exitCode = 1;
+    return;
+  }
+
+  if (options.bundled !== false) {
+    await refreshBundledSkillsAfterUpgrade({
+      explicitBundled: options.bundled === true,
+      global: options.global,
+      force: options.force,
+      useSubprocess: true,
+      runSkillctlFn: options.runSkillctlFn,
+    });
   }
 }

@@ -5,6 +5,18 @@ All notable changes to `skillctl` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.17.0] - 2026-12-22
+
+### Added
+- **Automatic bundled-skill refresh on `skillctl upgrade`**:
+  - `skillctl upgrade` now automatically refreshes any already-installed built-in companion skills (`skillctl`, `extract-skill` with `rogreyroom/skillctl` origin) via the newly installed CLI binary after upgrading, preserving existing global/project scope while skipping `pinned: true` (unless `--force`), private skills, and local/third-party skills.
+  - Added `--bundled` (install/refresh all built-in skills even when the CLI is already up to date, using `--exclude` for any skipped skills so newly shipped bundled skills are still installed), `--no-bundled` (skip bundled skill refresh), and `--global` (enable refreshed bundled skills globally).
+- **Pre-overwrite snapshots in `skillctl install --overwrite`**:
+  - Automatically saves a snapshot under `~/.config/skillctl/backups/<skill>/` (`reason: "upgrade"` for `--bundled`, `"install"` otherwise) before overwriting a changed skill directory (skipping redundant snapshots when hashes are identical).
+
+### Fixed
+- **Windows CI compatibility for `scripts/sync-docs.mjs` & `test/phase7-v016.test.ts`** — normalized output path separators to POSIX slashes, canonicalized entrypoint path comparisons for Windows drive-letter casing and 8.3 short paths, removed unnecessary shebang from `scripts/sync-docs.mjs`, and switched `test/phase7-v016.test.ts` to a static relative import.
+
 ## [0.16.0] - 2026-12-22
 
 ### Added

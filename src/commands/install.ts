@@ -15,6 +15,7 @@ import {
   findSimilarLibrarySkills,
   type SimilarSkillMatch,
 } from "../collisions.js";
+import { createSkillBackup } from "../backups.js";
 import { loadConfig } from "../config.js";
 import { findProjectDuplicates } from "../duplicates.js";
 import {
@@ -776,6 +777,31 @@ export async function runInstallCommand(
             continue;
           }
         }
+      }
+
+      if (exists) {
+        const [existingHash, incomingHash] = await Promise.all([
+          computeDirHash(destDir).catch(() => null),
+          computeDirHash(item.dir).catch(() => null),
+        ]);
+        if (!existingHash || !incomingHash || existingHash !== incomingHash) {
+          await createSkillBackup(destDir, {
+            skill: skillName,
+            reason: options.bundled ? "upgrade" : "install",
+            isPrivate: isPrivateInstall,
+            commit: preIndex.skills[skillName]?.commit,
+            source: preIndex.skills[skillName]?.source,
+          });
+        }
+      }
+      if (existingPrivDirToRemove && (await pathExists(existingPrivDirToRemove))) {
+        await createSkillBackup(existingPrivDirToRemove, {
+          skill: skillName,
+          reason: options.bundled ? "upgrade" : "install",
+          isPrivate: true,
+          commit: preIndex.skills[skillName]?.commit,
+          source: preIndex.skills[skillName]?.source,
+        });
       }
 
       await copySkillDir(item.dir, destDir);
