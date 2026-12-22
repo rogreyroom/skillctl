@@ -8,6 +8,10 @@ import { configExists, loadConfig } from "../config.js";
 import { listLibrarySkills } from "../library.js";
 import { getPrivateLibraryPath } from "../paths.js";
 import {
+  checkSkillTyposquatting,
+  isTrustedGitHubOwner,
+} from "../provenance.js";
+import {
   badge,
   formatSkillRow,
   icons,
@@ -32,6 +36,8 @@ export interface FindCommandOptions {
   owner?: string;
   install?: boolean;
   try?: boolean;
+  includeUntrusted?: boolean;
+  trustedOnly?: boolean;
   offline?: boolean;
   dir?: string;
   json?: boolean;
@@ -266,19 +272,21 @@ export async function runFindCommand(
     return;
   }
 
-  const { results, registry } = searchResult;
+  const { results: rawResults, registry } = searchResult;
 
-  // Check for similar or already-installed skills in the user's local library (non-fatal if unconfigured)
+  // Load config (non-fatal) for trustedOwners and local similar-skill overlap checks
+  let trustedOwners: string[] | undefined;
   const similarByCandidate = new Map<string, SimilarSkillMatch[]>();
   try {
     if (await configExists()) {
       const config = await loadConfig();
+      trustedOwners = config.trustedOwners;
       const localSkills = await listLibrarySkills(
         config.libraryPath,
         getPrivateLibraryPath(config),
       );
-      if (localSkills.length > 0 && results.length > 0) {
-        const uniqueCandidates = [...new Map(results.map((r) => [r.name, r])).values()];
+      if (localSkills.length > 0 && rawResults.length > 0) {
+        const uniqueCandidates = [...new Map(rawResults.map((r) => [r.name, r])).values()];
         const matches = findSimilarLibrarySkills(uniqueCandidates, localSkills, {
           includeNameOnly: true,
         });
@@ -293,14 +301,46 @@ export async function runFindCommand(
     // Non-fatal: `find` should still work if config/library is unreadable
   }
 
+  // Filter out untrusted non-GitHub hosts (e.g. surge.sh, trycloudflare.com, loca.lt) by default
+  const hiddenUntrustedCount = options.includeUntrusted
+    ? 0
+    : rawResults.filter((r) => !r.isGitHubRepo).length;
+  let results = options.includeUntrusted
+    ? rawResults
+    : rawResults.filter((r) => r.isGitHubRepo);
+
+  const enriched = results.map((r) => {
+    const owner = r.isGitHubRepo ? r.source.split("/")[0] ?? null : null;
+    const isTrustedOwner = owner
+      ? isTrustedGitHubOwner(owner, trustedOwners)
+      : false;
+    const typosquatWarning = checkSkillTyposquatting(
+      r.name,
+      owner,
+      trustedOwners,
+    );
+    return {
+      ...r,
+      isTrustedOwner,
+      untrustedHost: !r.isGitHubRepo,
+      ...(typosquatWarning ? { typosquatWarning } : {}),
+    };
+  });
+
+  const visibleResults = options.trustedOnly
+    ? enriched.filter((r) => r.isTrustedOwner)
+    : enriched;
+
   if (options.json) {
     console.log(
       JSON.stringify(
         {
           query: cleaned,
           registry,
-          count: results.length,
-          results: results.map((r) => {
+          count: visibleResults.length,
+          hiddenUntrustedCount,
+          installCountsUnverified: true,
+          results: visibleResults.map((r) => {
             const safeInstallable =
               r.isGitHubRepo && SAFE_REMOTE_SKILL_RE.test(r.name);
             const similar = similarByCandidate.get(r.name) ?? [];
@@ -335,28 +375,41 @@ export async function runFindCommand(
   console.log(
     sectionHeader(
       `Remote skills: "${sanitizeTerminalText(cleaned)}"`,
-      `${results.length} result(s) · ${registry}`,
+      `${visibleResults.length} result(s) · ${registry}`,
     ),
   );
 
-  if (results.length === 0) {
+  if (visibleResults.length === 0) {
     console.log(
-      `  ${pc.yellow("No matching skills found in the remote registry.")}\n`,
+      `  ${pc.yellow("No matching skills found in the remote registry.")}`,
     );
+    if (hiddenUntrustedCount > 0) {
+      console.log(
+        pc.dim(
+          `  Filtered out ${hiddenUntrustedCount} untrusted non-GitHub host(s) (pass --include-untrusted to inspect).`,
+        ),
+      );
+    }
+    console.log("");
     return;
   }
 
   const nameWidth = Math.min(
     32,
-    Math.max(14, ...results.map((r) => sanitizeTerminalText(r.name).length)),
+    Math.max(14, ...visibleResults.map((r) => sanitizeTerminalText(r.name).length)),
   );
 
-  for (const r of results) {
+  for (const r of visibleResults) {
     const badges: string[] = [
-      badge(r.isGitHubRepo ? "github" : "web", r.isGitHubRepo ? "cyan" : "dim"),
+      r.isGitHubRepo
+        ? badge(r.isTrustedOwner ? "trusted" : "github", r.isTrustedOwner ? "green" : "cyan")
+        : badge("UNTRUSTED", "red"),
     ];
     if (r.installs > 0) {
       badges.push(badge(`${formatInstallCount(r.installs)} installs`, "dim"));
+    }
+    if (r.typosquatWarning) {
+      badges.push(badge("TYPOSQUAT?", "red"));
     }
     const similar = similarByCandidate.get(r.name);
     if (similar && similar.length > 0) {
@@ -379,15 +432,33 @@ export async function runFindCommand(
     );
   }
 
-  if (similarByCandidate.size > 0) {
+  console.log(
+    pc.dim(
+      "\n  Note: skills.sh install counts are unverified anonymous telemetry. Always inspect unfamiliar repos.",
+    ),
+  );
+  if (hiddenUntrustedCount > 0) {
     console.log(
-      pc.yellow(
-        `\n  ${icons.warn} ${similarByCandidate.size} result(s) overlap with skills already in your library (marked above).`,
+      pc.dim(
+        `  Filtered out ${hiddenUntrustedCount} untrusted non-GitHub host(s) (pass --include-untrusted to inspect).`,
       ),
     );
   }
 
-  const installable = results.filter(
+  const visibleSimilarCount = new Set(
+    visibleResults
+      .filter((r) => similarByCandidate.has(r.name))
+      .map((r) => r.name),
+  ).size;
+  if (visibleSimilarCount > 0) {
+    console.log(
+      pc.yellow(
+        `  ${icons.warn} ${visibleSimilarCount} result(s) overlap with skills already in your library (marked above).`,
+      ),
+    );
+  }
+
+  const installable = visibleResults.filter(
     (r) => r.isGitHubRepo && SAFE_REMOTE_SKILL_RE.test(r.name),
   );
 
@@ -416,8 +487,8 @@ export async function runFindCommand(
         : "Select a remote skill to install into your library (scanned by skillctl audit):",
       options: installable.map((r) => ({
         value: `${r.source}\0${r.name}`,
-        label: `${sanitizeTerminalText(r.name)} ${pc.dim(`(${sanitizeTerminalText(r.source)})`)}`,
-        hint: r.installs > 0 ? `${formatInstallCount(r.installs)} installs` : undefined,
+        label: `${sanitizeTerminalText(r.name)} ${pc.dim(`(${sanitizeTerminalText(r.source)})`)}${r.isTrustedOwner ? pc.green(" [trusted]") : ""}`,
+        hint: r.installs > 0 ? `${formatInstallCount(r.installs)} unverified installs` : undefined,
       })),
     });
     if (p.isCancel(chosen)) {
@@ -440,7 +511,7 @@ export async function runFindCommand(
     return;
   }
 
-  const top = installable[0];
+  const top = installable.find((r) => r.isTrustedOwner) ?? installable[0];
   if (top) {
     const safeQueryArg = sanitizeTerminalText(cleaned);
     const quotedQuery = /\s/.test(safeQueryArg)

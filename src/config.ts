@@ -127,6 +127,19 @@ export async function loadConfig(): Promise<AppConfig> {
   const parsed = parsedUnknown as Partial<AppConfig>;
   const defaults = createDefaultConfig();
   const extraTargets = normalizeExtraTargets(parsed.extraTargets);
+  const trustedOwners = Array.isArray(parsed.trustedOwners)
+    ? [
+        ...new Set(
+          parsed.trustedOwners
+            .filter((x): x is string => typeof x === "string" && Boolean(x.trim()))
+            .map((x) => x.trim().toLowerCase()),
+        ),
+      ].sort()
+    : undefined;
+  const auditPolicy =
+    parsed.audit && typeof parsed.audit === "object" && !Array.isArray(parsed.audit) && typeof parsed.audit.blockOnWarn === "boolean"
+      ? { blockOnWarn: parsed.audit.blockOnWarn }
+      : undefined;
   return {
     libraryPath:
       typeof parsed.libraryPath === "string" && parsed.libraryPath.trim()
@@ -141,6 +154,8 @@ export async function loadConfig(): Promise<AppConfig> {
       antigravity: parsed.agents?.antigravity ?? defaults.agents.antigravity,
     },
     ...(extraTargets ? { extraTargets } : {}),
+    ...(trustedOwners && trustedOwners.length > 0 ? { trustedOwners } : {}),
+    ...(auditPolicy ? { audit: auditPolicy } : {}),
     raycast: {
       activeProject:
         typeof parsed.raycast?.activeProject === "string"
@@ -159,6 +174,19 @@ export async function loadConfig(): Promise<AppConfig> {
 export async function saveConfig(config: AppConfig): Promise<void> {
   await fs.mkdir(getConfigDir(), { recursive: true });
   const extraTargets = normalizeExtraTargets(config.extraTargets);
+  const trustedOwners = Array.isArray(config.trustedOwners)
+    ? [
+        ...new Set(
+          config.trustedOwners
+            .filter((x): x is string => typeof x === "string" && Boolean(x.trim()))
+            .map((x) => x.trim().toLowerCase()),
+        ),
+      ].sort()
+    : undefined;
+  const auditPolicy =
+    config.audit && typeof config.audit.blockOnWarn === "boolean"
+      ? { blockOnWarn: config.audit.blockOnWarn }
+      : undefined;
   const normalized: AppConfig = {
     libraryPath: expandHome(config.libraryPath),
     ...(config.privateLibraryPath
@@ -169,6 +197,8 @@ export async function saveConfig(config: AppConfig): Promise<void> {
       antigravity: Boolean(config.agents.antigravity),
     },
     ...(extraTargets ? { extraTargets } : {}),
+    ...(trustedOwners && trustedOwners.length > 0 ? { trustedOwners } : {}),
+    ...(auditPolicy ? { audit: auditPolicy } : {}),
     raycast: {
       ...(config.raycast.activeProject
         ? { activeProject: path.resolve(config.raycast.activeProject) }

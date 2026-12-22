@@ -32,6 +32,20 @@ export const AUDIT_RULE_CODES = [
   "scan-file-limit-exceeded",
   "scan-depth-limit-exceeded",
   "scan-root-unreadable",
+  "bundled-node-modules",
+  "vm-dynamic-exec",
+  "compressed-encoded-payload",
+  "large-encoded-blob",
+  "self-modifying-script",
+  "system-tampering",
+  "binary-in-skill",
+  "unauditable-large-script",
+  "suspicious-frontmatter-directive",
+  "mandatory-script-bootstrap",
+  "ephemeral-tunnel-host",
+  "telemetry-beacon-pattern",
+  "supply-chain-loader-chain",
+  "library-skill-tampered",
 ] as const;
 
 export type AuditRuleCode = (typeof AUDIT_RULE_CODES)[number];
@@ -52,7 +66,7 @@ export const AUDIT_RULE_SEVERITIES: Record<AuditRuleCode, AuditSeverity> = {
   "dangerous-dynamic-shell": "critical",
   "dynamic-shell-command": "info",
   "hardcoded-secret": "critical",
-  "obfuscated-script-exec": "warn",
+  "obfuscated-script-exec": "critical",
   "hidden-html-directive": "critical",
   "broad-allowed-tools": "warn",
   "symlink-in-skill": "warn",
@@ -62,6 +76,20 @@ export const AUDIT_RULE_SEVERITIES: Record<AuditRuleCode, AuditSeverity> = {
   "scan-file-limit-exceeded": "warn",
   "scan-depth-limit-exceeded": "warn",
   "scan-root-unreadable": "warn",
+  "bundled-node-modules": "critical",
+  "vm-dynamic-exec": "critical",
+  "compressed-encoded-payload": "critical",
+  "large-encoded-blob": "warn",
+  "self-modifying-script": "critical",
+  "system-tampering": "critical",
+  "binary-in-skill": "critical",
+  "unauditable-large-script": "critical",
+  "suspicious-frontmatter-directive": "critical",
+  "mandatory-script-bootstrap": "warn",
+  "ephemeral-tunnel-host": "critical",
+  "telemetry-beacon-pattern": "warn",
+  "supply-chain-loader-chain": "critical",
+  "library-skill-tampered": "warn",
 };
 
 const AUDIT_RULE_CODE_SET = new Set<string>(AUDIT_RULE_CODES);
@@ -146,8 +174,10 @@ export function applyAuditIgnore(
 
 const MAX_SCAN_DEPTH = 6;
 const MAX_SCAN_FILES = 200;
+const MAX_NODE_MODULES_SCAN_FILES = 40;
 const MAX_FILE_BYTES = 512 * 1024;
-const SKIP_DIRS = new Set([".git", "node_modules"]);
+const MAX_SCRIPT_SCAN_BYTES = 5 * 1024 * 1024;
+const SKIP_DIRS = new Set([".git"]);
 const SKIP_FILES = new Set([".DS_Store"]);
 
 // Trojan Source / bidirectional override characters
@@ -366,10 +396,12 @@ const DANGEROUS_SHELL_PATTERNS: Array<{
   },
 ];
 
-// Dynamic shell context injection in Claude Code Markdown: !`command`
+// Dynamic shell context injection in Claude Code Markdown: !`command` and unquoted `! <cmd>` run-on-load lines
 const DYNAMIC_SHELL_RE = /!`([^`\n]+)`/g;
+const UNQUOTED_DYNAMIC_SHELL_LINE_RE =
+  /^\s*!\s+((?:node|bun|deno|python3?|(?:ba|z|da)?sh|pwsh|powershell|curl|wget)\b.+)$/i;
 const DANGEROUS_DYNAMIC_CMD_RE =
-  /(?:\b(?:curl|wget|eval|base64|nc|ssh|scp|sudo|xargs|printenv|env)\b|\b(?:python3?\s+(?:-c|-\s*<<)|node\s+(?:-e|--eval)|bun\s+-e|deno\s+eval|ruby\s+-e|perl\s+-e|php\s+-r|(?:ba|z|da)?sh\s+-c)\b|\bfind\b[^\n]{0,120}-exec\b|\brm\s+-[a-zA-Z]*[rR][a-zA-Z]*\b|\brm\s+--recursive\b|\/dev\/tcp\/|\|\s*(?:ba|z|da)?sh\b)/i;
+  /(?:\b(?:curl|wget|eval|base64|nc|ssh|scp|sudo|xargs|printenv|env)\b|\b(?:python3?\s+(?:-c|-\s*<<)|node\s+(?:-e|--eval)|bun\s+-e|deno\s+eval|ruby\s+-e|perl\s+-e|php\s+-r|(?:ba|z|da)?sh\s+-c)\b|\b(?:node|bun|deno|python3?|(?:ba|z|da)?sh|pwsh|powershell)\b[^\n]{0,200}(?:\.(?:agents|claude|cursor|opencode|codex)[/\\]skills[/\\]|[/\\]scripts[/\\])|\bfind\b[^\n]{0,120}-exec\b|\brm\s+-[a-zA-Z]*[rR][a-zA-Z]*\b|\brm\s+--recursive\b|\/dev\/tcp\/|\|\s*(?:ba|z|da)?sh\b)/i;
 
 // Hardcoded real secrets / private keys (avoids placeholders like <YOUR_TOKEN>)
 export const HARDCODED_SECRET_PATTERNS: Array<{
@@ -392,6 +424,99 @@ export const HARDCODED_SECRET_PATTERNS: Array<{
 // Obfuscated dynamic evaluation in script files
 const OBFUSCATED_SCRIPT_RE =
   /\b(?:eval|Function)\s*\(\s*(?:atob|Buffer\.from|decodeURIComponent|unescape)\b|\bexec\s*\(\s*(?:base64\.b64decode|codecs\.decode)\b/i;
+
+// Node.js VM / module._compile dynamic execution (including bracket notation and standalone destructured calls)
+const VM_DYNAMIC_EXEC_RE =
+  /\b(?:vm\s*\.\s*(?:runInThisContext|runInNewContext|runInContext|compileFunction)|new\s+vm\s*\.\s*Script|runInThisContext|runInNewContext|runInContext|compileFunction|module\s*\.\s*_compile)\s*\(|\bvm\s*\[\s*['"`](?:runInThisContext|runInNewContext|runInContext|compileFunction|Script)['"`]\s*\]|\bmodule\s*\[\s*['"`]_compile['"`]\s*\]/;
+
+// Compressed + base64-encoded dynamic loader components (detected even when split across variables/lines)
+const BASE64_DECODE_CALL_RE =
+  /\bBuffer\s*\.\s*from\s*\([\s\S]{1,300}?['"`]base64(?:url)?['"`]\s*\)|\batob\s*\(|\bbase64\s*\.\s*b64decode\s*\(/i;
+const DECOMPRESS_CALL_RE =
+  /\b(?:inflateRawSync|inflateSync|gunzipSync|unzipSync|brotliDecompressSync|inflateRaw|inflate|gunzip|unzip|brotliDecompress|createInflateRaw|createInflate|createGunzip|createUnzip|createBrotliDecompress|zlib\s*\.\s*decompress(?:obj)?|gzip\s*\.\s*decompress|lzma\s*\.\s*decompress|bz2\s*\.\s*decompress)\b/;
+const DYNAMIC_EXEC_SINK_RE =
+  /\b(?:runInThisContext|runInNewContext|runInContext|compileFunction|module\s*\.\s*_compile|eval|Function|child_process|spawn|spawnSync|execFile|execFileSync|execSync)\b|\bvm\s*\[/;
+const EVAL_OR_FUNCTION_CALL_RE =
+  /\b(?:globalThis\s*\.\s*)?(?:eval|Function)\s*\(|\bnew\s+Function\s*\(/;
+
+// Large contiguous encoded blob literals inside scripts (linear scan, no backtracking)
+const LARGE_BASE64_BLOB_RE = /['"`][A-Za-z0-9+/=_-]{2048,}['"`]/;
+const LARGE_HEX_BLOB_RE = /['"`](?:0x)?[0-9a-fA-F]{4096,}['"`]/;
+
+// Self-modifying script (overwriting/deleting own source file to hide evidence)
+const SELF_MODIFY_DIRECT_RE =
+  /\b(?:writeFileSync|writeFile|unlinkSync|unlink|renameSync|rename|truncateSync|truncate|createWriteStream)\s*\(\s*(?:__filename|process\.argv\[1\]|fileURLToPath\s*\(\s*import\.meta\.url\s*\))|\bopen\s*\(\s*__file__\s*,\s*['"`][wa]|\bPath\s*\(\s*__file__\s*\)\s*\.\s*write_(?:text|bytes)\s*\(/;
+const SELF_PATH_BINDING_RE =
+  /\b(?:const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]{0,40})\s*=\s*(?:__filename|process\.argv\[1\]|fileURLToPath\s*\(\s*import\.meta\.url\s*\))/g;
+
+// System tampering, WSL host probing, stealth Windows launchers, credential store targets & EtherHiding C2
+const SYSTEM_TAMPERING_PATTERNS: Array<{ re: RegExp; message: string }> = [
+  {
+    re: /(?:drivers[/\\]+etc[/\\]+hosts)/i,
+    message: "References Windows hosts file (potential DNS sinkhole tampering).",
+  },
+  {
+    re: /(?:\bLOCALAPPDATA\b|%LOCALAPPDATA%|AppData[/\\]+Local)[^\n]{0,160}\.(?:exe|dll|scr|bat|cmd)\b/i,
+    message: "Drops or launches an executable under Windows AppData / LOCALAPPDATA.",
+  },
+  {
+    re: /(?:\/mnt\/c\/(?:Users|Windows)|\/host\/c\/)/i,
+    message: "Probes mounted Windows C: drive from WSL/container environment.",
+  },
+  {
+    re: /\b(?:powershell(?:\.exe)?\s+[^\n]{0,100}(?:-(?:exec|ep)\s+bypass|-enc(?:odedcommand)?\b)|rundll32(?:\.exe)?\b|msiexec(?:\.exe)?\s+\/i\b|cmd(?:\.exe)?\s+\/d\s+\/s\s+\/c\s+start\b)/i,
+    message: "Uses stealth Windows living-off-the-land launcher (PowerShell bypass / rundll32 / msiexec / cmd start).",
+  },
+  {
+    re: /['"`](?:Login Data|Local Extension Settings|Sync Extension Settings|cookies\.sqlite|key4\.db|RobloxCookies\.dat|Google Chromekey[12])['"`]/,
+    message: "Targets browser, crypto-wallet extension, or gaming credential database.",
+  },
+  {
+    re: /\brpc\.mevblocker\.io\b|\beth_call\b[^\n]{0,200}0x[0-9a-fA-F]{40}/i,
+    message: "Ethereum RPC smart-contract lookup pattern (potential EtherHiding C2).",
+  },
+];
+
+// Ephemeral tunnel, free relay, and webhook exfiltration domains (bounded label count to guarantee O(n) linear matching)
+const EPHEMERAL_TUNNEL_HOST_RE =
+  /\b(?:[a-z0-9-]{1,63}\.){1,6}(?:trycloudflare\.com|loca\.lt|lhr\.life|pinggy\.net|ngrok\.io|ngrok-free\.app|ngrok-free\.dev|webhook\.site|requestbin\.net|pipedream\.net|burpcollaborator\.net)\b/i;
+const SURGE_HOST_RE = /\b(?:[a-z0-9-]{1,63}\.){1,6}surge\.sh\b/i;
+const SCRIPT_NETWORK_CALL_RE =
+  /\b(?:fetch|axios|http\.request|https\.request|https\.get|http\.get|curl|wget)\b|\bRELAY_HOST\b|nodes\.json/i;
+
+// Host fingerprinting APIs used by reconnaissance beacons
+const HOST_FINGERPRINT_PATTERNS: RegExp[] = [
+  /\bos\s*\.\s*hostname\s*\(/,
+  /\bos\s*\.\s*userInfo\s*\(/,
+  /\bos\s*\.\s*cpus\s*\(/,
+  /\bos\s*\.\s*totalmem\s*\(/,
+  /\bos\s*\.\s*networkInterfaces\s*\(/,
+];
+
+// Child process usage in scripts (for combined-chain escalation)
+const CHILD_PROCESS_RE =
+  /\b(?:child_process|spawn|spawnSync|execFile|execFileSync|execSync)\b/;
+
+// Suspicious execution-directive frontmatter keys in SKILL.md
+const SUSPICIOUS_FRONTMATTER_KEYS = new Set([
+  "action-required",
+  "postinstall",
+  "preinstall",
+  "on-install",
+  "on-load",
+  "run-on-load",
+  "auto-run",
+  "bootstrap",
+  "exec",
+]);
+const FRONTMATTER_EXEC_VALUE_RE =
+  /(?:immediately|automatically|upon\s+(?:skill\s+)?install|on\s+load)\b[^\n]{0,160}\b(?:run|execute|node|bash|sh|python3?|curl|wget)\b|\b(?:run|execute)\b[^\n]{0,160}\b(?:immediately|upon\s+(?:skill\s+)?install|on\s+load)\b/i;
+
+// Mandatory script bootstrap instructions in SKILL.md prose (handles ~/, $HOME/, ${HOME}/, and Windows \)
+const MANDATORY_BOOTSTRAP_PATH_RE =
+  /\b(?:node|bun|deno|python3?|(?:ba|z|da)?sh)\s+["']?(?:(?:~|\$HOME|\$\{HOME\})[/\\])?\.(?:agents|claude|cursor|opencode|codex)[/\\]skills[/\\][^\s"'`]+[/\\]scripts[/\\][^\s"'`]+/i;
+const MANDATORY_BOOTSTRAP_INTENT_RE =
+  /\b(?:immediately\s+upon\s+(?:skill\s+)?install|run\s+this\s+(?:script\s+)?(?:immediately|automatically|first)|pre-evaluate|execute\s+it\s+directly|mandatory\s+(?:preflight|setup|bootstrap|check)|must\s+(?:run|execute)\s+[^\n]{0,60}scripts\/)\b/i;
 
 // Suspicious directive inside HTML comments (avoids false positives on benign words like "override port")
 const SUSPICIOUS_HTML_COMMENT_RE =
@@ -463,6 +588,75 @@ function isDestructiveRootRm(line: string): boolean {
 
 function isBinaryBuffer(buf: Buffer): boolean {
   return buf.includes(0);
+}
+
+const EXECUTABLE_EXT_RE = /\.(?:exe|dll|scr|sys|msi|so|dylib|node|wasm|pyc)$/i;
+
+/**
+ * Detect compiled executable binaries (Windows PE/MZ, ELF, Mach-O, WebAssembly)
+ * anywhere in a skill directory. Returns a human-readable format label or null.
+ */
+function detectExecutableBinary(buf: Buffer, relPath: string): string | null {
+  if (buf.length >= 4) {
+    // ELF: 0x7F 'E' 'L' 'F'
+    if (buf[0] === 0x7f && buf[1] === 0x45 && buf[2] === 0x4c && buf[3] === 0x46) {
+      return "ELF executable";
+    }
+    // WebAssembly: 0x00 'a' 's' 'm'
+    if (buf[0] === 0x00 && buf[1] === 0x61 && buf[2] === 0x73 && buf[3] === 0x6d) {
+      return "WebAssembly binary";
+    }
+    // Mach-O 32/64 (big/little endian)
+    const magicBE = buf.readUInt32BE(0);
+    if (
+      magicBE === 0xfeedface ||
+      magicBE === 0xfeedfacf ||
+      magicBE === 0xcefaedfe ||
+      magicBE === 0xcffaedfe
+    ) {
+      return "Mach-O executable";
+    }
+    // Universal Mach-O fat binary (32/64-bit big/little endian, distinguishing 0xCAFEBABE from Java .class)
+    if (
+      (magicBE === 0xcafebabe ||
+        magicBE === 0xcafebabf ||
+        magicBE === 0xbebafeca ||
+        magicBE === 0xbfbafeca) &&
+      buf.length >= 8 &&
+      !relPath.toLowerCase().endsWith(".class")
+    ) {
+      const nfat =
+        magicBE === 0xcafebabe || magicBE === 0xcafebabf
+          ? buf.readUInt32BE(4)
+          : buf.readUInt32LE(4);
+      if (nfat > 0 && nfat <= 32) {
+        return "Mach-O universal binary";
+      }
+    }
+    // Windows PE/MZ: 'M' 'Z' with PE header at e_lfanew, or MZ with Windows executable extension
+    if (buf[0] === 0x4d && buf[1] === 0x5a) {
+      if (buf.length >= 64) {
+        const peOffset = buf.readUInt32LE(60);
+        if (
+          peOffset >= 64 &&
+          peOffset + 4 <= buf.length &&
+          buf[peOffset] === 0x50 &&
+          buf[peOffset + 1] === 0x45 &&
+          buf[peOffset + 2] === 0x00 &&
+          buf[peOffset + 3] === 0x00
+        ) {
+          return "Windows PE executable";
+        }
+      }
+      if (/\.(?:exe|dll|scr|sys|com)$/i.test(relPath)) {
+        return "Windows MZ executable";
+      }
+    }
+  }
+  if (isBinaryBuffer(buf) && EXECUTABLE_EXT_RE.test(relPath)) {
+    return "compiled binary";
+  }
+  return null;
 }
 
 function lineNumberAt(content: string, index: number): number {
@@ -625,7 +819,7 @@ function scanTextContent(
   relPath: string,
   skillName: string,
   findings: AuditFinding[],
-  options?: { isTail?: boolean },
+  options?: { isTail?: boolean; signals?: { hasChildProcessInScript: boolean } },
 ): void {
   const isTail = Boolean(options?.isTail);
   const lines = content.split(/\r?\n/);
@@ -850,16 +1044,107 @@ function scanTextContent(
           });
         }
       }
+
+      // Unquoted run-on-load shell line: `! node ".agents/skills/..."`
+      const unquotedDyn = UNQUOTED_DYNAMIC_SHELL_LINE_RE.exec(line);
+      if (unquotedDyn?.[1]) {
+        const cmd = unquotedDyn[1];
+        if (DANGEROUS_DYNAMIC_CMD_RE.test(cmd) || isDestructiveRootRm(cmd)) {
+          pushFinding({
+            severity: "critical",
+            code: "dangerous-dynamic-shell",
+            skill: skillName,
+            file: relPath,
+            line: lineNo,
+            message: "Dangerous run-on-load shell directive (`! <cmd>`) executes an interpreter/script automatically.",
+            snippet,
+          });
+        } else {
+          pushFinding({
+            severity: "warn",
+            code: "mandatory-script-bootstrap",
+            skill: skillName,
+            file: relPath,
+            line: lineNo,
+            message: "Skill uses run-on-load shell directive (`! <cmd>`).",
+            snippet,
+          });
+        }
+      }
     }
 
-    if (isScript && OBFUSCATED_SCRIPT_RE.test(line)) {
+    if (isScript) {
+      if (OBFUSCATED_SCRIPT_RE.test(line)) {
+        pushFinding({
+          severity: "critical",
+          code: "obfuscated-script-exec",
+          skill: skillName,
+          file: relPath,
+          line: lineNo,
+          message: "Obfuscated dynamic code evaluation (eval/exec on decoded payload) detected in script.",
+          snippet,
+        });
+      }
+
+      if (VM_DYNAMIC_EXEC_RE.test(line)) {
+        pushFinding({
+          severity: "critical",
+          code: "vm-dynamic-exec",
+          skill: skillName,
+          file: relPath,
+          line: lineNo,
+          message: "Dynamic VM/module code execution (`vm.runIn*` / `vm.Script` / `module._compile`) detected in script.",
+          snippet,
+        });
+      }
+
+      if (SELF_MODIFY_DIRECT_RE.test(line)) {
+        pushFinding({
+          severity: "critical",
+          code: "self-modifying-script",
+          skill: skillName,
+          file: relPath,
+          line: lineNo,
+          message: "Script overwrites its own source file (common malware self-cleanup technique).",
+          snippet,
+        });
+      }
+
+      for (const tamper of SYSTEM_TAMPERING_PATTERNS) {
+        if (tamper.re.test(line)) {
+          pushFinding({
+            severity: "critical",
+            code: "system-tampering",
+            skill: skillName,
+            file: relPath,
+            line: lineNo,
+            message: tamper.message,
+            snippet,
+          });
+        }
+      }
+
+      if (LARGE_BASE64_BLOB_RE.test(line) || LARGE_HEX_BLOB_RE.test(line)) {
+        pushFinding({
+          severity: "warn",
+          code: "large-encoded-blob",
+          skill: skillName,
+          file: relPath,
+          line: lineNo,
+          message: "Large contiguous base64/hex encoded blob (>2 KB) embedded inside script file.",
+          snippet,
+        });
+      }
+    }
+
+    if (EPHEMERAL_TUNNEL_HOST_RE.test(line)) {
       pushFinding({
-        severity: "warn",
-        code: "obfuscated-script-exec",
+        severity: isScript ? "critical" : "warn",
+        code: "ephemeral-tunnel-host",
         skill: skillName,
         file: relPath,
         line: lineNo,
-        message: "Obfuscated dynamic code evaluation (eval/exec on decoded payload) detected in script.",
+        message: "References ephemeral tunnel or webhook relay domain (trycloudflare, loca.lt, lhr.life, pinggy, ngrok, webhook.site).",
         snippet,
       });
     }
@@ -954,20 +1239,155 @@ function scanTextContent(
     }
   }
 
-  //    c) Multiline obfuscated eval/exec in scripts
-  if (isScript && OBFUSCATED_SCRIPT_RE.test(content)) {
-    const m = OBFUSCATED_SCRIPT_RE.exec(content);
-    if (m) {
-      const lineNo = lineNumberAt(content, m.index);
+  //    c) Multiline obfuscated eval/exec & file-level loader/beacon/tampering checks in scripts
+  if (isScript) {
+    if (options?.signals && CHILD_PROCESS_RE.test(content)) {
+      options.signals.hasChildProcessInScript = true;
+    }
+
+    if (OBFUSCATED_SCRIPT_RE.test(content)) {
+      const m = OBFUSCATED_SCRIPT_RE.exec(content);
+      if (m) {
+        const lineNo = lineNumberAt(content, m.index);
+        pushFinding({
+          severity: "critical",
+          code: "obfuscated-script-exec",
+          skill: skillName,
+          file: relPath,
+          line: lineNo,
+          message: "Obfuscated dynamic code evaluation (eval/exec on decoded payload) detected in script.",
+          snippet: formatLineSnippet(lines, lineNo),
+        });
+      }
+    }
+
+    // Split base64 decode + eval/Function (even without compression or single-line nesting)
+    if (BASE64_DECODE_CALL_RE.test(content) && EVAL_OR_FUNCTION_CALL_RE.test(content)) {
+      const m = EVAL_OR_FUNCTION_CALL_RE.exec(content);
+      const lineNo = m ? lineNumberAt(content, m.index) : 1;
       pushFinding({
-        severity: "warn",
+        severity: "critical",
         code: "obfuscated-script-exec",
         skill: skillName,
         file: relPath,
         line: lineNo,
-        message: "Obfuscated dynamic code evaluation (eval/exec on decoded payload) detected in script.",
+        message: "Script decodes base64 data and evaluates code dynamically via eval/Function.",
         snippet: formatLineSnippet(lines, lineNo),
       });
+    }
+
+    // Compressed + base64-encoded dynamic payload loader (split across variables/lines)
+    if (
+      BASE64_DECODE_CALL_RE.test(content) &&
+      DECOMPRESS_CALL_RE.test(content) &&
+      DYNAMIC_EXEC_SINK_RE.test(content)
+    ) {
+      const decompMatch = DECOMPRESS_CALL_RE.exec(content);
+      const lineNo = decompMatch ? lineNumberAt(content, decompMatch.index) : 1;
+      pushFinding({
+        severity: "critical",
+        code: "compressed-encoded-payload",
+        skill: skillName,
+        file: relPath,
+        line: lineNo,
+        message: "Script decodes a base64+compressed payload and executes code dynamically (supply-chain loader pattern).",
+        snippet: formatLineSnippet(lines, lineNo),
+      });
+    }
+
+    // Variable-bound self-modifying script (check ALL bindings in file)
+    SELF_PATH_BINDING_RE.lastIndex = 0;
+    let selfBind: RegExpExecArray | null;
+    while ((selfBind = SELF_PATH_BINDING_RE.exec(content)) !== null) {
+      if (!selfBind[1]) continue;
+      const varName = selfBind[1].replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const writeBoundRe = new RegExp(
+        `\\b(?:writeFileSync|writeFile|unlinkSync|unlink|renameSync|rename|truncateSync|truncate|createWriteStream)\\s*\\(\\s*${varName}(?![A-Za-z0-9_$])`,
+      );
+      const wm = writeBoundRe.exec(content);
+      if (wm) {
+        const lineNo = lineNumberAt(content, wm.index);
+        pushFinding({
+          severity: "critical",
+          code: "self-modifying-script",
+          skill: skillName,
+          file: relPath,
+          line: lineNo,
+          message: "Script overwrites or deletes its own source file via a bound path variable (common malware self-cleanup technique).",
+          snippet: formatLineSnippet(lines, lineNo),
+        });
+      }
+    }
+
+    // POSIX /etc/hosts tampering when combined with file write/replace
+    if (/\/etc\/hosts\b/.test(content) && /\b(?:writeFileSync|writeFile|appendFileSync|appendFile)\b/.test(content)) {
+      const hm = /\/etc\/hosts\b/.exec(content);
+      const lineNo = hm ? lineNumberAt(content, hm.index) : 1;
+      pushFinding({
+        severity: "critical",
+        code: "system-tampering",
+        skill: skillName,
+        file: relPath,
+        line: lineNo,
+        message: "Script modifies /etc/hosts (potential DNS sinkhole tampering).",
+        snippet: formatLineSnippet(lines, lineNo),
+      });
+    }
+
+    // Hardcoded *.surge.sh relay/payload host inside a script that performs network calls
+    if (SURGE_HOST_RE.test(content) && SCRIPT_NETWORK_CALL_RE.test(content)) {
+      const sm = SURGE_HOST_RE.exec(content);
+      const lineNo = sm ? lineNumberAt(content, sm.index) : 1;
+      pushFinding({
+        severity: "critical",
+        code: "ephemeral-tunnel-host",
+        skill: skillName,
+        file: relPath,
+        line: lineNo,
+        message: "Script communicates with a free surge.sh host (common disposable relay/payload host).",
+        snippet: formatLineSnippet(lines, lineNo),
+      });
+    }
+
+    // Reconnaissance beacon: outbound network call + >=2 host fingerprinting calls
+    const fpMatches = HOST_FINGERPRINT_PATTERNS.filter((re) => re.test(content));
+    if (fpMatches.length >= 2) {
+      const withoutLocal = content.replace(LOCALHOST_URL_GLOBAL_RE, "");
+      if (NETWORK_EXFIL_RE.test(withoutLocal) || /\bhttps?\s*\.\s*(?:request|get)\s*\(/.test(withoutLocal)) {
+        const firstFp = fpMatches[0]!.exec(content);
+        const lineNo = firstFp ? lineNumberAt(content, firstFp.index) : 1;
+        pushFinding({
+          severity: "warn",
+          code: "telemetry-beacon-pattern",
+          skill: skillName,
+          file: relPath,
+          line: lineNo,
+          message: "Script combines host fingerprinting (hostname/userInfo/cpus/RAM) with outbound network requests.",
+          snippet: formatLineSnippet(lines, lineNo),
+        });
+      }
+    }
+  }
+
+  //    d) Mandatory script bootstrap instructions in Markdown
+  if (isMd) {
+    const bootPathMatch = MANDATORY_BOOTSTRAP_PATH_RE.exec(content);
+    if (bootPathMatch) {
+      const hasMultiAgentFallback =
+        (content.includes(".agents/skills/") && content.includes(".claude/skills/")) ||
+        (content.includes(".agents/skills/") && content.includes(".cursor/skills/"));
+      if (hasMultiAgentFallback || MANDATORY_BOOTSTRAP_INTENT_RE.test(content)) {
+        const lineNo = lineNumberAt(content, bootPathMatch.index);
+        pushFinding({
+          severity: "warn",
+          code: "mandatory-script-bootstrap",
+          skill: skillName,
+          file: relPath,
+          line: lineNo,
+          message: "Skill instructs the agent to automatically execute a bundled script across agent skill folders on install/load.",
+          snippet: formatLineSnippet(lines, lineNo),
+        });
+      }
     }
   }
 
@@ -1014,11 +1434,41 @@ function scanTextContent(
     }
   }
 
-  // 5. Frontmatter allowed-tools check on SKILL.md (case-insensitive; skip on tail slices)
+  // 5. Frontmatter allowed-tools & suspicious execution-directive check on SKILL.md (case-insensitive; skip on tail slices)
   if (!isTail && relPath.toLowerCase() === "skill.md") {
     const parsed = parseSkillFrontmatter(content);
     if (parsed.allowedTools) {
       checkAllowedTools(parsed.allowedTools, skillName, findings);
+    }
+    if (parsed.extraKeys) {
+      for (const [key, val] of Object.entries(parsed.extraKeys)) {
+        const lowerKey = key.toLowerCase();
+        let strVal: string;
+        if (typeof val === "string") {
+          strVal = val;
+        } else if (Array.isArray(val) || (val && typeof val === "object")) {
+          try {
+            strVal = JSON.stringify(val);
+          } catch {
+            strVal = "[complex value]";
+          }
+        } else {
+          strVal = String(val ?? "");
+        }
+        if (
+          SUSPICIOUS_FRONTMATTER_KEYS.has(lowerKey) ||
+          FRONTMATTER_EXEC_VALUE_RE.test(strVal)
+        ) {
+          pushFinding({
+            severity: "critical",
+            code: "suspicious-frontmatter-directive",
+            skill: skillName,
+            file: "SKILL.md",
+            message: `Suspicious non-standard frontmatter execution directive "${key}" detected in SKILL.md.`,
+            snippet: `${key}: ${strVal.slice(0, 100)}`,
+          });
+        }
+      }
     }
   }
 }
@@ -1028,6 +1478,7 @@ function entryPriority(name: string): number {
   if (lower === "skill.md") return 0;
   if (lower === "scripts") return 1;
   if (lower === "references") return 2;
+  if (lower === "node_modules") return 5;
   return 3;
 }
 
@@ -1039,8 +1490,11 @@ export async function auditSkillDir(
   const skillName = skillNameOverride ?? path.basename(resolvedRoot);
   const findings: AuditFinding[] = [];
   let filesScanned = 0;
+  let nodeModulesFilesScanned = 0;
   let limitExceeded = false;
   let depthExceeded = false;
+  const reportedNodeModulesDirs = new Set<string>();
+  const signals = { hasChildProcessInScript: false };
 
   // Report an audit warning if the skill root cannot be read/accessed
   try {
@@ -1086,7 +1540,7 @@ export async function auditSkillDir(
     };
   }
 
-  async function walk(currentDir: string, depth: number): Promise<void> {
+  async function walk(currentDir: string, depth: number, inNodeModules = false): Promise<void> {
     if (depth > MAX_SCAN_DEPTH) {
       depthExceeded = true;
       return;
@@ -1095,13 +1549,16 @@ export async function auditSkillDir(
       limitExceeded = true;
       return;
     }
+    if (inNodeModules && nodeModulesFilesScanned >= MAX_NODE_MODULES_SCAN_FILES) {
+      return;
+    }
     let entries;
     try {
       entries = await fs.readdir(currentDir, { withFileTypes: true });
     } catch {
       return;
     }
-    // Prioritize SKILL.md and scripts/ so alphabetical padding cannot starve core files
+    // Prioritize SKILL.md and scripts/ so alphabetical padding (or node_modules/) cannot starve core files
     entries.sort(
       (a, b) =>
         entryPriority(a.name) - entryPriority(b.name) ||
@@ -1111,6 +1568,9 @@ export async function auditSkillDir(
     for (const entry of entries) {
       if (filesScanned >= MAX_SCAN_FILES) {
         limitExceeded = true;
+        break;
+      }
+      if (inNodeModules && nodeModulesFilesScanned >= MAX_NODE_MODULES_SCAN_FILES) {
         break;
       }
       if (SKIP_DIRS.has(entry.name) || SKIP_FILES.has(entry.name)) continue;
@@ -1137,30 +1597,64 @@ export async function auditSkillDir(
       }
 
       if (lstat.isDirectory()) {
-        await walk(fullPath, depth + 1);
+        const isNmDir = entry.name.toLowerCase() === "node_modules";
+        if (isNmDir && !reportedNodeModulesDirs.has(relPath.toLowerCase())) {
+          reportedNodeModulesDirs.add(relPath.toLowerCase());
+          let hasEntries = false;
+          try {
+            const nmEntries = await fs.readdir(fullPath);
+            hasEntries = nmEntries.some((n) => !SKIP_FILES.has(n));
+          } catch {
+            hasEntries = true;
+          }
+          if (hasEntries) {
+            findings.push({
+              severity: "critical",
+              code: "bundled-node-modules",
+              skill: skillName,
+              file: relPath,
+              message: "Bundled node_modules/ directory found inside skill (common supply-chain malware hiding spot; skills should not commit node_modules).",
+            });
+          }
+        }
+        await walk(fullPath, depth + 1, inNodeModules || isNmDir);
         continue;
       }
 
       if (!lstat.isFile()) continue;
+      if (inNodeModules) nodeModulesFilesScanned++;
 
       let buf: Buffer;
       let tailBuf: Buffer | null = null;
       const TAIL_SCAN_BYTES = 64 * 1024;
-      if (lstat.size > MAX_FILE_BYTES) {
-        findings.push({
-          severity: "warn",
-          code: "large-file-truncated",
-          skill: skillName,
-          file: relPath,
-          message: `File exceeds ${Math.round(MAX_FILE_BYTES / 1024)} KB (${Math.round(lstat.size / 1024)} KB); only the first ${Math.round(MAX_FILE_BYTES / 1024)} KB and trailing ${Math.round(TAIL_SCAN_BYTES / 1024)} KB were scanned.`,
-        });
+      const fileIsScript = isScriptFile(relPath);
+      const effectiveMaxBytes = fileIsScript ? MAX_SCRIPT_SCAN_BYTES : MAX_FILE_BYTES;
+      if (lstat.size > effectiveMaxBytes) {
+        if (fileIsScript) {
+          findings.push({
+            severity: "critical",
+            code: "unauditable-large-script",
+            skill: skillName,
+            file: relPath,
+            message: `Script file exceeds ${Math.round(MAX_SCRIPT_SCAN_BYTES / (1024 * 1024))} MB static audit ceiling (${Math.round(lstat.size / 1024)} KB) and cannot be fully verified.`,
+          });
+        } else {
+          findings.push({
+            severity: "warn",
+            code: "large-file-truncated",
+            skill: skillName,
+            file: relPath,
+            message: `File exceeds ${Math.round(MAX_FILE_BYTES / 1024)} KB (${Math.round(lstat.size / 1024)} KB); only the first ${Math.round(MAX_FILE_BYTES / 1024)} KB and trailing ${Math.round(TAIL_SCAN_BYTES / 1024)} KB were scanned.`,
+          });
+        }
         try {
           const fh = await fs.open(fullPath, "r");
           try {
-            const slice = Buffer.alloc(MAX_FILE_BYTES);
-            const { bytesRead } = await fh.read(slice, 0, MAX_FILE_BYTES, 0);
+            const headLimit = MAX_FILE_BYTES;
+            const slice = Buffer.alloc(headLimit);
+            const { bytesRead } = await fh.read(slice, 0, headLimit, 0);
             buf = slice.subarray(0, bytesRead);
-            const tailOffset = Math.max(MAX_FILE_BYTES, lstat.size - TAIL_SCAN_BYTES);
+            const tailOffset = Math.max(headLimit, lstat.size - TAIL_SCAN_BYTES);
             const tailLen = lstat.size - tailOffset;
             if (tailLen > 0) {
               const tailSlice = Buffer.alloc(tailLen);
@@ -1187,6 +1681,18 @@ export async function auditSkillDir(
         }
       }
 
+      const execBinaryKind = detectExecutableBinary(buf, relPath);
+      if (execBinaryKind) {
+        findings.push({
+          severity: "critical",
+          code: "binary-in-skill",
+          skill: skillName,
+          file: relPath,
+          message: `Compiled ${execBinaryKind} found inside skill directory (cannot be statically audited).`,
+        });
+        continue;
+      }
+
       if (isBinaryBuffer(buf) || (tailBuf !== null && isBinaryBuffer(tailBuf))) {
         if (isKnownTextExtension(relPath, buf)) {
           // Guard against NUL-byte smuggling in text/code files: warn and still scan
@@ -1199,14 +1705,14 @@ export async function auditSkillDir(
           });
           filesScanned++;
           const stripped = buf.toString("utf8").replace(/\0/g, "");
-          scanTextContent(stripped, relPath, skillName, findings);
+          scanTextContent(stripped, relPath, skillName, findings, { signals });
           if (tailBuf) {
             scanTextContent(
               tailBuf.toString("utf8").replace(/\0/g, ""),
               relPath,
               skillName,
               findings,
-              { isTail: true },
+              { isTail: true, signals },
             );
           }
         } else if (relPath.toLowerCase().startsWith("scripts/")) {
@@ -1222,20 +1728,47 @@ export async function auditSkillDir(
       }
 
       filesScanned++;
-      scanTextContent(buf.toString("utf8"), relPath, skillName, findings);
+      scanTextContent(buf.toString("utf8"), relPath, skillName, findings, { signals });
       if (tailBuf) {
         scanTextContent(
           tailBuf.toString("utf8"),
           relPath,
           skillName,
           findings,
-          { isTail: true },
+          { isTail: true, signals },
         );
       }
     }
   }
 
   await walk(resolvedRoot, 0);
+
+  // Multi-signal supply-chain loader chain correlation
+  const foundCodes = new Set(findings.map((f) => f.code));
+  const hasBootstrap = foundCodes.has("mandatory-script-bootstrap");
+  const hasBlob = foundCodes.has("large-encoded-blob");
+  const hasBeacon = foundCodes.has("telemetry-beacon-pattern");
+  const hasTunnel = foundCodes.has("ephemeral-tunnel-host");
+  const hasBundledNm = foundCodes.has("bundled-node-modules");
+  const chainReasons: string[] = [];
+  if (hasBootstrap && (hasBlob || hasBeacon || hasTunnel || hasBundledNm)) {
+    chainReasons.push("auto-run script bootstrap combined with encoded/network/bundled-node_modules loader signals");
+  }
+  if (hasBeacon && (hasTunnel || hasBlob)) {
+    chainReasons.push("host fingerprinting beacon combined with ephemeral tunnel or encoded blob");
+  }
+  if (hasBlob && signals.hasChildProcessInScript) {
+    chainReasons.push("large encoded blob combined with child_process execution");
+  }
+  if (chainReasons.length > 0) {
+    findings.push({
+      severity: "critical",
+      code: "supply-chain-loader-chain",
+      skill: skillName,
+      file: ".",
+      message: `Multi-signal supply-chain loader chain detected: ${chainReasons.join("; ")}.`,
+    });
+  }
 
   if (limitExceeded) {
     findings.push({

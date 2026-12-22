@@ -17,6 +17,7 @@ import {
 } from "../config.js";
 import {
   computeDirHash,
+  discoverGlobalUnmanagedSkills,
   discoverProjectUnmanagedSkills,
   listLibrarySkills,
   loadLibraryIndex,
@@ -45,6 +46,7 @@ export type AuditOutputFormat = "text" | "json" | "sarif";
 
 export interface AuditCommandOptions {
   project?: boolean;
+  all?: boolean;
   strict?: boolean;
   ci?: boolean;
   dir?: string;
@@ -189,6 +191,15 @@ export async function runAuditCommand(
       );
       console.error(
         pc.dim(`Valid rule codes: ${AUDIT_RULE_CODES.join(", ")}`),
+      );
+      process.exitCode = 1;
+      return;
+    }
+    if (valid.includes("library-skill-tampered")) {
+      console.error(
+        pc.red(
+          'Rule "library-skill-tampered" cannot be suppressed via auditIgnore. Inspect the modified skill, or re-install/update it to refresh its recorded hash.',
+        ),
       );
       process.exitCode = 1;
       return;
@@ -361,27 +372,63 @@ export async function runAuditCommand(
     return;
   }
 
+  // Reject conflicting scope flags (`--project` + `--all`, or explicit skill names with `--project`/`--all`)
+  if (options.project && options.all) {
+    console.error(
+      pc.red("Cannot combine --project with --all on `skillctl audit`."),
+    );
+    process.exitCode = 1;
+    return;
+  }
+  if (effectiveSkillNames.length > 0 && (options.project || options.all)) {
+    console.error(
+      pc.red(
+        `Cannot combine explicit skill names with ${options.all ? "--all" : "--project"} on \`skillctl audit\`.`,
+      ),
+    );
+    process.exitCode = 1;
+    return;
+  }
+
   // Standard scan target resolution
   // `allowIgnore` is only true for trusted library skills or --copy skills whose
-  // on-disk hash matches the library (never for tampered --copy or unmanaged repo skills).
-  const targets: Array<{ name: string; dirPath: string; allowIgnore: boolean }> = [];
+  // on-disk hash matches the library (never for tampered --copy or unmanaged repo/global skills).
+  const targets: Array<{ name: string; dirPath: string; allowIgnore: boolean; isLibrary?: boolean }> = [];
   const missing: string[] = [];
-  const scope: "selected" | "project" | "library" =
+  const scope: "selected" | "project" | "library" | "all" =
     effectiveSkillNames.length > 0
       ? "selected"
-      : options.project
-        ? "project"
-        : "library";
+      : options.all
+        ? "all"
+        : options.project
+          ? "project"
+          : "library";
   let resolvedProjectDir: string | undefined;
 
   if (scope === "selected") {
     for (const name of effectiveSkillNames) {
       const found = skillByName.get(name);
       if (found) {
-        targets.push({ name: found.name, dirPath: found.dirPath, allowIgnore: true });
+        targets.push({ name: found.name, dirPath: found.dirPath, allowIgnore: true, isLibrary: true });
       } else {
         missing.push(name);
       }
+    }
+  } else if (scope === "all") {
+    for (const s of librarySkills) {
+      targets.push({ name: s.name, dirPath: s.dirPath, allowIgnore: true, isLibrary: true });
+    }
+    const globalUnmanaged = await discoverGlobalUnmanagedSkills(
+      config.libraryPath,
+      privateLibraryPath,
+      config.extraTargets?.global,
+    );
+    for (const u of globalUnmanaged) {
+      targets.push({
+        name: `${u.name} (${u.agentLabel})`,
+        dirPath: u.sourcePath,
+        allowIgnore: false,
+      });
     }
   } else if (scope === "project") {
     const projectDir = await resolveProjectDir(options.dir);
@@ -471,7 +518,7 @@ export async function runAuditCommand(
       }
       if (found) {
         seen.add(name);
-        targets.push({ name: found.name, dirPath: found.dirPath, allowIgnore: true });
+        targets.push({ name: found.name, dirPath: found.dirPath, allowIgnore: true, isLibrary: true });
       }
     };
 
@@ -492,17 +539,54 @@ export async function runAuditCommand(
     }
   } else {
     for (const s of librarySkills) {
-      targets.push({ name: s.name, dirPath: s.dirPath, allowIgnore: true });
+      targets.push({ name: s.name, dirPath: s.dirPath, allowIgnore: true, isLibrary: true });
     }
   }
 
   targets.sort((a, b) => a.name.localeCompare(b.name));
 
   const results: SkillAuditResult[] = [];
+  const tamperedSkills: Array<{
+    skill: string;
+    expectedHash: string;
+    actualHash: string;
+  }> = [];
   for (const target of targets) {
+    let allowIgnore = target.allowIgnore;
+    let tamperInfo: { expectedHash: string; actualHash: string } | null = null;
+    if (target.isLibrary) {
+      const recordedHash = index.skills[target.name]?.hash;
+      if (recordedHash) {
+        try {
+          const actualHash = await computeDirHash(target.dirPath);
+          if (actualHash !== recordedHash) {
+            tamperInfo = { expectedHash: recordedHash, actualHash };
+            tamperedSkills.push({
+              skill: target.name,
+              expectedHash: recordedHash,
+              actualHash,
+            });
+            // Never honor auditIgnore on a tampered library skill
+            allowIgnore = false;
+          }
+        } catch {
+          // ignore unreadable dir
+        }
+      }
+    }
     const raw = await auditSkillDir(target.dirPath, target.name);
+    if (tamperInfo) {
+      raw.findings.push({
+        severity: "warn",
+        code: "library-skill-tampered",
+        skill: target.name,
+        file: ".",
+        message: `On-disk hash (${tamperInfo.actualHash}) differs from recorded install hash (${tamperInfo.expectedHash}). Inspect for post-install tampering.`,
+      });
+      raw.warnCount++;
+    }
     const applied =
-      useAllowlist && target.allowIgnore
+      useAllowlist && allowIgnore
         ? applyAuditIgnore(raw, index.skills[target.name]?.auditIgnore)
         : raw;
     results.push(applied);
@@ -558,6 +642,7 @@ export async function runAuditCommand(
           warnCount: totalWarn,
           infoCount: totalInfo,
           ignoredCount: totalIgnored,
+          tamperedSkills,
           findings: results.flatMap((r) => r.findings),
           ignored: results.flatMap((r) => r.ignoredFindings),
         },
@@ -572,12 +657,22 @@ export async function runAuditCommand(
   const scopeLabel =
     scope === "project" && resolvedProjectDir
       ? path.basename(resolvedProjectDir)
-      : scope === "selected"
-        ? `${targets.length} selected`
-        : `${targets.length} library skill(s)`;
+      : scope === "all"
+        ? `${targets.length} library + unmanaged global skill(s)`
+        : scope === "selected"
+          ? `${targets.length} selected`
+          : `${targets.length} library skill(s)`;
   console.log(
     sectionHeader("skillctl audit", `${scopeLabel} · ${totalFiles} file(s)`),
   );
+
+  if (tamperedSkills.length > 0) {
+    for (const t of tamperedSkills) {
+      console.log(
+        `  ${badge("TAMPERED?", "yellow")} ${pc.bold(sanitizeTerminalText(t.skill))} ${pc.yellow(`on-disk hash (${t.actualHash}) differs from recorded install hash (${t.expectedHash})`)}`,
+      );
+    }
+  }
 
   if (missing.length > 0) {
     console.log(
@@ -666,7 +761,13 @@ export async function runAuditCommand(
       if (!skillByName.has(res.skill)) continue;
       const alreadyIgnored = new Set(index.skills[res.skill]?.auditIgnore ?? []);
       for (const f of res.findings) {
-        if (!isValidAuditRuleCode(f.code) || alreadyIgnored.has(f.code)) continue;
+        if (
+          !isValidAuditRuleCode(f.code) ||
+          f.code === "library-skill-tampered" ||
+          alreadyIgnored.has(f.code)
+        ) {
+          continue;
+        }
         const key = `${res.skill}\0${f.code}`;
         const prev = pairMap.get(key);
         if (!prev) {

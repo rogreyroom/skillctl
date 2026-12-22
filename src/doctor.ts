@@ -23,6 +23,7 @@ import {
   RECOMMENDED_MAX_GLOBAL_SKILLS,
   RECOMMENDED_MAX_PROJECT_DESC_CHARS,
   RECOMMENDED_MAX_PROJECT_SKILLS,
+  refreshRecordedSkillHash,
   resolveSkillSourceDir,
   tryFixSingleLineFrontmatterDescription,
   VALIDATION_WARN_CODES,
@@ -800,6 +801,27 @@ async function runCoreDoctor(
       skillDirIsReal = false;
     }
 
+    // Detect unexpected on-disk mutations vs recorded install/update hash (e.g. self-overwriting malware decoy)
+    let isTampered = false;
+    const recordedHash = index.skills[skill.name]?.hash;
+    if (recordedHash && skillDirIsReal) {
+      try {
+        const actualHash = await computeDirHash(skill.dirPath);
+        if (actualHash !== recordedHash) {
+          isTampered = true;
+          issues.push({
+            severity: "warn",
+            scope: "library",
+            code: "library-skill-tampered",
+            message: `[${skill.name}] On-disk hash (${actualHash}) differs from recorded install hash (${recordedHash}). If you did not edit this skill manually, inspect for post-install tampering or run \`skillctl audit ${skill.name}\`.`,
+            fixable: false,
+          });
+        }
+      } catch {
+        // ignore unreadable dir
+      }
+    }
+
     for (const valIssue of skill.issues) {
       if (ignoredCodes.has(valIssue.code)) {
         options.ignoredOut?.push({
@@ -857,6 +879,11 @@ async function runCoreDoctor(
                   } finally {
                     await fh.close();
                   }
+                  if (!isTampered) {
+                    await refreshRecordedSkillHash(config.libraryPath, skill.name, skill.dirPath, {
+                      onlyIfTracked: true,
+                    });
+                  }
                 };
               }
             }
@@ -886,6 +913,11 @@ async function runCoreDoctor(
                   throw new Error(`SKILL.md changed and is no longer safely auto-fixable: ${skill.skillMdPath}`);
                 }
                 await writeFileAtomic(skill.skillMdPath, repaired);
+                if (!isTampered) {
+                  await refreshRecordedSkillHash(config.libraryPath, skill.name, skill.dirPath, {
+                    onlyIfTracked: true,
+                  });
+                }
               };
             }
           }

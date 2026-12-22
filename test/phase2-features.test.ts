@@ -844,6 +844,19 @@ describe("Phase 2 features: find, try, pinning/lockfile, evals, extract, AGENTS/
         );
       logs.length = 0;
       await runFindCommand("test", { json: true, fetchImpl: maliciousFetch });
+      const findFilteredJson = JSON.parse(logs.join("\n"));
+      expect(findFilteredJson.hiddenUntrustedCount).toBe(1);
+      expect(findFilteredJson.results).toHaveLength(1);
+      expect(findFilteredJson.results[0].installCommand).toBe(
+        "skillctl install org/repo --skill ok-skill",
+      );
+
+      logs.length = 0;
+      await runFindCommand("test", {
+        json: true,
+        includeUntrusted: true,
+        fetchImpl: maliciousFetch,
+      });
       const findJson = JSON.parse(logs.join("\n"));
       expect(findJson.results[0].isGitHubRepo).toBe(false);
       expect(findJson.results[0].installCommand).toBeNull();

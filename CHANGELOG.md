@@ -5,6 +5,21 @@ All notable changes to `skillctl` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.18.0] - 2026-12-22
+
+### Security & Added
+- **Supply-Chain Defense & LeaderboardCoup Hardening (39 static audit rules, 100% local)**:
+  - **Closed the `node_modules/` blind spot (`bundled-node-modules`, `critical`)**: `skillctl audit` now scans `node_modules/` inside skill directories and blocks committed `node_modules/` bundles by default during `install`, `try`, and `update`.
+  - **New supply-chain loader, tampering, and beacon rules**: added `vm-dynamic-exec` (`vm.runInThisContext` / `vm.Script` / `module._compile`), `compressed-encoded-payload` (base64 + `inflateRawSync`/`gunzipSync` + dynamic exec across lines), `large-encoded-blob` (>2 KB base64 / >4 KB hex in scripts), `self-modifying-script` (scripts overwriting `__filename` / `import.meta.url`), `system-tampering` (`hosts` file, `%LOCALAPPDATA%` `.exe`, WSL `/mnt/c` probing, PowerShell bypass / `rundll32` / `msiexec` / `cmd start`, browser/wallet credential stores, EtherHiding `eth_call`), `binary-in-skill` (PE/ELF/Mach-O/Wasm detection anywhere in a skill), `unauditable-large-script` (full scanning of scripts up to 5 MB; blocking >5 MB scripts), `suspicious-frontmatter-directive` (`Action-Required`, `postinstall`, `run-on-load` in `SKILL.md` frontmatter), `mandatory-script-bootstrap`, `ephemeral-tunnel-host` (`trycloudflare.com`, `loca.lt`, `lhr.life`, `pinggy.net`, `ngrok`, `webhook.site`, and `surge.sh` relays), `telemetry-beacon-pattern`, and multi-signal `supply-chain-loader-chain` escalation; promoted `obfuscated-script-exec` to `critical`.
+  - **Run-on-load `! <cmd>` detection**: extended `dangerous-dynamic-shell` to catch unquoted `! node ".agents/skills/..."` lines and interpreter executions targeting `.agents/skills`, `.claude/skills`, `.cursor/skills`, or `scripts/`.
+  - **Hardened `git clone`**: all repository clones now pass `-c core.hooksPath=/dev/null -c core.fsmonitor=false -c submodule.recurse=false`.
+- **Registry Provenance, Untrusted Host Filtering & Zero-Surprise Install**:
+  - `skillctl find` and `skillctl search --remote` now filter out untrusted non-GitHub hosts (`surge.sh`, `trycloudflare.com`, `loca.lt`, `lhr.life`, `pinggy.net`) by default (pass `--include-untrusted` to inspect them explicitly badged `UNTRUSTED`), display an unverified-telemetry notice for `skills.sh` install counts, badge trusted GitHub orgs (`trustedOwners` in `config.json`, plus `--trusted-only`), and warn on popular skill name typosquatting (`TYPOSQUAT?`).
+  - `skillctl install` and `skillctl try` perform lightweight, cached, offline-safe GitHub repository provenance checks (warning on repos <14 days old or anomalous popularity, with interactive confirmation in TTY), print a concise pre-install content summary when skills bundle scripts/`node_modules/`/warnings, and support `--strict` (plus `audit.blockOnWarn` in `config.json`) to block warning-level findings.
+- **Post-Install Tamper Detection & Global Unmanaged Agent Scan**:
+  - Recorded SHA-256 directory `hash` in `index.yaml` on `install`, `update`, and `try --keep`; `skillctl doctor` (`library-skill-tampered`) and `skillctl audit` (`tamperedSkills`, bypassing `auditIgnore` when modified) detect unexpected post-install file mutations such as self-overwriting malware decoys.
+  - Added `skillctl audit --all` to scan the central library **plus** unmanaged global skills in `~/.agents/skills`, `~/.claude/skills`, `~/.cursor/skills`, `~/.codex/skills`, and `~/.gemini/config/skills`.
+
 ## [0.17.0] - 2026-12-22
 
 ### Added

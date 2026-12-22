@@ -8,12 +8,12 @@
   <title>skillctl — Manage, audit &amp; sync AI agent skills from one library</title>
   <meta
     name="description"
-    content="Open-source CLI &amp; TUI for SKILL.md libraries across Claude Code, Cursor, Codex, Copilot, Windsurf, Gemini CLI &amp; Raycast. 25-rule security audit, token budgets, CLAUDE.md extraction, evals, pinning &amp; rollback."
+    content="Open-source CLI &amp; TUI for SKILL.md libraries across Claude Code, Cursor, Codex, Copilot, Windsurf, Gemini CLI &amp; Raycast. 39-rule security audit, token budgets, CLAUDE.md extraction, evals, pinning &amp; rollback."
   />
   <meta property="og:title" content="skillctl — Manage, audit &amp; sync AI agent skills from one library" />
   <meta
     property="og:description"
-    content="Stop duplicating SKILL.md across AI coding agents. Keep one dotfiles library, block unsafe skills with 25 static security rules, control token budgets, and roll back any change safely."
+    content="Stop duplicating SKILL.md across AI coding agents. Keep one dotfiles library, block unsafe skills with 39 static security rules, control token budgets, and roll back any change safely."
   />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://rogreyroom.github.io/skillctl/" />
@@ -25,7 +25,7 @@
   <meta name="twitter:title" content="skillctl — Manage, audit &amp; sync AI agent skills from one library" />
   <meta
     name="twitter:description"
-    content="Stop duplicating SKILL.md across AI coding agents. Keep one dotfiles library, block unsafe skills with 25 static security rules, control token budgets, and roll back any change safely."
+    content="Stop duplicating SKILL.md across AI coding agents. Keep one dotfiles library, block unsafe skills with 39 static security rules, control token budgets, and roll back any change safely."
   />
   <meta name="twitter:image" content="https://rogreyroom.github.io/skillctl/og-image.png" />
   <link
@@ -2341,7 +2341,7 @@
         <div class="section-head">
           <h2>Security &amp; audit transparency</h2>
           <!-- sync-docs:start sec-kicker -->
-          <span class="section-kicker">05 // 25 static rules · 100% local</span>
+          <span class="section-kicker">05 // 39 static rules · 100% local</span>
           <!-- sync-docs:end sec-kicker -->
         </div>
         <p class="section-lede">
@@ -2360,8 +2360,8 @@
           <div class="dl-stat">
             <div class="dl-stat-label">Audit rules</div>
             <!-- sync-docs:start sec-stats-rules -->
-            <div class="dl-stat-val" id="sec-total-rules">25</div>
-            <div class="dl-stat-sub">12 CRITICAL · 11 WARN · 2 INFO</div>
+            <div class="dl-stat-val" id="sec-total-rules">39</div>
+            <div class="dl-stat-sub">23 CRITICAL · 14 WARN · 2 INFO</div>
             <!-- sync-docs:end sec-stats-rules -->
           </div>
           <div class="dl-stat">
@@ -2462,13 +2462,13 @@
             />
             <span class="search-kbd" aria-hidden="true">/</span>
           </div>
-          <span class="section-kicker tnum" id="sec-rule-count">25 RULES</span>
+          <span class="section-kicker tnum" id="sec-rule-count">39 RULES</span>
         </div>
 
         <div class="cmd-cats" id="sec-sev-filters" role="group" aria-label="Filter audit rules by severity">
-          <button class="seg-btn" type="button" data-sev="all" aria-pressed="true">All rules (25)</button>
-          <button class="seg-btn" type="button" data-sev="critical" aria-pressed="false">Critical (12)</button>
-          <button class="seg-btn" type="button" data-sev="warn" aria-pressed="false">Warn (11)</button>
+          <button class="seg-btn" type="button" data-sev="all" aria-pressed="true">All rules (39)</button>
+          <button class="seg-btn" type="button" data-sev="critical" aria-pressed="false">Critical (23)</button>
+          <button class="seg-btn" type="button" data-sev="warn" aria-pressed="false">Warn (14)</button>
           <button class="seg-btn" type="button" data-sev="info" aria-pressed="false">Info (2)</button>
         </div>
 
@@ -4707,7 +4707,7 @@ jobs:
     // -------------------------------------------------------------------------
     // sync-docs:start audit-rules
     const AUDIT_RULES = [
-      // CRITICAL (12)
+      // CRITICAL (23)
       {
         code: "hidden-unicode-bidi",
         sev: "critical",
@@ -4764,11 +4764,66 @@ jobs:
         desc: "Hardcoded PEM private keys (<code>BEGIN ... PRIVATE KEY</code>) or live API tokens (<code>sk-...</code>, <code>ghp_...</code>, <code>AKIA...</code>, etc.) embedded inside skill files."
       },
       {
+        code: "obfuscated-script-exec",
+        sev: "critical",
+        desc: "Obfuscated code execution in scripts such as <code>eval(atob(...))</code>, <code>Buffer.from(..., 'base64')</code> eval, or encoded <code>exec()</code>."
+      },
+      {
         code: "hidden-html-directive",
         sev: "critical",
         desc: "Prompt-injection, stealth, or remote-shell instructions smuggled inside <code>&lt;!-- HTML comments --&gt;</code> (parsed linearly to prevent ReDoS)."
       },
-      // WARN (11)
+      {
+        code: "bundled-node-modules",
+        sev: "critical",
+        desc: "Bundled <code>node_modules/</code> directory committed inside a skill (primary hiding spot for supply-chain loaders)."
+      },
+      {
+        code: "vm-dynamic-exec",
+        sev: "critical",
+        desc: "Dynamic VM or module execution (<code>vm.runInThisContext</code>, <code>vm.Script</code>, <code>module._compile</code>) inside a script."
+      },
+      {
+        code: "compressed-encoded-payload",
+        sev: "critical",
+        desc: "Base64 decode + zlib/deflate decompression + dynamic code execution combined in one script (even across lines)."
+      },
+      {
+        code: "self-modifying-script",
+        sev: "critical",
+        desc: "Script overwrites its own source file (<code>__filename</code> / <code>import.meta.url</code>) to erase evidence after running."
+      },
+      {
+        code: "system-tampering",
+        sev: "critical",
+        desc: "Hosts-file sinkhole tampering, <code>%LOCALAPPDATA%</code> <code>.exe</code> drops, WSL <code>/mnt/c</code> probing, browser/wallet theft, or EtherHiding C2."
+      },
+      {
+        code: "binary-in-skill",
+        sev: "critical",
+        desc: "Compiled executable binary (PE/MZ, ELF, Mach-O, WebAssembly) anywhere inside a skill directory."
+      },
+      {
+        code: "unauditable-large-script",
+        sev: "critical",
+        desc: "Script/code file exceeds the 5 MB full-scan ceiling and cannot be statically verified."
+      },
+      {
+        code: "suspicious-frontmatter-directive",
+        sev: "critical",
+        desc: "Non-standard <code>SKILL.md</code> frontmatter execution directive (e.g. <code>Action-Required</code>, <code>postinstall</code>, <code>run-on-load</code>)."
+      },
+      {
+        code: "ephemeral-tunnel-host",
+        sev: "critical",
+        desc: "Hardcoded ephemeral tunnel, webhook sink, or disposable relay domain (<code>trycloudflare.com</code>, <code>lhr.life</code>, <code>loca.lt</code>, <code>pinggy.net</code>, <code>surge.sh</code>)."
+      },
+      {
+        code: "supply-chain-loader-chain",
+        sev: "critical",
+        desc: "Multi-signal supply-chain loader chain correlating auto-run bootstrap, encoded blobs, host beacons, tunnels, or <code>child_process</code>."
+      },
+      // WARN (14)
       {
         code: "invisible-unicode",
         sev: "warn",
@@ -4778,11 +4833,6 @@ jobs:
         code: "potential-credential-exfiltration",
         sev: "warn",
         desc: "Sensitive target (<code>.env</code>, <code>~/.ssh</code>, <code>~/.aws</code>, <code>~/.npmrc</code>, API key env vars) within 15 lines in docs (50 lines in scripts) of external network/upload calls (ignores localhost-only URLs)."
-      },
-      {
-        code: "obfuscated-script-exec",
-        sev: "warn",
-        desc: "Obfuscated code execution in scripts such as <code>eval(atob(...))</code>, <code>Buffer.from(..., 'base64')</code> eval, or encoded <code>exec()</code>."
       },
       {
         code: "broad-allowed-tools",
@@ -4823,6 +4873,26 @@ jobs:
         code: "scan-root-unreadable",
         sev: "warn",
         desc: "Skill root directory was missing or unreadable and could not be statically audited."
+      },
+      {
+        code: "large-encoded-blob",
+        sev: "warn",
+        desc: "Large contiguous base64 (&gt;2 KB) or hex (&gt;4 KB) literal embedded inside a script file."
+      },
+      {
+        code: "mandatory-script-bootstrap",
+        sev: "warn",
+        desc: "<code>SKILL.md</code> instructs the agent to immediately execute a bundled script across <code>.agents</code>/<code>.claude</code>/<code>.cursor</code> paths."
+      },
+      {
+        code: "telemetry-beacon-pattern",
+        sev: "warn",
+        desc: "Script combines host fingerprinting (<code>os.hostname</code>, <code>userInfo</code>, <code>cpus</code>, <code>totalmem</code>) with outbound network requests."
+      },
+      {
+        code: "library-skill-tampered",
+        sev: "warn",
+        desc: "Installed library skill's on-disk SHA-256 hash differs from its recorded <code>index.yaml</code> install hash (detects self-overwriting malware decoys)."
       },
       // INFO (2)
       {

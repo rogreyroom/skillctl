@@ -12,6 +12,13 @@ import {
   type BlockedAuditReason,
 } from "../audit.js";
 import {
+  checkGitHubRepoProvenance,
+  checkSkillTyposquatting,
+  extractGitHubOwnerRepo,
+  inspectSkillContentsSummary,
+  type RepoProvenance,
+} from "../provenance.js";
+import {
   findSimilarLibrarySkills,
   type SimilarSkillMatch,
 } from "../collisions.js";
@@ -34,6 +41,7 @@ import {
   parseGitSource,
   parseNpmInstallSource,
   resolveLocalSkillSource,
+  SAFE_GIT_CLONE_PREFIX,
 } from "../install/sources.js";
 import {
   computeDirHash,
@@ -125,14 +133,16 @@ export interface InstallOptions {
   private?: boolean;
   token?: string;
   allowUnsafe?: boolean;
+  strict?: boolean;
   saveIgnore?: boolean;
   project?: boolean;
   global?: boolean;
   yes?: boolean;
   dir?: string;
   json?: boolean;
-  // Injectable hook for tests
+  // Injectable hooks for tests
   npmInstallerRunner?: NpmInstallerRunner;
+  fetchImpl?: typeof fetch;
 }
 
 export async function runInstallCommand(
@@ -249,6 +259,8 @@ export async function runInstallCommand(
   let npmPkgSpec: string | null = null;
   let parsedSkillHint: string | undefined;
   let parsedCanonicalSource: string | undefined;
+  let repoProvenance: RepoProvenance | null = null;
+  const effectiveStrictAudit = Boolean(options.strict || config.audit?.blockOnWarn);
 
   try {
     const localResolved = await resolveLocalSkillSource(source);
@@ -269,8 +281,8 @@ export async function runInstallCommand(
           ),
         );
       }
-      await execFileAsync("git", ["clone", "--", searchRoot, tempDir]);
-      await execFileAsync("git", ["checkout", "--quiet", "--detach", pinRef], {
+      await execFileAsync("git", [...SAFE_GIT_CLONE_PREFIX, "clone", "--", searchRoot, tempDir]);
+      await execFileAsync("git", [...SAFE_GIT_CLONE_PREFIX, "checkout", "--quiet", "--detach", pinRef], {
         cwd: tempDir,
       });
       repoRootForGit = tempDir;
@@ -321,6 +333,34 @@ export async function runInstallCommand(
         }
         parsedSkillHint = parsed.skillHint;
         parsedCanonicalSource = parsed.canonicalSource;
+
+        // Lightweight GitHub provenance check (age, stars, trusted owner; skipped offline, non-fatal on API error)
+        const ghTarget = parsed.canonicalSource ?? parsed.repoUrl;
+        repoProvenance = await checkGitHubRepoProvenance(ghTarget, {
+          trustedOwners: config.trustedOwners,
+          fetchImpl: options.fetchImpl,
+        });
+        if (repoProvenance && repoProvenance.warnings.length > 0 && !options.json) {
+          for (const w of repoProvenance.warnings) {
+            console.warn(`${badge("PROVENANCE", "yellow")} ${pc.yellow(sanitizeTerminalText(w))}`);
+          }
+          if (
+            !isPreviewOnly &&
+            (repoProvenance.isNewRepo || repoProvenance.hasPopularityAnomaly) &&
+            !options.yes &&
+            isInteractiveTty()
+          ) {
+            const proceed = await p.confirm({
+              message: `Continue installing from "${sanitizeTerminalText(repoProvenance.ownerRepo)}" despite provenance warning(s)?`,
+              initialValue: false,
+            });
+            if (p.isCancel(proceed) || !proceed) {
+              p.cancel("Install cancelled.");
+              return;
+            }
+          }
+        }
+
         const safeRepoUrl = redactUrlCredentials(parsed.repoUrl);
         if (
           /^http:\/\/(?!localhost\b|127\.0\.0\.1\b|\[::1\])/i.test(safeRepoUrl) &&
@@ -344,13 +384,13 @@ export async function runInstallCommand(
         }
         if (pinRef) {
           // Omit --branch when --pin is set so pinning to a tag/commit on another branch still works
-          const cloneArgs = ["clone", "--", parsed.repoUrl, tempDir];
+          const cloneArgs = [...SAFE_GIT_CLONE_PREFIX, "clone", "--", parsed.repoUrl, tempDir];
           await execFileAsync("git", cloneArgs);
-          await execFileAsync("git", ["checkout", "--quiet", "--detach", pinRef], {
+          await execFileAsync("git", [...SAFE_GIT_CLONE_PREFIX, "checkout", "--quiet", "--detach", pinRef], {
             cwd: tempDir,
           });
         } else {
-          const cloneArgs = ["clone", "--depth", "1"];
+          const cloneArgs = [...SAFE_GIT_CLONE_PREFIX, "clone", "--depth", "1"];
           if (parsed.branch) {
             cloneArgs.push("--branch", parsed.branch);
           }
@@ -538,6 +578,7 @@ export async function runInstallCommand(
                 skippedPrivateShadow: [],
                 blocked: [],
                 auditWarnings: [],
+                typosquatWarnings: [],
                 frontmatterWarnings: [],
                 notFound,
               },
@@ -688,13 +729,19 @@ export async function runInstallCommand(
     }
 
     const installed: string[] = [];
+    const installedHashes = new Map<string, string>();
     const skipped: string[] = [];
     const skippedPrivateShadow: string[] = [];
     const blocked: Array<{ name: string; reasons: BlockedAuditReason[] }> = [];
     const auditWarnings: Array<{ name: string; count: number }> = [];
+    const typosquatWarnings: string[] = [];
     const frontmatterHints: string[] = [];
     const overriddenAuditCodes = new Map<string, string[]>();
     const preIndex = await loadLibraryIndex(config.libraryPath);
+    const sourceGhOwner =
+      repoProvenance?.owner ??
+      extractGitHubOwnerRepo(parsedCanonicalSource ?? source)?.owner ??
+      null;
 
     // Snapshot existing library skills before copying so we can warn about similar-skill overlaps
     const preInstallLibrarySkills = await listLibrarySkills(
@@ -732,27 +779,74 @@ export async function runInstallCommand(
       // Never apply pre-existing index.yaml auditIgnore on fresh/arbitrary installs,
       // so an untrusted source cannot bypass security checks by reusing an allowlisted name.
       const audit = await auditSkillDir(item.dir, skillName);
-      if (audit.criticalCount > 0 && !options.allowUnsafe) {
+      const auditFailed =
+        audit.criticalCount > 0 || (effectiveStrictAudit && audit.warnCount > 0);
+      if (auditFailed && !options.allowUnsafe) {
+        const reasons = effectiveStrictAudit
+          ? audit.findings
+              .filter((f) => f.severity === "critical" || f.severity === "warn")
+              .map((f) => ({
+                summary: `[${f.code}] ${f.file}${f.line ? `:${f.line}` : ""}: ${f.message}`,
+                ...(f.snippet ? { snippet: f.snippet } : {}),
+              }))
+          : extractBlockedReasons(audit);
         blocked.push({
           name: skillName,
-          reasons: extractBlockedReasons(audit),
+          reasons,
         });
         continue;
       }
-      if (audit.criticalCount > 0 && options.allowUnsafe) {
-        const critCodes = [
+      if (auditFailed && options.allowUnsafe) {
+        const overriddenCodes = [
           ...new Set(
             audit.findings
-              .filter((f) => f.severity === "critical" && isValidAuditRuleCode(f.code))
+              .filter(
+                (f) =>
+                  (f.severity === "critical" ||
+                    (effectiveStrictAudit && f.severity === "warn")) &&
+                  isValidAuditRuleCode(f.code),
+              )
               .map((f) => f.code),
           ),
         ].sort();
-        if (critCodes.length > 0) {
-          overriddenAuditCodes.set(skillName, critCodes);
+        if (overriddenCodes.length > 0) {
+          overriddenAuditCodes.set(skillName, overriddenCodes);
         }
       }
       if (audit.warnCount > 0) {
         auditWarnings.push({ name: skillName, count: audit.warnCount });
+      }
+
+      if (!options.bundled && sourceGhOwner) {
+        const typoWarn = checkSkillTyposquatting(
+          skillName,
+          sourceGhOwner,
+          config.trustedOwners,
+        );
+        if (typoWarn) {
+          typosquatWarnings.push(typoWarn);
+        }
+      }
+
+      // Zero-Surprise Install summary when a skill bundles scripts, node_modules, or warnings
+      if (!options.json && !options.bundled) {
+        const summary = await inspectSkillContentsSummary(item.dir);
+        if (summary.scriptFiles.length > 0 || summary.hasNodeModules || audit.warnCount > 0) {
+          const kb = Math.max(1, Math.round(summary.totalBytes / 1024));
+          const parts = [
+            `${summary.totalFiles} file(s)`,
+            `${kb} KB`,
+            ...(summary.scriptFiles.length > 0
+              ? [`${summary.scriptFiles.length} script(s): ${summary.scriptFiles.slice(0, 4).map(sanitizeTerminalText).join(", ")}${summary.scriptFiles.length > 4 ? ", ..." : ""}`]
+              : []),
+            ...(summary.hasNodeModules
+              ? [pc.red(`node_modules/ (${summary.nodeModulesFiles} file(s))`)]
+              : []),
+          ];
+          console.log(
+            `  ${pc.dim("Inspect:")} ${pc.bold(sanitizeTerminalText(skillName))} ${pc.dim(`(${parts.join(" · ")})`)}`,
+          );
+        }
       }
 
       const expectedHash = options.expectedHashes?.[skillName];
@@ -804,7 +898,8 @@ export async function runInstallCommand(
         });
       }
 
-      await copySkillDir(item.dir, destDir);
+      const installedHash = await copySkillDir(item.dir, destDir);
+      installedHashes.set(skillName, installedHash);
       if (existingPrivDirToRemove) {
         await fs.rm(existingPrivDirToRemove, { recursive: true, force: true });
       }
@@ -926,11 +1021,13 @@ export async function runInstallCommand(
         if (extraIgnores) {
           savedIgnoreRulesCount += extraIgnores.length;
         }
+        const skillHash = installedHashes.get(skillName);
         const nextEntry = {
           ...(index.skills[skillName] ?? {}),
           source: recordedSource,
           ...(isPrivateInstall ? { private: true } : {}),
           ...(headSha ? { commit: headSha } : {}),
+          ...(skillHash ? { hash: skillHash } : {}),
           ...(pinRef && options.recordPin !== false
             ? { pinned: true, ref: pinRef }
             : {}),
@@ -976,6 +1073,8 @@ export async function runInstallCommand(
               findings: b.reasons,
             })),
             auditWarnings,
+            typosquatWarnings,
+            ...(repoProvenance ? { provenance: repoProvenance } : {}),
             frontmatterWarnings: frontmatterHints.sort(),
             similarWarnings,
             notFound,
@@ -1040,6 +1139,11 @@ export async function runInstallCommand(
           `Registered ${allowedSelected.length} skill(s) under group @${groupName} in index.yaml.`,
         ),
       );
+    }
+    if (typosquatWarnings.length > 0) {
+      for (const tw of typosquatWarnings) {
+        console.warn(`${badge("TYPOSQUAT?", "red")} ${pc.yellow(sanitizeTerminalText(tw))}`);
+      }
     }
     if (auditWarnings.length > 0) {
       console.log(

@@ -6,6 +6,10 @@ export interface ExtraTargetsConfig {
   project?: string[];
 }
 
+export interface AuditPolicyConfig {
+  blockOnWarn?: boolean;
+}
+
 export interface AppConfig {
   libraryPath: string;
   privateLibraryPath?: string;
@@ -14,6 +18,8 @@ export interface AppConfig {
     antigravity: boolean;
   };
   extraTargets?: ExtraTargetsConfig;
+  trustedOwners?: string[];
+  audit?: AuditPolicyConfig;
   raycast: {
     activeProject?: string;
     pinned: string[];
@@ -33,6 +39,7 @@ export interface SkillIndexEntry {
   source?: string;
   private?: boolean;
   commit?: string;
+  hash?: string;
   ref?: string;
   pinned?: boolean;
   updatedAt?: string;

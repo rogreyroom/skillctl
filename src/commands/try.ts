@@ -12,6 +12,13 @@ import {
   type BlockedAuditReason,
 } from "../audit.js";
 import {
+  checkGitHubRepoProvenance,
+  checkSkillTyposquatting,
+  extractGitHubOwnerRepo,
+  inspectSkillContentsSummary,
+  type RepoProvenance,
+} from "../provenance.js";
+import {
   loadConfig,
   loadMergedProjectManifest,
   removeManifestIfEmpty,
@@ -23,6 +30,7 @@ import {
   estimateTokens,
   importSkillDirToLibrary,
   inspectSkillDir,
+  computeDirHash,
   loadLibraryIndex,
   saveLibraryIndex,
 } from "../library.js";
@@ -61,6 +69,7 @@ import {
   formatInvalidSourceHint,
   parseGitSource,
   resolveLocalSkillSource,
+  SAFE_GIT_CLONE_PREFIX,
 } from "../install/sources.js";
 
 const execFileAsync = promisify(execFile);
@@ -75,9 +84,11 @@ export interface TryCommandOptions {
   project?: boolean;
   overwrite?: boolean;
   allowUnsafe?: boolean;
+  strict?: boolean;
   saveIgnore?: boolean;
   dir?: string;
   json?: boolean;
+  fetchImpl?: typeof fetch;
 }
 
 export async function runTryCommand(
@@ -114,6 +125,7 @@ export async function runTryCommand(
     return;
   }
   const config = await loadConfig();
+  const effectiveStrictAudit = Boolean(options.strict || config.audit?.blockOnWarn);
   const projectTempDir = getProjectTempSkillsDir(projectDir);
   const existing = await loadMergedProjectManifest(projectDir);
 
@@ -293,11 +305,21 @@ export async function runTryCommand(
         return;
       }
       const audit = await auditSkillDir(tempSkillDir, keepName);
-      if (audit.criticalCount > 0 && !options.allowUnsafe) {
+      const keepAuditFailed =
+        audit.criticalCount > 0 || (effectiveStrictAudit && audit.warnCount > 0);
+      if (keepAuditFailed && !options.allowUnsafe) {
         console.error(
           `${badge("BLOCKED", "red")} ${pc.red(`Security audit blocked saving "${sanitizeTerminalText(keepName)}" to your central library:`)}`,
         );
-        for (const r of extractBlockedReasons(audit)) {
+        const reasons = effectiveStrictAudit
+          ? audit.findings
+              .filter((f) => f.severity === "critical" || f.severity === "warn")
+              .map((f) => ({
+                summary: `[${f.code}] ${f.file}${f.line ? `:${f.line}` : ""}: ${f.message}`,
+                ...(f.snippet ? { snippet: f.snippet } : {}),
+              }))
+          : extractBlockedReasons(audit);
+        for (const r of reasons) {
           console.error(`  ${pc.red("•")} ${sanitizeTerminalText(r.summary)}`);
           if (r.snippet) {
             console.error(`    ${pc.dim(sanitizeTerminalText(r.snippet))}`);
@@ -309,11 +331,16 @@ export async function runTryCommand(
         process.exitCode = 1;
         return;
       }
-      if (audit.criticalCount > 0 && options.allowUnsafe) {
+      if (keepAuditFailed && options.allowUnsafe) {
         overriddenCritCodes = [
           ...new Set(
             audit.findings
-              .filter((f) => f.severity === "critical" && isValidAuditRuleCode(f.code))
+              .filter(
+                (f) =>
+                  (f.severity === "critical" ||
+                    (effectiveStrictAudit && f.severity === "warn")) &&
+                  isValidAuditRuleCode(f.code),
+              )
               .map((f) => f.code),
           ),
         ].sort();
@@ -386,8 +413,10 @@ export async function runTryCommand(
     }
 
     await ensureLibraryScaffold(config.libraryPath);
+    let keptHash: string | undefined;
     if (hasTempDir) {
-      await importSkillDirToLibrary(tempSkillDir, config.libraryPath, keepName);
+      const destLib = await importSkillDirToLibrary(tempSkillDir, config.libraryPath, keepName);
+      keptHash = await computeDirHash(destLib);
       await fs.rm(tempSkillDir, { recursive: true, force: true });
     }
 
@@ -399,10 +428,11 @@ export async function runTryCommand(
         ? [...new Set([...(prevEntry.auditIgnore ?? []), ...overriddenCritCodes])].sort()
         : prevEntry.auditIgnore;
 
-    if (entry.source || (shouldSaveIgnore && overriddenCritCodes.length > 0)) {
+    if (entry.source || keptHash || (shouldSaveIgnore && overriddenCritCodes.length > 0)) {
       index.skills[keepName] = {
         ...prevEntry,
         ...(entry.source ? { source: entry.source } : {}),
+        ...(keptHash ? { hash: keptHash } : {}),
         updatedAt: new Date().toISOString(),
         ...(mergedAuditIgnore && mergedAuditIgnore.length > 0
           ? { auditIgnore: mergedAuditIgnore }
@@ -509,6 +539,7 @@ export async function runTryCommand(
   let isLocal = false;
   let parsedSkillHint: string | undefined;
   let parsedCanonicalSource: string | undefined;
+  let repoProvenance: RepoProvenance | null = null;
 
   try {
     const localResolved = await resolveLocalSkillSource(source);
@@ -528,6 +559,29 @@ export async function runTryCommand(
       }
       parsedSkillHint = parsed.skillHint;
       parsedCanonicalSource = parsed.canonicalSource;
+      const ghTarget = parsed.canonicalSource ?? parsed.repoUrl;
+      repoProvenance = await checkGitHubRepoProvenance(ghTarget, {
+        trustedOwners: config.trustedOwners,
+        fetchImpl: options.fetchImpl,
+      });
+      if (repoProvenance && repoProvenance.warnings.length > 0 && !options.json) {
+        for (const w of repoProvenance.warnings) {
+          console.warn(`${badge("PROVENANCE", "yellow")} ${pc.yellow(sanitizeTerminalText(w))}`);
+        }
+        if (
+          (repoProvenance.isNewRepo || repoProvenance.hasPopularityAnomaly) &&
+          isInteractiveTty()
+        ) {
+          const proceed = await p.confirm({
+            message: `Continue trying skill(s) from "${sanitizeTerminalText(repoProvenance.ownerRepo)}" despite provenance warning(s)?`,
+            initialValue: false,
+          });
+          if (p.isCancel(proceed) || !proceed) {
+            p.cancel("Cancelled.");
+            return;
+          }
+        }
+      }
       cloneTempDir = await fs.mkdtemp(path.join(os.tmpdir(), "skillctl-try-"));
       if (!options.json) {
         console.log(
@@ -536,7 +590,7 @@ export async function runTryCommand(
           ),
         );
       }
-      const cloneArgs = ["clone", "--depth", "1"];
+      const cloneArgs = [...SAFE_GIT_CLONE_PREFIX, "clone", "--depth", "1"];
       if (parsed.branch) {
         cloneArgs.push("--branch", parsed.branch);
       }
@@ -641,20 +695,64 @@ export async function runTryCommand(
 
     const tried: string[] = [];
     const blocked: Array<{ name: string; reasons: BlockedAuditReason[] }> = [];
+    const typosquatWarnings: string[] = [];
     await fs.mkdir(projectTempDir, { recursive: true });
     const recordedSource = isLocal
       ? searchRoot
       : redactUrlCredentials(parsedCanonicalSource ?? source);
+    const sourceGhOwner =
+      repoProvenance?.owner ??
+      extractGitHubOwnerRepo(parsedCanonicalSource ?? source)?.owner ??
+      null;
     const createdAt = new Date().toISOString();
 
     for (const item of selected) {
       const audit = await auditSkillDir(item.dir, item.name);
-      if (audit.criticalCount > 0 && !options.allowUnsafe) {
+      const tryAuditFailed =
+        audit.criticalCount > 0 || (effectiveStrictAudit && audit.warnCount > 0);
+      if (tryAuditFailed && !options.allowUnsafe) {
+        const reasons = effectiveStrictAudit
+          ? audit.findings
+              .filter((f) => f.severity === "critical" || f.severity === "warn")
+              .map((f) => ({
+                summary: `[${f.code}] ${f.file}${f.line ? `:${f.line}` : ""}: ${f.message}`,
+                ...(f.snippet ? { snippet: f.snippet } : {}),
+              }))
+          : extractBlockedReasons(audit);
         blocked.push({
           name: item.name,
-          reasons: extractBlockedReasons(audit),
+          reasons,
         });
         continue;
+      }
+
+      if (sourceGhOwner) {
+        const tw = checkSkillTyposquatting(
+          item.name,
+          sourceGhOwner,
+          config.trustedOwners,
+        );
+        if (tw) typosquatWarnings.push(tw);
+      }
+
+      if (!options.json) {
+        const summary = await inspectSkillContentsSummary(item.dir);
+        if (summary.scriptFiles.length > 0 || summary.hasNodeModules || audit.warnCount > 0) {
+          const kb = Math.max(1, Math.round(summary.totalBytes / 1024));
+          const parts = [
+            `${summary.totalFiles} file(s)`,
+            `${kb} KB`,
+            ...(summary.scriptFiles.length > 0
+              ? [`${summary.scriptFiles.length} script(s): ${summary.scriptFiles.slice(0, 4).map(sanitizeTerminalText).join(", ")}${summary.scriptFiles.length > 4 ? ", ..." : ""}`]
+              : []),
+            ...(summary.hasNodeModules
+              ? [pc.red(`node_modules/ (${summary.nodeModulesFiles} file(s))`)]
+              : []),
+          ];
+          console.log(
+            `  ${pc.dim("Inspect:")} ${pc.bold(sanitizeTerminalText(item.name))} ${pc.dim(`(${parts.join(" · ")})`)}`,
+          );
+        }
       }
 
       const destDir = resolveSafeChildPath(projectTempDir, item.name);
@@ -681,6 +779,8 @@ export async function runTryCommand(
             projectDir,
             source: recordedSource,
             tried: tried.sort(),
+            typosquatWarnings,
+            ...(repoProvenance ? { provenance: repoProvenance } : {}),
             blocked: blocked.map((b) => ({
               name: b.name,
               reasons: b.reasons.map((r) => r.summary),
@@ -695,6 +795,11 @@ export async function runTryCommand(
       return;
     }
 
+    if (typosquatWarnings.length > 0) {
+      for (const tw of typosquatWarnings) {
+        console.warn(`${badge("TYPOSQUAT?", "red")} ${pc.yellow(sanitizeTerminalText(tw))}`);
+      }
+    }
     if (tried.length > 0) {
       console.log(
         `${badge("temp", "yellow")} ${pc.green(`Linked ${tried.length} temporary skill(s) in ${sanitizeTerminalText(path.basename(projectDir))}: ${tried.sort().map(sanitizeTerminalText).join(", ")}`)}`,

@@ -8,6 +8,7 @@ import { auditSkillDir, extractBlockedReasons } from "../audit.js";
 import { createSkillBackup } from "../backups.js";
 import { loadConfig, loadMergedProjectManifest } from "../config.js";
 import {
+  computeDirHash,
   ensureLibraryScaffold,
   estimateTokens,
   isValidSkillName,
@@ -411,7 +412,13 @@ export async function runExtractCommand(
     }
     await fs.writeFile(skillMdPath, skillMdContent, "utf8");
 
-    index.skills[skillName] = { ...(index.skills[skillName] ?? {}) };
+    const prevEntry = index.skills[skillName] ?? {};
+    if (prevEntry.hash) {
+      const updatedHash = await computeDirHash(skillDir);
+      index.skills[skillName] = { ...prevEntry, hash: updatedHash };
+    } else {
+      index.skills[skillName] = { ...prevEntry };
+    }
     await saveLibraryIndex(config.libraryPath, index);
 
     if (options.replace) {

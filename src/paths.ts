@@ -288,6 +288,10 @@ export function getGlobalCursorSkillsDir(): string {
   return path.join(getHomeDir(), ".cursor", "skills");
 }
 
+export function getGlobalCodexSkillsDir(): string {
+  return path.join(getHomeDir(), ".codex", "skills");
+}
+
 export function getRaycastSkillsDir(): string {
   return path.join(getHomeDir(), ".config", "raycast", "skills");
 }

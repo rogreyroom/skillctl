@@ -70,8 +70,9 @@ skillctl doctor --json
 skillctl doctor --all --fix                  # audit & repair links, scripts, unquoted YAML colons, duplicates
 skillctl doctor --strict|--ci --no-allowlist [--offline] # CI mode: fail on warnings, bypass doctorIgnore in index.yaml
 
-# Local static security scan (25 rules, 100% offline; prints matched snippets on BLOCKED)
+# Local static security scan (39 rules, 100% offline; prints matched snippets on BLOCKED)
 skillctl audit --json
+skillctl audit --all                 # also scan unmanaged global skills in ~/.agents, ~/.claude, ~/.cursor, ~/.codex, ~/.gemini
 skillctl audit --project --ci [--format sarif]  # SARIF 2.1.0 output for GitHub Code Scanning
 skillctl audit --ignore              # interactively add exact rule codes to index.yaml auditIgnore
 skillctl audit <skill> --ignore <rule>
@@ -93,8 +94,8 @@ skillctl stats --json
 skillctl unused --json
 
 # Discover community skills & try temporarily without modifying dotfiles
-skillctl find <query> --limit 10 [--owner <org>] [--try|--install] [--offline] [--json]
-skillctl try <owner/repo|https://skills.sh/owner/repo/skill|path> [--skill <name>]
+skillctl find <query> --limit 10 [--owner <org>] [--trusted-only] [--include-untrusted] [--try|--install] [--offline] [--json]
+skillctl try <owner/repo|https://skills.sh/owner/repo/skill|path> [--skill <name>] [--strict]
 skillctl try --list [--json]
 skillctl try --keep <name> [--project|--global|--library] [--overwrite] [--allow-unsafe --save-ignore]
 skillctl try --clean
@@ -128,3 +129,4 @@ skillctl upgrade [--check] [--bundled|--no-bundled] [--global] [--manager <npm|p
 - Prefer `--json` (`status --json`, `list --json`, `doctor --json`, `audit --json`, `eval --json`) when inspecting state programmatically, and pass `--yes` / explicit arguments (`new`, `install`, `promote`) so commands never wait on interactive TTY prompts.
 - Never pass `--project` or run `skillctl add` with `$HOME` as the project directory (`~/.agents/skills` is global); use `skillctl global add` or `--global` instead.
 - Never pass `--allow-unsafe` blindly: inspect the printed `BLOCKED` line snippets first and confirm with the user.
+- Never automatically execute bundled scripts from newly installed or unfamiliar skills without explicit user confirmation, and prefer `skillctl find` / `skillctl try` + `skillctl audit` over `npx skills add`.

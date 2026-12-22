@@ -8,6 +8,7 @@ import {
   inspectSkillDir,
   listLibrarySkills,
   loadLibraryIndex,
+  refreshRecordedSkillHash,
 } from "../library.js";
 import { pathExists } from "../linker.js";
 import {
@@ -555,6 +556,9 @@ export async function runSplitCommand(
       throw err;
     }
     afterInfo = await inspectSkillDir(skillDir);
+    await refreshRecordedSkillHash(config.libraryPath, skillName, skillDir, {
+      onlyIfTracked: true,
+    });
   }
 
   const estimatedAfterLines = dryRun

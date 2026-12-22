@@ -13,6 +13,19 @@ import { sanitizeTerminalText } from "../ui.js";
 
 const execFileAsync = promisify(execFile);
 
+/**
+ * Defense-in-depth git config flags for cloning untrusted remote/local repositories:
+ * disables hooks, fsmonitor, and recursive submodules during clone.
+ */
+export const SAFE_GIT_CLONE_PREFIX = [
+  "-c",
+  process.platform === "win32" ? "core.hooksPath=NUL" : "core.hooksPath=/dev/null",
+  "-c",
+  "core.fsmonitor=false",
+  "-c",
+  "submodule.recurse=false",
+] as const;
+
 const DEFAULT_SKIP_DIRS = new Set([
   "deprecated",
   "in-progress",

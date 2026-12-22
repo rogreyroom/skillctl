@@ -13,6 +13,7 @@ import {
   listLibrarySkills,
   loadLibraryIndex,
   MAX_SKILL_NAME_LENGTH,
+  refreshRecordedSkillHash,
   saveLibraryIndex,
   VALIDATION_WARN_CODES,
 } from "../library.js";
@@ -424,6 +425,8 @@ export async function runSearchCommand(
     owner?: string;
     install?: boolean;
     try?: boolean;
+    includeUntrusted?: boolean;
+    trustedOnly?: boolean;
     offline?: boolean;
     dir?: string;
     json?: boolean;
@@ -435,6 +438,8 @@ export async function runSearchCommand(
       owner: options.owner,
       install: options.install,
       try: options.try,
+      includeUntrusted: options.includeUntrusted,
+      trustedOnly: options.trustedOnly,
       offline: options.offline,
       dir: options.dir,
       json: options.json,
@@ -806,6 +811,9 @@ export async function runEditCommand(skillName?: string): Promise<void> {
   }
 
   // Post-edit validation so Raycast never silently drops a broken edit
+  await refreshRecordedSkillHash(config.libraryPath, skill.name, skill.dirPath, {
+    onlyIfTracked: true,
+  });
   const updated = await inspectSkillDir(skill.dirPath);
   if (updated.issues.length === 0) {
     console.log(

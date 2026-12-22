@@ -877,7 +877,9 @@ export async function runRenameSkillCommand(
   if (Object.hasOwn(index.skills, oldName)) {
     const prevEntry = index.skills[oldName]!;
     delete index.skills[oldName];
-    index.skills[newName] = prevEntry;
+    index.skills[newName] = prevEntry.hash
+      ? { ...prevEntry, hash: newLibHash }
+      : prevEntry;
     indexDirty = true;
   } else if (Object.hasOwn(index.skills, newName)) {
     // Do not silently inherit unrelated starter metadata when old skill had none

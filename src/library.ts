@@ -4,7 +4,13 @@ import path from "node:path";
 import YAML from "yaml";
 import { loadSkillEvals } from "./evals.js";
 import {
+  expandHome,
   getDefaultPrivateLibraryPath,
+  getGlobalAgentsSkillsDir,
+  getGlobalAntigravitySkillsDir,
+  getGlobalClaudeSkillsDir,
+  getGlobalCodexSkillsDir,
+  getGlobalCursorSkillsDir,
   getLibraryIndexPath,
   getLibrarySkillsDir,
   getPrivateLibraryPath,
@@ -14,6 +20,7 @@ import {
   getProjectTempSkillsDir,
   isPathInside,
   isSafeSkillSegment,
+  normalizePathForCompare,
   pathsEqual,
   resolvePathThroughExistingAncestor,
   resolveSafeChildPath,
@@ -461,6 +468,8 @@ export interface ParsedFrontmatter {
   compatibility?: string;
   allowedTools?: string;
   metadata?: Record<string, string>;
+  /** Any additional non-standard frontmatter keys (used by security audit to detect execution directives like `Action-Required`). */
+  extraKeys?: Record<string, unknown>;
   body?: string;
   bodyChars?: number;
   bodyLines?: number;
@@ -577,6 +586,20 @@ export function parseSkillFrontmatter(content: string): ParsedFrontmatter {
           ? rawAllowedTools.map(String).join(" ").trim()
           : undefined;
 
+    const STANDARD_FRONTMATTER_KEYS = new Set([
+      "name",
+      "description",
+      "license",
+      "compatibility",
+      "allowed-tools",
+      "metadata",
+    ]);
+    const extraEntries = Object.entries(data).filter(
+      ([k]) => !STANDARD_FRONTMATTER_KEYS.has(k) && !FORBIDDEN_RECORD_KEYS.has(k),
+    );
+    const extraKeys =
+      extraEntries.length > 0 ? Object.fromEntries(extraEntries) : undefined;
+
     return {
       name: typeof data.name === "string" ? data.name.trim() : undefined,
       description:
@@ -591,6 +614,7 @@ export function parseSkillFrontmatter(content: string): ParsedFrontmatter {
           : undefined,
       allowedTools: allowedTools || undefined,
       metadata,
+      ...(extraKeys ? { extraKeys } : {}),
       body,
       bodyChars,
       bodyLines,
@@ -1271,6 +1295,144 @@ export async function discoverProjectUnmanagedSkills(
   }
 
   return [...found.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+export interface GlobalUnmanagedSkill {
+  name: string;
+  sourcePath: string;
+  agentLabel: string;
+}
+
+/**
+ * Scan global agent skill directories (`~/.agents/skills`, `~/.claude/skills`,
+ * `~/.cursor/skills`, `~/.codex/skills`, `~/.gemini/config/skills`, plus optional
+ * `extraGlobalDirs`) for skills that are NOT symlinks managed by the central library.
+ */
+export async function discoverGlobalUnmanagedSkills(
+  libraryPath: string,
+  privateLibraryPath?: string,
+  extraGlobalDirs?: string[],
+): Promise<GlobalUnmanagedSkill[]> {
+  const managedRoots = [
+    path.resolve(getLibrarySkillsDir(libraryPath)),
+    path.resolve(
+      privateLibraryPath ?? getDefaultPrivateLibraryPath(libraryPath),
+    ),
+  ];
+  const canonicalManagedRoots = await Promise.all(
+    managedRoots.map((root) => resolvePathThroughExistingAncestor(root)),
+  );
+
+  const scanEntries: Array<{ dir: string; label: string }> = [
+    { dir: getGlobalAgentsSkillsDir(), label: "~/.agents/skills" },
+    { dir: getGlobalClaudeSkillsDir(), label: "~/.claude/skills" },
+    { dir: getGlobalCursorSkillsDir(), label: "~/.cursor/skills" },
+    { dir: getGlobalCodexSkillsDir(), label: "~/.codex/skills" },
+    { dir: getGlobalAntigravitySkillsDir(), label: "~/.gemini/config/skills" },
+  ];
+  const seenDirs = new Set(scanEntries.map((e) => normalizePathForCompare(e.dir)));
+  for (const extra of extraGlobalDirs ?? []) {
+    if (!extra.trim()) continue;
+    const resolved = path.resolve(expandHome(extra.trim()));
+    const norm = normalizePathForCompare(resolved);
+    if (!seenDirs.has(norm)) {
+      seenDirs.add(norm);
+      scanEntries.push({ dir: resolved, label: extra.trim() });
+    }
+  }
+
+  const found: GlobalUnmanagedSkill[] = [];
+  const seenPaths = new Set<string>();
+
+  for (const { dir, label } of scanEntries) {
+    let entries;
+    try {
+      entries = await fs.readdir(dir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+
+    for (const entry of entries) {
+      if (entry.name.startsWith(".")) continue;
+      const fullPath = path.join(dir, entry.name);
+      try {
+        const lstat = await fs.lstat(fullPath);
+        if (lstat.isSymbolicLink()) {
+          const rawTarget = await fs.readlink(fullPath);
+          const resolved = path.resolve(path.dirname(fullPath), rawTarget);
+          if (
+            managedRoots.some(
+              (root) => pathsEqual(resolved, root) || isPathInside(resolved, root),
+            )
+          ) {
+            continue;
+          }
+          const canonResolved = await resolvePathThroughExistingAncestor(resolved);
+          if (
+            canonicalManagedRoots.some(
+              (root) =>
+                pathsEqual(canonResolved, root) ||
+                isPathInside(canonResolved, root),
+            )
+          ) {
+            continue;
+          }
+        }
+        const stat = await fs.stat(fullPath);
+        if (!stat.isDirectory()) continue;
+        await fs.access(path.join(fullPath, "SKILL.md"));
+        const realFull = await fs.realpath(fullPath).catch(() => fullPath);
+        const normFull = normalizePathForCompare(realFull);
+        if (seenPaths.has(normFull)) continue;
+        seenPaths.add(normFull);
+
+        const info = await inspectSkillDir(fullPath);
+        const skillName = info.frontmatterName || info.name;
+        if (!isSafeSkillSegment(skillName)) continue;
+        found.push({
+          name: skillName,
+          sourcePath: fullPath,
+          agentLabel: label,
+        });
+      } catch {
+        continue;
+      }
+    }
+  }
+
+  return found.sort(
+    (a, b) =>
+      a.name.localeCompare(b.name) || a.agentLabel.localeCompare(b.agentLabel),
+  );
+}
+
+/**
+ * Refresh the recorded `hash` in `index.yaml` after a legitimate library mutation
+ * (edit, promote, split, doctor --fix, extract --overwrite, migrate --overwrite)
+ * so post-install tamper detection never false-positives on intentional user edits.
+ */
+export async function refreshRecordedSkillHash(
+  libraryPath: string,
+  skillName: string,
+  skillDir: string,
+  options: { onlyIfTracked?: boolean } = {},
+): Promise<string | undefined> {
+  const index = await loadLibraryIndex(libraryPath);
+  const existing = index.skills[skillName];
+  if (options.onlyIfTracked && !existing?.hash) {
+    return undefined;
+  }
+  const nextHash = await computeDirHash(skillDir);
+  if (existing?.hash === nextHash) {
+    return nextHash;
+  }
+  index.skills[skillName] = {
+    ...(existing ?? {}),
+    hash: nextHash,
+    updatedAt: new Date().toISOString(),
+  };
+  await saveLibraryIndex(libraryPath, index);
+  return nextHash;
 }
 
 export async function importSkillDirToLibrary(

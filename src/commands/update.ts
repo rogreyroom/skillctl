@@ -26,6 +26,7 @@ import {
   parseGitSource,
   parseNpmInstallSource,
   resolveLocalSkillSource,
+  SAFE_GIT_CLONE_PREFIX,
 } from "../install/sources.js";
 import {
   computeDirHash,
@@ -130,6 +131,7 @@ export interface UpdateCommandOptions {
   token?: string;
   force?: boolean;
   allowUnsafe?: boolean;
+  strict?: boolean;
   saveIgnore?: boolean;
   npmInstallerRunner?: NpmInstallerRunner;
 }
@@ -141,6 +143,7 @@ export async function runUpdateCommand(
   const dryRun = Boolean(options.dryRun);
   const effectiveToken = options.token ?? process.env.SKILLCTL_INSTALL_TOKEN;
   const config = await loadConfig();
+  const effectiveStrictAudit = Boolean(options.strict || config.audit?.blockOnWarn);
   const index = await loadLibraryIndex(config.libraryPath);
 
   const failMissingGroup = (groupName: string): void => {
@@ -372,7 +375,7 @@ export async function runUpdateCommand(
               ),
             );
           }
-          const cloneArgs = ["clone", "--depth", "1"];
+          const cloneArgs = [...SAFE_GIT_CLONE_PREFIX, "clone", "--depth", "1"];
           if (parsed.branch) {
             cloneArgs.push("--branch", parsed.branch);
           }
@@ -477,8 +480,17 @@ export async function runUpdateCommand(
 
         const rawAudit = await auditSkillDir(dir, name);
         const audit = applyAuditIgnore(rawAudit, index.skills[name]?.auditIgnore);
-        if (audit.criticalCount > 0 && !options.allowUnsafe) {
-          const blockedFindings = extractBlockedReasons(audit);
+        const updateAuditFailed =
+          audit.criticalCount > 0 || (effectiveStrictAudit && audit.warnCount > 0);
+        if (updateAuditFailed && !options.allowUnsafe) {
+          const blockedFindings = effectiveStrictAudit
+            ? audit.findings
+                .filter((f) => f.severity === "critical" || f.severity === "warn")
+                .map((f) => ({
+                  summary: `[${f.code}] ${f.file}${f.line ? `:${f.line}` : ""}: ${f.message}`,
+                  ...(f.snippet ? { snippet: f.snippet } : {}),
+                }))
+            : extractBlockedReasons(audit);
           blocked.push(name);
           details.push({
             name,
@@ -492,16 +504,21 @@ export async function runUpdateCommand(
           });
           continue;
         }
-        if (!dryRun && audit.criticalCount > 0 && options.allowUnsafe) {
-          const critCodes = [
+        if (!dryRun && updateAuditFailed && options.allowUnsafe) {
+          const overriddenCodes = [
             ...new Set(
               audit.findings
-                .filter((f) => f.severity === "critical" && isValidAuditRuleCode(f.code))
+                .filter(
+                  (f) =>
+                    (f.severity === "critical" ||
+                      (effectiveStrictAudit && f.severity === "warn")) &&
+                    isValidAuditRuleCode(f.code),
+                )
                 .map((f) => f.code),
             ),
           ].sort();
-          if (critCodes.length > 0) {
-            overriddenUpdateCodes.set(name, critCodes);
+          if (overriddenCodes.length > 0) {
+            overriddenUpdateCodes.set(name, overriddenCodes);
           }
         }
 
@@ -519,11 +536,12 @@ export async function runUpdateCommand(
             await fs.mkdir(privateLibraryDir, { recursive: true });
             await ensurePrivateLibraryIgnored(privateLibraryDir);
           }
-          await copySkillDir(dir, destDir);
+          const newHash = await copySkillDir(dir, destDir);
           const nextEntry = {
             ...(index.skills[name] ?? {}),
             source,
             ...(upstreamSha ? { commit: upstreamSha } : {}),
+            hash: newHash,
             updatedAt: nowIso,
           };
           // When --force overrides a pinned skill, clear stale tag/ref so metadata matches new HEAD
@@ -1017,7 +1035,15 @@ export async function runMigrateCommand(options: {
         continue;
       }
 
-      await copySkillDir(fullPath, destDir);
+      const migratedHash = await copySkillDir(fullPath, destDir);
+      if (index.skills[entry.name]?.hash) {
+        index.skills[entry.name] = {
+          ...index.skills[entry.name],
+          hash: migratedHash,
+          updatedAt: new Date().toISOString(),
+        };
+        await saveLibraryIndex(config.libraryPath, index);
+      }
       migrated.push(entry.name);
     }
   }

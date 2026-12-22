@@ -13,7 +13,11 @@ import {
   saveProjectLocalManifest,
   saveProjectManifest,
 } from "../config.js";
-import { computeDirHash, loadLibraryIndex } from "../library.js";
+import {
+  computeDirHash,
+  loadLibraryIndex,
+  refreshRecordedSkillHash,
+} from "../library.js";
 import { copySkillDir, pathExists } from "../linker.js";
 import {
   getLibrarySkillsDir,
@@ -373,6 +377,9 @@ export async function runPromoteCommand(
     }
 
     const newHash = await copySkillDir(projPath, libPath);
+    await refreshRecordedSkillHash(config.libraryPath, name, libPath, {
+      onlyIfTracked: true,
+    });
 
     // Keep secondary project targets (.claude/skills and extraTargets.project) in sync with promoted edits
     if (useClaude) {

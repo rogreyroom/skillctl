@@ -410,6 +410,7 @@ export async function restoreSkillBackup(
     ...(isPrivate ? { private: true } : {}),
     ...(target.commit ? { commit: target.commit } : {}),
     ...(target.source && !prevEntry.source ? { source: target.source } : {}),
+    ...(prevEntry.hash ? { hash: newHash } : {}),
     updatedAt: new Date().toISOString(),
   };
   if (!target.commit) {

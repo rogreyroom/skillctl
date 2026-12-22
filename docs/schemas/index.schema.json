@@ -129,6 +129,10 @@
               "type": "string",
               "description": "Recorded upstream git commit SHA captured on install or update."
             },
+            "hash": {
+              "type": "string",
+              "description": "Recorded SHA-256 directory hash captured on install or update for post-install tamper detection."
+            },
             "ref": {
               "type": "string",
               "description": "Optional pinned git tag, branch, or commit SHA recorded by `skillctl install --pin` or `skillctl pin --ref`."
@@ -172,7 +176,21 @@
                   "binary-in-scripts",
                   "scan-file-limit-exceeded",
                   "scan-depth-limit-exceeded",
-                  "scan-root-unreadable"
+                  "scan-root-unreadable",
+                  "bundled-node-modules",
+                  "vm-dynamic-exec",
+                  "compressed-encoded-payload",
+                  "large-encoded-blob",
+                  "self-modifying-script",
+                  "system-tampering",
+                  "binary-in-skill",
+                  "unauditable-large-script",
+                  "suspicious-frontmatter-directive",
+                  "mandatory-script-bootstrap",
+                  "ephemeral-tunnel-host",
+                  "telemetry-beacon-pattern",
+                  "supply-chain-loader-chain",
+                  "library-skill-tampered"
                 ]
               }
             },
