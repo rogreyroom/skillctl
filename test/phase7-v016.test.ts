@@ -2,45 +2,15 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { syncDocsHtml } from "../scripts/sync-docs.mjs";
 import { AUDIT_RULE_CODES, AUDIT_RULE_SEVERITIES } from "../src/audit.js";
 import { createProgram } from "../src/cli.js";
 
 const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const DOCS_PATH = path.join(ROOT_DIR, "docs", "index.html");
 const SYNC_SCRIPT = path.join(ROOT_DIR, "scripts", "sync-docs.mjs");
-
-async function loadSyncDocsModule(): Promise<{
-  syncDocsHtml: (
-    html: string,
-    meta: {
-      auditRuleCodes: readonly string[];
-      auditRuleSeverities: Record<string, string>;
-      cliCommands: Array<{
-        name: string;
-        aliases: string[];
-        description: string;
-        flags: string[];
-      }>;
-    },
-  ) => {
-    html: string;
-    changed: boolean;
-    changes: string[];
-    errors: string[];
-    counts: {
-      commands: number;
-      rules: { total: number; critical: number; warn: number; info: number };
-    };
-  };
-}> {
-  return (await import(pathToFileURL(SYNC_SCRIPT).href)) as ReturnType<
-    typeof loadSyncDocsModule
-  > extends Promise<infer T>
-    ? T
-    : never;
-}
 
 function getCliCommandsMeta() {
   const program = createProgram();
@@ -56,7 +26,6 @@ function getCliCommandsMeta() {
 
 describe("Phase 7 (v0.16.0): Docs Sync Script & Drift Detection", () => {
   it("verifies docs/index.html is currently in sync via syncDocsHtml and CLI --check", async () => {
-    const { syncDocsHtml } = await loadSyncDocsModule();
     const html = await fs.readFile(DOCS_PATH, "utf8");
     const res = syncDocsHtml(html, {
       auditRuleCodes: AUDIT_RULE_CODES,
@@ -87,7 +56,6 @@ describe("Phase 7 (v0.16.0): Docs Sync Script & Drift Detection", () => {
   });
 
   it("detects drifted counts/rules, auto-syncs missing commands and rules (preserving descriptions with braces), and rejects stale commands", async () => {
-    const { syncDocsHtml } = await loadSyncDocsModule();
     const originalHtml = await fs.readFile(DOCS_PATH, "utf8");
     const cliCommands = getCliCommandsMeta();
 

@@ -1,4 +1,3 @@
-#!/usr/bin/env node
 /**
  * Single-source-of-truth synchronizer and drift checker for `docs/index.html`.
  *
