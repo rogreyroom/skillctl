@@ -30,6 +30,14 @@ inputs:
     description: "Pass `--ci` (fail on warnings as well as errors/critical findings)"
     required: false
     default: "true"
+  sarif:
+    description: "Optional file path to write a SARIF 2.1.0 audit report (e.g. skillctl-audit.sarif)"
+    required: false
+    default: ""
+  upload-sarif:
+    description: "Upload the SARIF 2.1.0 report to GitHub Code Scanning (requires security-events: write)"
+    required: false
+    default: "false"
 
 runs:
   using: "composite"
@@ -65,14 +73,49 @@ runs:
         fi
 
     - name: Run skillctl audit
+      id: audit
       if: ${{ inputs.audit == 'true' }}
       shell: bash
       working-directory: ${{ inputs.working-directory }}
       env:
         STRICT_MODE: ${{ inputs.strict }}
+        SARIF_INPUT: ${{ inputs.sarif }}
+        UPLOAD_SARIF: ${{ inputs.upload-sarif }}
       run: |
+        AUDIT_ARGS=(--project --no-allowlist)
         if [ "$STRICT_MODE" = "true" ]; then
-          skillctl audit --project --ci --no-allowlist
-        else
-          skillctl audit --project --no-allowlist
+          AUDIT_ARGS+=(--ci)
         fi
+        if [ -n "$SARIF_INPUT" ] || [ "$UPLOAD_SARIF" = "true" ]; then
+          SARIF_FILE="${SARIF_INPUT:-skillctl-audit.sarif}"
+          mkdir -p "$(dirname "$SARIF_FILE")"
+          set +e
+          skillctl audit "${AUDIT_ARGS[@]}" --format sarif > "$SARIF_FILE"
+          AUDIT_RC=$?
+          set -e
+          if [[ "$SARIF_FILE" = /* ]]; then
+            SARIF_RESOLVED="$SARIF_FILE"
+          else
+            SARIF_RESOLVED="$(pwd)/$SARIF_FILE"
+          fi
+          printf 'sarif_file=%s\n' "$SARIF_RESOLVED" >> "$GITHUB_OUTPUT"
+          printf 'exit_code=%s\n' "$AUDIT_RC" >> "$GITHUB_OUTPUT"
+          if [ "$UPLOAD_SARIF" != "true" ]; then
+            exit "$AUDIT_RC"
+          fi
+        else
+          skillctl audit "${AUDIT_ARGS[@]}"
+        fi
+
+    - name: Upload SARIF to GitHub Code Scanning
+      if: ${{ inputs.audit == 'true' && inputs.upload-sarif == 'true' && steps.audit.outputs.sarif_file != '' }}
+      uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
+      with:
+        sarif_file: ${{ steps.audit.outputs.sarif_file }}
+
+    - name: Enforce skillctl audit exit code
+      if: ${{ inputs.audit == 'true' && inputs.upload-sarif == 'true' && steps.audit.outputs.exit_code != '0' }}
+      shell: bash
+      env:
+        AUDIT_RC: ${{ steps.audit.outputs.exit_code }}
+      run: exit "$AUDIT_RC"

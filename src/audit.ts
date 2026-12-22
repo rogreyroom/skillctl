@@ -1,6 +1,8 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { parseSkillFrontmatter } from "./library.js";
+import { isPathInside } from "./paths.js";
+import { PKG_VERSION } from "./version.js";
 
 export type AuditSeverity = "critical" | "warn" | "info";
 
@@ -1294,4 +1296,176 @@ export function extractBlockedReasons(
       summary: `[${f.code}] ${f.file}${f.line ? `:${f.line}` : ""}: ${f.message}`,
       ...(f.snippet ? { snippet: f.snippet } : {}),
     }));
+}
+
+export type SarifLevel = "error" | "warning" | "note";
+
+export interface SarifReport {
+  $schema: string;
+  version: "2.1.0";
+  runs: Array<{
+    tool: {
+      driver: {
+        name: string;
+        informationUri: string;
+        version: string;
+        rules: Array<{
+          id: AuditRuleCode;
+          shortDescription: { text: string };
+          defaultConfiguration: { level: SarifLevel };
+          properties: { tags: string[] };
+        }>;
+      };
+    };
+    results: Array<{
+      ruleId: AuditRuleCode;
+      level: SarifLevel;
+      message: { text: string };
+      locations: Array<{
+        physicalLocation: {
+          artifactLocation: {
+            uri: string;
+            uriBaseId: string;
+          };
+          region: {
+            startLine: number;
+            snippet?: { text: string };
+          };
+        };
+      }>;
+    }>;
+  }>;
+}
+
+function severityToSarifLevel(severity: AuditSeverity): SarifLevel {
+  if (severity === "critical") return "error";
+  if (severity === "warn") return "warning";
+  return "note";
+}
+
+/**
+ * Sanitize snippets and messages for SARIF viewers / GitHub Code Scanning:
+ * escape ANSI sequences, control chars, and Unicode bidi/tag characters so
+ * Trojan Source payloads cannot spoof rendered code scanning UI.
+ */
+export function sanitizeSarifText(text: string, maxLen = 240): string {
+  const cleaned = text
+    // Strip ANSI CSI/OSC sequences
+    .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, "")
+    .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, "")
+    // Replace bidi overrides, invisible formatters, and Unicode tag characters with visible escapes
+    .replace(
+      /[\u202a-\u202e\u2066-\u2069\u200b-\u200f\u061c\u2060\ufeff]|\uDB40[\uDC00-\uDC7F]/g,
+      (ch) => {
+        const cp = ch.codePointAt(0) ?? 0;
+        return `\\u{${cp.toString(16).toUpperCase()}}`;
+      },
+    )
+    // Replace raw control characters (keeping printable ASCII/UTF-8)
+    .replace(/[\x00-\x1f\x7f-\x9f]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return cleaned.length > maxLen ? `${cleaned.slice(0, maxLen - 3)}...` : cleaned;
+}
+
+function toSarifArtifactUri(
+  skillResult: SkillAuditResult,
+  finding: AuditFinding,
+  baseDir?: string,
+): string {
+  const relFile =
+    finding.file && finding.file !== "." ? finding.file : "SKILL.md";
+  const fullPath = path.resolve(skillResult.dirPath, relFile);
+  if (baseDir) {
+    const resolvedBase = path.resolve(baseDir);
+    if (isPathInside(fullPath, resolvedBase)) {
+      return path
+        .relative(resolvedBase, fullPath)
+        .split(path.sep)
+        .join("/");
+    }
+  }
+  const fallback = `${skillResult.skill}/${relFile}`
+    .replace(/\\/g, "/")
+    .replace(/^\/+/, "");
+  return fallback;
+}
+
+/**
+ * Format skillctl audit results as a SARIF 2.1.0 document suitable for
+ * GitHub Code Scanning (`github/codeql-action/upload-sarif`).
+ */
+export function formatAuditSarif(
+  results: SkillAuditResult[],
+  options: { baseDir?: string; includeInfo?: boolean } = {},
+): SarifReport {
+  const includeInfo = options.includeInfo !== false;
+  const rules = AUDIT_RULE_CODES.map((code) => ({
+    id: code,
+    shortDescription: {
+      text: `skillctl security rule: ${code}`,
+    },
+    defaultConfiguration: {
+      level: severityToSarifLevel(AUDIT_RULE_SEVERITIES[code]),
+    },
+    properties: {
+      tags: ["security", "agent-skills"],
+    },
+  }));
+
+  const sarifResults: SarifReport["runs"][0]["results"] = [];
+  for (const res of results) {
+    for (const f of res.findings) {
+      if (!includeInfo && f.severity === "info") continue;
+      const uri = toSarifArtifactUri(res, f, options.baseDir);
+      const startLine =
+        typeof f.line === "number" && Number.isFinite(f.line) && f.line >= 1
+          ? Math.floor(f.line)
+          : 1;
+      const sanitizedSnippet = f.snippet
+        ? sanitizeSarifText(f.snippet)
+        : undefined;
+      sarifResults.push({
+        ruleId: f.code,
+        level: severityToSarifLevel(f.severity),
+        message: {
+          text: sanitizeSarifText(`[${res.skill}] ${f.message}`, 500),
+        },
+        locations: [
+          {
+            physicalLocation: {
+              artifactLocation: {
+                uri,
+                uriBaseId: "%SRCROOT%",
+              },
+              region: {
+                startLine,
+                ...(sanitizedSnippet
+                  ? { snippet: { text: sanitizedSnippet } }
+                  : {}),
+              },
+            },
+          },
+        ],
+      });
+    }
+  }
+
+  return {
+    $schema: "https://json.schemastore.org/sarif-2.1.0.json",
+    version: "2.1.0",
+    runs: [
+      {
+        tool: {
+          driver: {
+            name: "skillctl",
+            informationUri: "https://rogreyroom.github.io/skillctl/",
+            version: PKG_VERSION,
+            rules,
+          },
+        },
+        results: sarifResults,
+      },
+    ],
+  };
 }

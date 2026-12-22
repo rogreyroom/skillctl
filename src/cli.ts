@@ -549,6 +549,7 @@ program
   .option("--strict", "Exit with code 1 on warnings as well as critical findings")
   .option("--ci", "Alias for --strict (recommended for CI pipelines)")
   .option("--dir <path>", "Target project directory (with --project)")
+  .option("--format <text|json|sarif>", "Output format: text (default), json, or sarif (SARIF 2.1.0)")
   .option("--json", "Output machine-readable JSON")
   .action(lazy(() => import("./commands/audit.js").then((m) => m.runAuditCommand)));
 

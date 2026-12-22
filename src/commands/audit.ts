@@ -5,6 +5,7 @@ import {
   applyAuditIgnore,
   AUDIT_RULE_CODES,
   auditSkillDir,
+  formatAuditSarif,
   isValidAuditRuleCode,
   type AuditSeverity,
   type SkillAuditResult,
@@ -40,12 +41,15 @@ import {
   sectionHeader,
 } from "../ui.js";
 
+export type AuditOutputFormat = "text" | "json" | "sarif";
+
 export interface AuditCommandOptions {
   project?: boolean;
   strict?: boolean;
   ci?: boolean;
   dir?: string;
   json?: boolean;
+  format?: AuditOutputFormat | string;
   verbose?: boolean;
   allowlist?: boolean;
   ignore?: boolean | string;
@@ -93,6 +97,39 @@ export async function runAuditCommand(
     return;
   }
 
+  let outputFormat: AuditOutputFormat = options.json ? "json" : "text";
+  if (options.format !== undefined) {
+    const normalized = String(options.format).trim().toLowerCase();
+    if (normalized !== "text" && normalized !== "json" && normalized !== "sarif") {
+      console.error(
+        pc.red(
+          `Invalid --format "${sanitizeTerminalText(String(options.format))}". Expected: text, json, sarif.`,
+        ),
+      );
+      process.exitCode = 1;
+      return;
+    }
+    if (options.json && normalized !== "json") {
+      console.error(
+        pc.red(`Cannot combine --json with --format ${normalized}.`),
+      );
+      process.exitCode = 1;
+      return;
+    }
+    outputFormat = normalized;
+  }
+
+  if (
+    outputFormat === "sarif" &&
+    (options.ignore !== undefined || options.unignore !== undefined)
+  ) {
+    console.error(
+      pc.red("Cannot combine --format sarif with --ignore or --unignore."),
+    );
+    process.exitCode = 1;
+    return;
+  }
+
   const config = await loadConfig();
   const privateLibraryPath = getPrivateLibraryPath(config);
   const index = await loadLibraryIndex(config.libraryPath);
@@ -131,7 +168,7 @@ export async function runAuditCommand(
   }
 
   // Reject interactive --ignore / --unignore combined with --json (stdout must stay valid JSON)
-  if (options.json && (ignoreOpt === true || unignoreOpt === true)) {
+  if (outputFormat === "json" && (ignoreOpt === true || unignoreOpt === true)) {
     console.error(
       pc.red(
         "Interactive --ignore / --unignore cannot be combined with --json. Pass explicit rule codes (e.g. `skillctl audit <skill> --ignore <rule> --json`).",
@@ -189,7 +226,7 @@ export async function runAuditCommand(
     }
     await saveLibraryIndex(config.libraryPath, index);
 
-    if (options.json) {
+    if (outputFormat === "json") {
       console.log(JSON.stringify({ action: "ignore", updated }, null, 2));
       return;
     }
@@ -240,7 +277,7 @@ export async function runAuditCommand(
       }
       await saveLibraryIndex(config.libraryPath, index);
 
-      if (options.json) {
+      if (outputFormat === "json") {
         console.log(JSON.stringify({ action: "unignore", updated }, null, 2));
         return;
       }
@@ -481,7 +518,18 @@ export async function runAuditCommand(
     totalCritical > 0 ||
     (isStrict && totalWarn > 0);
 
-  if (options.json) {
+  if (outputFormat === "sarif") {
+    const baseDir =
+      scope === "project" && resolvedProjectDir
+        ? resolvedProjectDir
+        : config.libraryPath;
+    const sarif = formatAuditSarif(results, { baseDir });
+    console.log(JSON.stringify(sarif, null, 2));
+    if (failed) process.exitCode = 1;
+    return;
+  }
+
+  if (outputFormat === "json") {
     console.log(
       JSON.stringify(
         {
