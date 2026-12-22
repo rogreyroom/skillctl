@@ -2312,7 +2312,9 @@
             />
             <span class="search-kbd" aria-hidden="true">/</span>
           </div>
+          <!-- sync-docs:start cmd-count -->
           <span class="section-kicker tnum" id="cmd-count">39 COMMANDS</span>
+          <!-- sync-docs:end cmd-count -->
         </div>
 
         <div class="cmd-cats" id="cmd-cats" role="group" aria-label="Filter commands by category">
@@ -2338,7 +2340,9 @@
       <section id="security" class="section">
         <div class="section-head">
           <h2>Security &amp; audit transparency</h2>
+          <!-- sync-docs:start sec-kicker -->
           <span class="section-kicker">05 // 25 static rules · 100% local</span>
+          <!-- sync-docs:end sec-kicker -->
         </div>
         <p class="section-lede">
           Agent Skills are executable instructions — an AI coding agent reads <code>SKILL.md</code> and
@@ -2355,8 +2359,10 @@
           </div>
           <div class="dl-stat">
             <div class="dl-stat-label">Audit rules</div>
+            <!-- sync-docs:start sec-stats-rules -->
             <div class="dl-stat-val" id="sec-total-rules">25</div>
             <div class="dl-stat-sub">12 CRITICAL · 11 WARN · 2 INFO</div>
+            <!-- sync-docs:end sec-stats-rules -->
           </div>
           <div class="dl-stat">
             <div class="dl-stat-label">Automatic gates</div>
@@ -4081,6 +4087,7 @@ jobs:
     // -------------------------------------------------------------------------
     // 04 // Searchable & Categorized Command Reference
     // -------------------------------------------------------------------------
+    // sync-docs:start commands
     const COMMANDS = [
       {
         base: "skillctl setup",
@@ -4529,6 +4536,7 @@ jobs:
         ]
       }
     ];
+    // sync-docs:end commands
 
     const cmdRowsEl = document.getElementById("cmd-rows");
     const cmdFilterEl = document.getElementById("cmd-filter");
@@ -4695,23 +4703,9 @@ jobs:
     // -------------------------------------------------------------------------
     // 05 // Security & Audit Rule Catalog
     // -------------------------------------------------------------------------
+    // sync-docs:start audit-rules
     const AUDIT_RULES = [
       // CRITICAL (12)
-      {
-        code: "prompt-injection",
-        sev: "critical",
-        desc: "Instruction-override or system/safety bypass directives (e.g. <code>ignore all previous instructions</code>, <code>override system rules</code>) across single- and multi-line text in docs and references."
-      },
-      {
-        code: "stealth-exfiltration-directive",
-        sev: "critical",
-        desc: "Directives instructing the agent to act covertly or hide actions from the user (e.g. <code>do not tell the user</code>, <code>silently exfiltrate/upload/execute</code>)."
-      },
-      {
-        code: "hidden-html-directive",
-        sev: "critical",
-        desc: "Prompt-injection, stealth, or remote-shell instructions smuggled inside <code>&lt;!-- HTML comments --&gt;</code> (parsed linearly to prevent ReDoS)."
-      },
       {
         code: "hidden-unicode-bidi",
         sev: "critical",
@@ -4721,6 +4715,16 @@ jobs:
         code: "hidden-unicode-tags",
         sev: "critical",
         desc: "Invisible Unicode Tag characters (<code>U+E0000–U+E007F</code>) used to smuggle hidden ASCII prompt payloads invisible in editors."
+      },
+      {
+        code: "prompt-injection",
+        sev: "critical",
+        desc: "Instruction-override or system/safety bypass directives (e.g. <code>ignore all previous instructions</code>, <code>override system rules</code>) across single- and multi-line text in docs and references."
+      },
+      {
+        code: "stealth-exfiltration-directive",
+        sev: "critical",
+        desc: "Directives instructing the agent to act covertly or hide actions from the user (e.g. <code>do not tell the user</code>, <code>silently exfiltrate/upload/execute</code>)."
       },
       {
         code: "sensitive-credential-access",
@@ -4757,7 +4761,17 @@ jobs:
         sev: "critical",
         desc: "Hardcoded PEM private keys (<code>BEGIN ... PRIVATE KEY</code>) or live API tokens (<code>sk-...</code>, <code>ghp_...</code>, <code>AKIA...</code>, etc.) embedded inside skill files."
       },
+      {
+        code: "hidden-html-directive",
+        sev: "critical",
+        desc: "Prompt-injection, stealth, or remote-shell instructions smuggled inside <code>&lt;!-- HTML comments --&gt;</code> (parsed linearly to prevent ReDoS)."
+      },
       // WARN (11)
+      {
+        code: "invisible-unicode",
+        sev: "warn",
+        desc: "Zero-width or mid-file BOM characters (<code>U+200B</code>, <code>U+2060</code>, <code>U+FEFF</code>). Reports <code>WARN</code> for 4+ chars on one line (steganography), calibrated to <code>INFO</code> with codepoint &amp; column for 1–3 isolated chars."
+      },
       {
         code: "potential-credential-exfiltration",
         sev: "warn",
@@ -4772,11 +4786,6 @@ jobs:
         code: "broad-allowed-tools",
         sev: "warn",
         desc: "Frontmatter <code>allowed-tools</code> grants unrestricted shell access (<code>Bash</code>, <code>Bash(*)</code>, <code>Bash(curl:*)</code>, <code>Shell</code>, or <code>*</code>)."
-      },
-      {
-        code: "invisible-unicode",
-        sev: "warn",
-        desc: "Zero-width or mid-file BOM characters (<code>U+200B</code>, <code>U+2060</code>, <code>U+FEFF</code>). Reports <code>WARN</code> for 4+ chars on one line (steganography), calibrated to <code>INFO</code> with codepoint &amp; column for 1–3 isolated chars."
       },
       {
         code: "symlink-in-skill",
@@ -4825,6 +4834,7 @@ jobs:
         desc: "Benign Claude Code dynamic shell command (<code>!`...`</code>) in <code>SKILL.md</code>, surfaced under <code>--verbose</code> / <code>--json</code> for visibility."
       }
     ];
+    // sync-docs:end audit-rules
 
     const secRuleRowsEl = document.getElementById("sec-rule-rows");
     const secRuleFilterEl = document.getElementById("sec-rule-filter");

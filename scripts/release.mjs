@@ -109,9 +109,10 @@ function main() {
   }
 
   // 3. Run checks
-  console.log("→ Running typecheck, build, tests, smoke-test, and audit...");
+  console.log("→ Running typecheck, build, check-docs, tests, smoke-test, and audit...");
   run("pnpm", ["typecheck"]);
   run("pnpm", ["build"]);
+  run("pnpm", ["check-docs"]);
   run("pnpm", ["test"]);
   run("pnpm", ["smoke-test"]);
   run("pnpm", ["audit"]);
