@@ -2,7 +2,9 @@
 
 # ◆ skillctl
 
-**Manage global, per-project, and Raycast AI agent skills from one central library.**
+**Manage, audit & sync AI agent skills from one library.**
+
+Stop copying `SKILL.md` folders across editors. `skillctl` is an open-source CLI & TUI for keeping one dotfiles skill library in sync across **Claude Code**, **Cursor**, **Codex**, **VS Code (Copilot)**, **Windsurf**, **OpenCode**, **Gemini CLI**, and **Raycast** — with built-in security auditing, token budgets, evals, version pinning, and instant rollback.
 
 [![npm version](https://img.shields.io/npm/v/@rogreyroom/skillctl.svg?color=ff5500)](https://www.npmjs.com/package/@rogreyroom/skillctl)
 [![npm weekly downloads](https://img.shields.io/npm/dw/@rogreyroom/skillctl.svg?color=ff5500)](https://www.npmjs.com/package/@rogreyroom/skillctl)

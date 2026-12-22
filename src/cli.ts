@@ -44,12 +44,12 @@ const program = new Command();
 program
   .name("skillctl")
   .description(
-    "Manage global, per-project, and Raycast AI agent skills from a central library",
+    "Manage, audit & sync AI agent skills (SKILL.md) from one library",
   )
   .version(PKG_VERSION)
   .addHelpText(
     "beforeAll",
-    `\n${pc.cyan("◆")} ${pc.bold("skillctl")} ${pc.dim(`v${PKG_VERSION}`)} ${pc.dim("— central AI agent skill manager")}\n`,
+    `\n${pc.cyan("◆")} ${pc.bold("skillctl")} ${pc.dim(`v${PKG_VERSION}`)} ${pc.dim("— manage, audit & sync AI agent skills")}\n`,
   );
 
 program
