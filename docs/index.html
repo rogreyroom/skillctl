@@ -2312,7 +2312,7 @@
             />
             <span class="search-kbd" aria-hidden="true">/</span>
           </div>
-          <span class="section-kicker tnum" id="cmd-count">37 COMMANDS</span>
+          <span class="section-kicker tnum" id="cmd-count">38 COMMANDS</span>
         </div>
 
         <div class="cmd-cats" id="cmd-cats" role="group" aria-label="Filter commands by category">
@@ -4369,13 +4369,25 @@ jobs:
       },
       {
         base: "skillctl update",
-        args: ["[skills...]", "--dry-run", "--force", "--token", "--allow-unsafe", "--save-ignore", "--json"],
+        args: ["[skills...]", "--group <name>", "--dry-run", "--force", "--token", "--allow-unsafe", "--save-ignore", "--json"],
         copy: "skillctl update --dry-run",
         cat: "library",
-        desc: "Re-pull installed skills from their recorded upstream source with file-level diffs, security audit gating, pin protection (pass <code>--force</code> to override), and commit SHA tracking.",
+        desc: "Re-pull installed skills (or an entire <code>--group @name</code>) from their recorded upstream source with automatic pre-update snapshots, file-level diffs, security audit gating, pin protection (pass <code>--force</code> to override), and commit SHA tracking.",
         examples: [
           { cmd: "skillctl update --dry-run", note: "Preview upstream file changes before applying" },
+          { cmd: "skillctl update --group @web", note: "Update all skills in the @web group" },
           { cmd: "skillctl update --force", note: "Update including pinned skills" }
+        ]
+      },
+      {
+        base: "skillctl outdated",
+        args: ["--group <name>", "--json"],
+        copy: "skillctl outdated",
+        cat: "library",
+        desc: "Check tracked upstream skills for newer commits using lightweight <code>git ls-remote</code> without full repository clones.",
+        examples: [
+          { cmd: "skillctl outdated", note: "Check all tracked upstream skills" },
+          { cmd: "skillctl outdated --group @web --json", note: "Check a single @group as JSON" }
         ]
       },
       {

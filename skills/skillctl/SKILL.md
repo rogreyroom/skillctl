@@ -103,7 +103,8 @@ skillctl install --bundled --global  # install built-in skillctl & extract-skill
 skillctl install owner/repo --list
 skillctl install owner/repo --plugin <name> --group <name> [--pin <tag|sha>] [--project|--global|--yes]
 skillctl install @scope/pkg@latest --token=<YOUR_TOKEN>
-skillctl update [skills...] [--dry-run] [--force] [--allow-unsafe --save-ignore] [--json]
+skillctl update [skills...] [--group @name] [--dry-run] [--force] [--allow-unsafe --save-ignore] [--json]
+skillctl outdated [--group @name] [--json]       # lightweight git ls-remote check without full clones
 skillctl pin [skill...] [--ref <tag|sha>] [--list] [--json]
 skillctl unpin [skill...] [--json]
 

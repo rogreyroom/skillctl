@@ -125,6 +125,7 @@ async function diffSkillDirs(
 
 export interface UpdateCommandOptions {
   dryRun?: boolean;
+  group?: string;
   json?: boolean;
   token?: string;
   force?: boolean;
@@ -142,12 +143,80 @@ export async function runUpdateCommand(
   const config = await loadConfig();
   const index = await loadLibraryIndex(config.libraryPath);
 
-  const candidates =
-    skillNames.length > 0
-      ? skillNames
-      : Object.entries(index.skills)
-          .filter(([, entry]) => Boolean(entry.source))
-          .map(([name]) => name);
+  let requestedNames = [...skillNames];
+  if (options.group) {
+    const groupName = options.group.trim().replace(/^@/, "");
+    const members = index.groups?.[groupName];
+    if (!Array.isArray(members)) {
+      const msg = `Group "@${sanitizeTerminalText(groupName)}" not found in index.yaml.`;
+      if (options.json) {
+        console.log(
+          JSON.stringify(
+            {
+              error: msg,
+              dryRun,
+              updated: [],
+              unchanged: [],
+              blocked: [],
+              pinned: [],
+              details: [],
+            },
+            null,
+            2,
+          ),
+        );
+      } else {
+        console.error(pc.red(msg));
+      }
+      process.exitCode = 1;
+      return;
+    }
+    requestedNames.push(...members);
+  }
+
+  // Also expand any positional @group arguments for convenience
+  const expandedNames: string[] = [];
+  for (const raw of requestedNames) {
+    if (raw.startsWith("@")) {
+      const groupName = raw.slice(1);
+      const members = index.groups?.[groupName];
+      if (!Array.isArray(members)) {
+        const msg = `Group "@${sanitizeTerminalText(groupName)}" not found in index.yaml.`;
+        if (options.json) {
+          console.log(
+            JSON.stringify(
+              {
+                error: msg,
+                dryRun,
+                updated: [],
+                unchanged: [],
+                blocked: [],
+                pinned: [],
+                details: [],
+              },
+              null,
+              2,
+            ),
+          );
+        } else {
+          console.error(pc.red(msg));
+        }
+        process.exitCode = 1;
+        return;
+      }
+      expandedNames.push(...members);
+    } else {
+      expandedNames.push(raw);
+    }
+  }
+  requestedNames = [...new Set(expandedNames)];
+  const hasExplicitSelection = skillNames.length > 0 || Boolean(options.group);
+
+  const candidates = hasExplicitSelection
+    ? requestedNames
+    : Object.entries(index.skills)
+        .filter(([, entry]) => Boolean(entry.source))
+        .map(([name]) => name);
 
   if (candidates.length === 0) {
     if (options.json) {

@@ -20,6 +20,7 @@ import {
 } from "../src/paths.js";
 import { runExtractCommand } from "../src/commands/extract.js";
 import { runRenameSkillCommand } from "../src/commands/lifecycle.js";
+import { runOutdatedCommand } from "../src/commands/outdated.js";
 import { runProjectAddCommand } from "../src/commands/project.js";
 import { runRollbackCommand } from "../src/commands/rollback.js";
 import { runPromoteCommand } from "../src/commands/sync-loop.js";
@@ -275,5 +276,100 @@ describe("Phase 5 (v0.14.0): Snapshots & Rollback, Outdated, Split, Group Match,
       "promo-skill",
       "synced-skill",
     ]);
+  });
+
+  it("checks upstream commits via outdated (git ls-remote) and updates a specific --group @name", async () => {
+    const pubSkillsDir = getLibrarySkillsDir(libraryPath);
+
+    // Create two local upstream directories for update --group testing
+    const upstreamA = path.join(tmpHome, "upstream-a");
+    const upstreamB = path.join(tmpHome, "upstream-b");
+    await writeSkill(
+      upstreamA,
+      "web-one",
+      "Web One v2 upstream description.",
+      "# Web One\n\nUpstream v2.\n",
+    );
+    await writeSkill(
+      upstreamB,
+      "other-one",
+      "Other One v2 upstream description.",
+      "# Other One\n\nUpstream v2.\n",
+    );
+
+    // Local library has v1 for both
+    await writeSkill(
+      pubSkillsDir,
+      "web-one",
+      "Web One v1 local description.",
+      "# Web One\n\nLocal v1.\n",
+    );
+    await writeSkill(
+      pubSkillsDir,
+      "other-one",
+      "Other One v1 local description.",
+      "# Other One\n\nLocal v1.\n",
+    );
+
+    const index = await loadLibraryIndex(libraryPath);
+    index.groups = { web: ["web-one"] };
+    index.skills["web-one"] = { source: upstreamA };
+    index.skills["other-one"] = { source: upstreamB };
+    index.skills["remote-outdated"] = {
+      source: "acme/skills",
+      commit: "1111111111111111111111111111111111111111",
+    };
+    index.skills["remote-current"] = {
+      source: "acme/skills",
+      commit: "2222222222222222222222222222222222222222",
+    };
+    index.skills["remote-pinned"] = {
+      source: "acme/skills",
+      commit: "1111111111111111111111111111111111111111",
+      pinned: true,
+      ref: "v1.0.0",
+    };
+    await saveLibraryIndex(libraryPath, index);
+
+    // 1. Test `outdated --json` with mocked lsRemoteRunner (verifies single query per repo, outdated/up-to-date/pinned classification)
+    let lsRemoteCalls = 0;
+    const outdatedCap = captureJsonLogs();
+    await runOutdatedCommand({
+      json: true,
+      lsRemoteRunner: async () => {
+        lsRemoteCalls++;
+        return "2222222222222222222222222222222222222222";
+      },
+    });
+    outdatedCap.restore();
+    const outdatedPayload = JSON.parse(outdatedCap.logs.join("\n"));
+    expect(lsRemoteCalls).toBe(1);
+    expect(outdatedPayload.outdated).toEqual(["remote-outdated"]);
+    expect(outdatedPayload.upToDate).toEqual(["remote-current"]);
+    expect(outdatedPayload.pinned).toEqual(["remote-pinned"]);
+
+    // 2. Test `update --group @web` updates ONLY web-one and leaves other-one untouched
+    const updateCap = captureJsonLogs();
+    await runUpdateCommand([], { group: "@web", json: true });
+    updateCap.restore();
+    const updatePayload = JSON.parse(updateCap.logs.join("\n"));
+    expect(updatePayload.updated).toEqual(["web-one"]);
+
+    const webMd = await fs.readFile(
+      path.join(pubSkillsDir, "web-one", "SKILL.md"),
+      "utf8",
+    );
+    const otherMd = await fs.readFile(
+      path.join(pubSkillsDir, "other-one", "SKILL.md"),
+      "utf8",
+    );
+    expect(webMd).toContain("Upstream v2.");
+    expect(otherMd).toContain("Local v1.");
+
+    // 3. Missing group sets exitCode = 1
+    const badGroupCap = captureJsonLogs();
+    await runUpdateCommand([], { group: "@nonexistent", json: true });
+    badGroupCap.restore();
+    expect(process.exitCode).toBe(1);
   });
 });

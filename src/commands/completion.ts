@@ -45,6 +45,7 @@ export const TOP_LEVEL_COMMANDS = [
   "private",
   "library",
   "update",
+  "outdated",
   "pin",
   "unpin",
   "migrate",
@@ -140,6 +141,7 @@ _skillctl() {
     'private:Manage private/licensed skills in private-skills/'
     'library:Manage git-backed library (sync, export-plugin, rm)'
     'update:Update installed skill(s) from upstream source'
+    'outdated:Check tracked upstream skills for newer commits via git ls-remote'
     'pin:Pin library skill(s) so update skips them'
     'unpin:Unpin library skill(s) so update tracks upstream again'
     'migrate:Import existing skills from agent folders'

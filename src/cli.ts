@@ -488,6 +488,7 @@ libraryCmd
 program
   .command("update [skills...]")
   .description("Re-pull installed skill(s) from their recorded upstream source in index.yaml")
+  .option("--group <name>", "Update all skills belonging to a @group in index.yaml")
   .option("--dry-run", "Preview upstream changes without overwriting local library files")
   .option("-f, --force", "Update even if a skill is pinned in index.yaml")
   .option("--token <token>", "Access token for updating private npm CLI installer sources (or set SKILLCTL_INSTALL_TOKEN)")
@@ -495,6 +496,13 @@ program
   .option("--save-ignore", "With --allow-unsafe, save overridden audit rule codes into auditIgnore in index.yaml")
   .option("--json", "Output machine-readable JSON summary")
   .action(lazy(() => import("./commands/update.js").then((m) => m.runUpdateCommand)));
+
+program
+  .command("outdated")
+  .description("Check tracked upstream skills for newer commits using lightweight git ls-remote (no full clones)")
+  .option("--group <name>", "Only check skills belonging to a @group in index.yaml")
+  .option("--json", "Output machine-readable JSON")
+  .action(lazy(() => import("./commands/outdated.js").then((m) => m.runOutdatedCommand)));
 
 program
   .command("pin [skills...]")
