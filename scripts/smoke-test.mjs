@@ -104,21 +104,38 @@ try {
     HOME: fakeHome,
     USERPROFILE: fakeHome,
     XDG_CONFIG_HOME: path.join(fakeHome, ".config"),
+    SKILLCTL_HOME: fakeHome,
+    SKILLCTL_CONFIG_DIR: path.join(fakeHome, ".config", "skillctl"),
     SKILLCTL_NO_UPDATE_CHECK: "1",
+    CI: "true",
   };
 
-  const runCli = (args) =>
+  const runCli = (args, opts = {}) =>
     process.platform === "win32"
       ? execFileSync(process.execPath, [installedEntry, ...args], {
-          cwd: fakeHome,
+          cwd: opts.cwd ?? fakeHome,
           env: runEnv,
           encoding: "utf8",
+          stdio: ["ignore", "pipe", "pipe"],
         })
       : execFileSync(binPath, args, {
-          cwd: fakeHome,
+          cwd: opts.cwd ?? fakeHome,
           env: runEnv,
           encoding: "utf8",
+          stdio: ["ignore", "pipe", "pipe"],
         });
+
+  const runCliAllowFail = (args, opts = {}) => {
+    try {
+      return { code: 0, stdout: runCli(args, opts), stderr: "" };
+    } catch (err) {
+      return {
+        code: typeof err?.status === "number" ? err.status : 1,
+        stdout: String(err?.stdout ?? ""),
+        stderr: String(err?.stderr ?? ""),
+      };
+    }
+  };
 
   // 3. Verify --version matches package.json
   const versionOut = runCli(["--version"]).trim();
@@ -128,9 +145,22 @@ try {
     );
   }
 
-  // 4. Verify --help renders expected subcommands
+  // 4. Verify --help renders expected subcommands (including v0.13–v0.15 additions)
   const helpOut = runCli(["--help"]);
-  for (const cmd of ["setup", "init", "sync", "doctor", "raycast", "uninstall", "rename"]) {
+  for (const cmd of [
+    "setup",
+    "init",
+    "sync",
+    "doctor",
+    "raycast",
+    "uninstall",
+    "rename",
+    "rollback",
+    "outdated",
+    "split",
+    "audit",
+    "eval",
+  ]) {
     if (!helpOut.includes(cmd)) {
       throw new Error(`Expected "${cmd}" in --help output`);
     }
@@ -150,6 +180,149 @@ try {
   ) {
     throw new Error(
       "Expected JSON object with libraryPath, targets, and project from `skillctl status --json`",
+    );
+  }
+
+  // 6. Bootstrap isolated library and exercise v0.13–v0.15 commands & CI formats end-to-end
+  const smokeLibrary = path.join(fakeHome, "dotfiles", "agent-skills");
+  runCli(["setup", "--yes", "--library", smokeLibrary]);
+  runCli(["new", "smoke-alpha", "--yes"]);
+
+  // 6a. `rename` + automatic pre-rename snapshot (`rollback --list --json`)
+  const renameJson = JSON.parse(
+    runCli(["rename", "smoke-alpha", "smoke-beta", "--json"]),
+  );
+  if (
+    renameJson.renamed !== true ||
+    renameJson.oldName !== "smoke-alpha" ||
+    renameJson.newName !== "smoke-beta"
+  ) {
+    throw new Error(
+      `Unexpected rename --json output: ${JSON.stringify(renameJson)}`,
+    );
+  }
+  const rollbackListJson = JSON.parse(
+    runCli(["rollback", "smoke-alpha", "--list", "--json"]),
+  );
+  if (
+    !Array.isArray(rollbackListJson.backups) ||
+    rollbackListJson.backups.length < 1 ||
+    rollbackListJson.backups[0]?.reason !== "rename"
+  ) {
+    throw new Error(
+      `Expected pre-rename snapshot in rollback --list --json: ${JSON.stringify(rollbackListJson)}`,
+    );
+  }
+
+  // 6b. `split --dry-run --json`
+  const smokeBetaMd = path.join(smokeLibrary, "skills", "smoke-beta", "SKILL.md");
+  fs.appendFileSync(
+    smokeBetaMd,
+    "\n## Reference Notes\n\nDetailed reference notes for smoke testing split.\n",
+    "utf8",
+  );
+  const splitJson = JSON.parse(
+    runCli([
+      "split",
+      "smoke-beta",
+      "--section",
+      "Reference Notes",
+      "--dry-run",
+      "--json",
+    ]),
+  );
+  if (
+    splitJson.dryRun !== true ||
+    splitJson.sections?.[0]?.relPath !== "references/reference-notes.md"
+  ) {
+    throw new Error(
+      `Unexpected split --dry-run --json output: ${JSON.stringify(splitJson)}`,
+    );
+  }
+
+  // 6c. `outdated --json` (offline-safe with no remote sources)
+  const outdatedJson = JSON.parse(runCli(["outdated", "--json"]));
+  if (
+    typeof outdatedJson.checked !== "number" ||
+    !Array.isArray(outdatedJson.outdated) ||
+    !Array.isArray(outdatedJson.skills)
+  ) {
+    throw new Error(
+      `Unexpected outdated --json output: ${JSON.stringify(outdatedJson)}`,
+    );
+  }
+
+  // 6d. `audit --format sarif` (SARIF 2.1.0 schema & driver rules)
+  const sarifJson = JSON.parse(runCli(["audit", "--format", "sarif"]));
+  if (
+    sarifJson.version !== "2.1.0" ||
+    !String(sarifJson.$schema ?? "").includes("sarif-2.1.0") ||
+    sarifJson.runs?.[0]?.tool?.driver?.name !== "skillctl" ||
+    !Array.isArray(sarifJson.runs?.[0]?.tool?.driver?.rules) ||
+    sarifJson.runs[0].tool.driver.rules.length < 25
+  ) {
+    throw new Error(
+      `Unexpected audit --format sarif output: ${JSON.stringify(sarifJson).slice(0, 300)}`,
+    );
+  }
+
+  // 6e. `eval init` + `eval --format junit` + `eval --format markdown`
+  const evalInitJson = JSON.parse(
+    runCli(["eval", "init", "smoke-beta", "--json"]),
+  );
+  if (!evalInitJson.created || !fs.existsSync(evalInitJson.created)) {
+    throw new Error(
+      `Expected evals.yaml created by eval init: ${JSON.stringify(evalInitJson)}`,
+    );
+  }
+  const junitOut = runCli(["eval", "smoke-beta", "--format", "junit"]);
+  if (
+    !junitOut.includes('<?xml version="1.0" encoding="UTF-8"?>') ||
+    !junitOut.includes('<testsuite name="smoke-beta"')
+  ) {
+    throw new Error(`Unexpected eval --format junit output:\n${junitOut}`);
+  }
+  const mdOut = runCli(["eval", "smoke-beta", "--format", "markdown"]);
+  if (
+    !mdOut.includes("## skillctl eval ✅ PASS") ||
+    !mdOut.includes("| `smoke-beta` | PASS |")
+  ) {
+    throw new Error(`Unexpected eval --format markdown output:\n${mdOut}`);
+  }
+
+  // 6f. `--offline` mode (`doctor --offline --json` succeeds; `find --offline --json` exits 1)
+  const offlineDoctorJson = JSON.parse(
+    runCli(["doctor", "--offline", "--json"]),
+  );
+  if (offlineDoctorJson.offline !== true) {
+    throw new Error(
+      `Expected offline: true from doctor --offline --json: ${JSON.stringify(offlineDoctorJson)}`,
+    );
+  }
+  const offlineFindRes = runCliAllowFail([
+    "find",
+    "vitest",
+    "--offline",
+    "--json",
+  ]);
+  const offlineFindJson = JSON.parse(offlineFindRes.stdout);
+  if (offlineFindRes.code !== 1 || offlineFindJson.offline !== true) {
+    throw new Error(
+      `Expected exit code 1 and offline: true from find --offline --json (code=${offlineFindRes.code})`,
+    );
+  }
+
+  // 6g. `uninstall --yes --json` removes the skill cleanly from library
+  const uninstallJson = JSON.parse(
+    runCli(["uninstall", "smoke-beta", "--yes", "--json"]),
+  );
+  if (
+    !Array.isArray(uninstallJson.removed) ||
+    !uninstallJson.removed.includes("smoke-beta") ||
+    fs.existsSync(path.join(smokeLibrary, "skills", "smoke-beta"))
+  ) {
+    throw new Error(
+      `Unexpected uninstall --yes --json result: ${JSON.stringify(uninstallJson)}`,
     );
   }
 
