@@ -189,6 +189,7 @@ Run `skillctl --help` or `skillctl <command> --help` for all flags.
 | `skillctl new [name]` | Scaffold a new kebab-case skill with best-practice templates (`--template basic\|workflow\|scripted\|reference`, `--with-scripts`, `--with-references`, `--with-assets`, `--license`, `--compatibility`, `--yes`) — interactive wizard in TTY when flags are omitted |
 | `skillctl suggest` | Analyze current project for uncovered stack gaps, bloated `CLAUDE.md`/`AGENTS.md` sections, MCP servers without recipe skills, and missing `index.yaml` match rules (`--apply-rules`, `--prompt`, `--json`) |
 | `skillctl extract <file>` | Extract a bloated `##`/`###` section from `CLAUDE.md` or `AGENTS.md` directly into a central-library skill (`--section`, `--name`, `--replace`, `--link`/`--copy`, `--dry-run`, `--json`) |
+| `skillctl split [skill]` | Move heavy `##` sections from a skill's `SKILL.md` into `references/<slug>.md` with relative links, automatic pre-split snapshot, and validation (`--section`, `--dry-run`, `--json`) |
 | `skillctl ui` (`dashboard`) | Interactive terminal dashboard (also default when running `skillctl` with no args in a TTY) to toggle project/global skills and inspect live token budgets |
 | `skillctl stats` / `unused` | Show library usage analytics (`stats [--unused] [--json]`), unused skills (`unused [--json]`), and global promote/demote recommendations |
 | `skillctl edit [skill]` | Open a skill's `SKILL.md` in `$EDITOR` and validate frontmatter on save |

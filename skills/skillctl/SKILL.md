@@ -86,6 +86,7 @@ skillctl suggest --prompt
 skillctl new [name] --template <basic|workflow|scripted|reference> --deps <pkgs> --files <globs> [--yes]
 skillctl edit [skill]
 skillctl extract CLAUDE.md --section "<heading>" --replace --link [--dry-run] [--json]
+skillctl split [skill] [--section "<heading>"] [--dry-run] [--json]  # move heavy ## sections into references/<slug>.md
 
 # Library usage analytics & hygiene
 skillctl stats --json

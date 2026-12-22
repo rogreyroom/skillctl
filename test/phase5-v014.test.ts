@@ -23,6 +23,7 @@ import { runRenameSkillCommand } from "../src/commands/lifecycle.js";
 import { runOutdatedCommand } from "../src/commands/outdated.js";
 import { runProjectAddCommand } from "../src/commands/project.js";
 import { runRollbackCommand } from "../src/commands/rollback.js";
+import { runSplitCommand } from "../src/commands/split.js";
 import { runPromoteCommand } from "../src/commands/sync-loop.js";
 import { runUpdateCommand } from "../src/commands/update.js";
 
@@ -371,5 +372,80 @@ describe("Phase 5 (v0.14.0): Snapshots & Rollback, Outdated, Split, Group Match,
     await runUpdateCommand([], { group: "@nonexistent", json: true });
     badGroupCap.restore();
     expect(process.exitCode).toBe(1);
+  });
+
+  it("splits ## sections from heavy SKILL.md into references/<slug>.md with relative links, snapshot, and validation", async () => {
+    const pubSkillsDir = getLibrarySkillsDir(libraryPath);
+    const heavyBody = [
+      "# Heavy Skill",
+      "",
+      "Intro paragraph.",
+      "",
+      "## API Reference",
+      "",
+      "### Endpoints",
+      "",
+      ...Array.from({ length: 20 }, (_, i) => `- Endpoint ${i + 1}: GET /v1/item-${i + 1}`),
+      "",
+      "## Troubleshooting",
+      "",
+      "Check logs and retry with --verbose.",
+      "",
+    ].join("\n");
+
+    const skillDir = await writeSkill(
+      pubSkillsDir,
+      "heavy-skill",
+      "Provides API workflows and troubleshooting steps. Use when working with the API.",
+      heavyBody,
+    );
+
+    // 1. Dry run previews without modifying disk
+    const dryCap = captureJsonLogs();
+    await runSplitCommand("heavy-skill", {
+      section: ["API Reference"],
+      dryRun: true,
+      json: true,
+    });
+    dryCap.restore();
+    const dryPayload = JSON.parse(dryCap.logs.join("\n"));
+    expect(dryPayload.dryRun).toBe(true);
+    expect(dryPayload.split).toBe(false);
+    expect(dryPayload.sections[0].relPath).toBe("references/api-reference.md");
+    await expect(
+      fs.access(path.join(skillDir, "references", "api-reference.md")),
+    ).rejects.toThrow();
+
+    // 2. Real split moves section, inserts link, validates cleanly, and creates pre-split snapshot
+    const splitCap = captureJsonLogs();
+    await runSplitCommand("heavy-skill", {
+      section: ["API Reference"],
+      json: true,
+    });
+    splitCap.restore();
+    const splitPayload = JSON.parse(splitCap.logs.join("\n"));
+    expect(splitPayload.split).toBe(true);
+    expect(splitPayload.backupId).toBeTruthy();
+    expect(splitPayload.afterBodyLines).toBeLessThan(splitPayload.beforeBodyLines);
+    expect(splitPayload.validationIssues).toEqual([]);
+
+    const refContent = await fs.readFile(
+      path.join(skillDir, "references", "api-reference.md"),
+      "utf8",
+    );
+    expect(refContent).toContain("# API Reference");
+    expect(refContent).toContain("Endpoint 20");
+
+    const updatedMd = await fs.readFile(path.join(skillDir, "SKILL.md"), "utf8");
+    expect(updatedMd).toContain("See [references/api-reference.md](references/api-reference.md).");
+    expect(updatedMd).toContain("## Troubleshooting");
+    expect(updatedMd).not.toContain("Endpoint 20");
+
+    // 3. Rollback restores original unsplit SKILL.md
+    const backups = await listSkillBackups("heavy-skill");
+    expect(backups[0]!.reason).toBe("split");
+    await runRollbackCommand("heavy-skill", { json: true });
+    const rolledBackMd = await fs.readFile(path.join(skillDir, "SKILL.md"), "utf8");
+    expect(rolledBackMd).toContain("Endpoint 20");
   });
 });

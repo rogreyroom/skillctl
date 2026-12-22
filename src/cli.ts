@@ -175,6 +175,19 @@ program
   .action(lazy(() => import("./commands/extract.js").then((m) => m.runExtractCommand)));
 
 program
+  .command("split [skill]")
+  .description("Move heavy ## sections from SKILL.md into references/<slug>.md with relative links (auto-snapshot)")
+  .option(
+    "--section <heading>",
+    "Heading text of a ## section to move (repeatable; interactive multiselect in TTY when omitted)",
+    (val: string, prev: string[]) => [...prev, val],
+    [] as string[],
+  )
+  .option("--dry-run", "Preview planned reference files without modifying SKILL.md")
+  .option("--json", "Output machine-readable JSON")
+  .action(lazy(() => import("./commands/split.js").then((m) => m.runSplitCommand)));
+
+program
   .command("ui")
   .alias("dashboard")
   .description("Open interactive terminal dashboard to toggle project/global skills and inspect live token budgets")

@@ -2312,7 +2312,7 @@
             />
             <span class="search-kbd" aria-hidden="true">/</span>
           </div>
-          <span class="section-kicker tnum" id="cmd-count">38 COMMANDS</span>
+          <span class="section-kicker tnum" id="cmd-count">39 COMMANDS</span>
         </div>
 
         <div class="cmd-cats" id="cmd-cats" role="group" aria-label="Filter commands by category">
@@ -4215,6 +4215,17 @@ jobs:
         examples: [
           { cmd: 'skillctl extract CLAUDE.md --section "Database Migrations" --replace --link', note: "Move a procedural section into an on-demand skill" },
           { cmd: "skillctl extract AGENTS.md", note: "Interactively pick which section to extract" }
+        ]
+      },
+      {
+        base: "skillctl split",
+        args: ["[skill]", "--section <heading>", "--dry-run", "--json"],
+        copy: 'skillctl split my-skill --section "API Reference"',
+        cat: "authoring",
+        desc: "Move heavy <code>##</code> sections from a skill's <code>SKILL.md</code> into <code>references/&lt;slug&gt;.md</code>, insert relative links, validate via <code>inspectSkillDir</code>, and save an automatic pre-split snapshot.",
+        examples: [
+          { cmd: 'skillctl split my-skill --section "API Reference"', note: "Move a heavy section into references/api-reference.md" },
+          { cmd: "skillctl split my-skill --dry-run --json", note: "Preview planned reference files and line savings" }
         ]
       },
       {
