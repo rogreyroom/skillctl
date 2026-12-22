@@ -376,11 +376,39 @@ async function main() {
   }
 }
 
-const isEntrypoint =
-  process.argv[1] &&
-  path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+function realpathSyncCanonical(targetPath) {
+  if (fs.realpathSync.native) {
+    try {
+      return fs.realpathSync.native(targetPath);
+    } catch {
+      // Fall back to JS realpathSync on virtual/mapped drives
+    }
+  }
+  return fs.realpathSync(targetPath);
+}
 
-if (isEntrypoint) {
+function pathsEqual(a, b) {
+  const normA = path.resolve(a);
+  const normB = path.resolve(b);
+  return process.platform === "win32"
+    ? normA.toLowerCase() === normB.toLowerCase()
+    : normA === normB;
+}
+
+function isSyncDocsEntrypoint() {
+  const argvEntry = process.argv[1];
+  if (!argvEntry) return false;
+  try {
+    return pathsEqual(
+      realpathSyncCanonical(fileURLToPath(import.meta.url)),
+      realpathSyncCanonical(argvEntry),
+    );
+  } catch {
+    return pathsEqual(fileURLToPath(import.meta.url), argvEntry);
+  }
+}
+
+if (isSyncDocsEntrypoint()) {
   main().catch((err) => {
     console.error(`✗ sync-docs failed: ${err instanceof Error ? err.message : String(err)}`);
     process.exit(1);

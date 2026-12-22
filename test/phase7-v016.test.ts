@@ -68,6 +68,16 @@ describe("Phase 7 (v0.16.0): Docs Sync Script & Drift Detection", () => {
     expect(res.changed).toBe(false);
     expect(res.counts.rules.total).toBe(AUDIT_RULE_CODES.length);
 
+    // Also verify CRLF line endings (as checked out on Windows CI) remain in sync with zero drift
+    const crlfHtml = html.replace(/\r?\n/g, "\r\n");
+    const crlfRes = syncDocsHtml(crlfHtml, {
+      auditRuleCodes: AUDIT_RULE_CODES,
+      auditRuleSeverities: AUDIT_RULE_SEVERITIES,
+      cliCommands: getCliCommandsMeta(),
+    });
+    expect(crlfRes.errors).toEqual([]);
+    expect(crlfRes.changed).toBe(false);
+
     // Run the actual CLI script in --check mode
     const out = execFileSync(process.execPath, [SYNC_SCRIPT, "--check"], {
       cwd: ROOT_DIR,
