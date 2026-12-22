@@ -4139,7 +4139,7 @@ jobs:
       },
       {
         base: "skillctl sync",
-        args: ["--all", "--install-missing", "--strict", "--from-packages", "--force", "--gitignore"],
+        args: ["--all", "--install-missing", "--strict", "--offline", "--from-packages", "--force", "--gitignore"],
         copy: "skillctl sync",
         cat: "project",
         desc: "Rebuild symlinks and copies from any subdirectory, auto-install missing public skills at locked commits with <code>--strict</code> hash verification, link <code>node_modules</code> bundled skills, and update git ignores.",
@@ -4261,7 +4261,7 @@ jobs:
       },
       {
         base: "skillctl search",
-        args: ["<query>", "--remote", "--owner <owner>", "--limit <n>"],
+        args: ["<query>", "--remote", "--owner <owner>", "--limit <n>", "--offline"],
         copy: "skillctl search nuxt",
         cat: "library",
         desc: "Search local library skills by name, description, <code>@group</code>, or match rules — or pass <code>--remote</code> to search the public <code>skills.sh</code> registry.",
@@ -4272,7 +4272,7 @@ jobs:
       },
       {
         base: "skillctl find",
-        args: ["<query>", "--limit <n>", "--owner <owner>", "--try", "--install", "--json"],
+        args: ["<query>", "--limit <n>", "--owner <owner>", "--try", "--install", "--offline", "--json"],
         copy: "skillctl find vitest",
         cat: "library",
         desc: "Discover community Agent Skills directly from the public <code>skills.sh</code> registry and optionally try (<code>--try</code>) or install (<code>--install</code>) one interactively.",
@@ -4426,7 +4426,7 @@ jobs:
       },
       {
         base: "skillctl audit",
-        args: ["[skills...]", "-p", "--ignore", "--unignore", "--no-allowlist", "--verbose", "--strict|--ci", "--json"],
+        args: ["[skills...]", "-p", "--format text|json|sarif", "--ignore", "--unignore", "--no-allowlist", "--verbose", "--strict|--ci", "--json"],
         copy: "skillctl audit --project --ci",
         cat: "security",
         desc: "Scan library or project skills for prompt injection, hidden Unicode (Bidi/Tag smuggling), credential exfiltration, hardcoded secrets, and unsafe shell patterns, with per-skill <code>auditIgnore</code> allowlists.",
@@ -4439,10 +4439,10 @@ jobs:
       },
       {
         base: "skillctl eval",
-        args: ["[skills...]", "init [skill]", "--agent claude|codex", "--timeout <seconds>", "--strict|--ci", "--json"],
+        args: ["[skills...]", "init [skill]", "--agent claude|codex|gemini|opencode", "--concurrency <n>", "--format text|json|junit|markdown", "--timeout <seconds>", "--strict|--ci", "--json"],
         copy: "skillctl eval",
         cat: "security",
-        desc: "Validate <code>evals.yaml</code> harnesses, score trigger heuristics offline, and optionally run live task assertions via your local authenticated <code>claude</code> or <code>codex</code> CLI in an isolated temp workspace.",
+        desc: "Validate <code>evals.yaml</code> harnesses (including ReDoS-safe <code>expect_matches</code>/<code>expect_not_matches</code> regex assertions), score trigger heuristics offline, run bounded parallel live cases via <code>claude</code>, <code>codex</code>, <code>gemini</code>, or <code>opencode</code>, and export JUnit XML or Markdown reports.",
         examples: [
           { cmd: "skillctl eval init", note: "Pick a skill without evals.yaml interactively" },
           { cmd: "skillctl eval init vitest", note: "Scaffold a starter evals.yaml for vitest" },
@@ -4452,7 +4452,7 @@ jobs:
       },
       {
         base: "skillctl doctor",
-        args: ["--all", "--fix", "--no-allowlist", "--strict|--ci", "--json"],
+        args: ["--all", "--fix", "--no-allowlist", "--offline", "--strict|--ci", "--json"],
         copy: "skillctl doctor --fix",
         cat: "security",
         desc: "Audit current or all tracked projects for broken links, duplicates, copy drift, quality lints (with per-skill <code>doctorIgnore</code> in <code>index.yaml</code>), <code>evals.yaml</code> errors, <code>AGENTS.md</code>↔<code>CLAUDE.md</code> drift, combined context budgets, trigger collisions, and private-skill guardrails.",

@@ -55,7 +55,7 @@ skillctl rollback [skill] [--list] [--to <id>] [--json]  # list or restore pre-m
 
 # Re-sync symlinks/copies & maintain tracked projects
 skillctl sync
-skillctl sync --install-missing [--strict]  # restore locked commit SHAs & verify lock hashes
+skillctl sync --install-missing [--strict] [--offline]  # restore locked commit SHAs & verify lock hashes
 skillctl sync --from-packages               # link skills bundled in node_modules
 skillctl sync --all
 skillctl sync --force                       # overwrite locally modified copied skills
@@ -68,11 +68,11 @@ skillctl promote [skill] [--yes] [--allow-unsafe]
 # Health, quality lints, budgets, AGENTS/CLAUDE drift, evals.yaml & trigger collisions
 skillctl doctor --json
 skillctl doctor --all --fix                  # audit & repair links, scripts, unquoted YAML colons, duplicates
-skillctl doctor --strict|--ci --no-allowlist # CI mode: fail on warnings, bypass doctorIgnore in index.yaml
+skillctl doctor --strict|--ci --no-allowlist [--offline] # CI mode: fail on warnings, bypass doctorIgnore in index.yaml
 
 # Local static security scan (25 rules, 100% offline; prints matched snippets on BLOCKED)
 skillctl audit --json
-skillctl audit --project --ci
+skillctl audit --project --ci [--format sarif]  # SARIF 2.1.0 output for GitHub Code Scanning
 skillctl audit --ignore              # interactively add exact rule codes to index.yaml auditIgnore
 skillctl audit <skill> --ignore <rule>
 skillctl audit <skill> --unignore <rule>
@@ -93,7 +93,7 @@ skillctl stats --json
 skillctl unused --json
 
 # Discover community skills & try temporarily without modifying dotfiles
-skillctl find <query> --limit 10 [--owner <org>] [--try|--install] [--json]
+skillctl find <query> --limit 10 [--owner <org>] [--try|--install] [--offline] [--json]
 skillctl try <owner/repo|https://skills.sh/owner/repo/skill|path> [--skill <name>]
 skillctl try --list [--json]
 skillctl try --keep <name> [--project|--global|--library] [--overwrite] [--allow-unsafe --save-ignore]
@@ -109,10 +109,10 @@ skillctl outdated [--group @name] [--json]       # lightweight git ls-remote che
 skillctl pin [skill...] [--ref <tag|sha>] [--list] [--json]
 skillctl unpin [skill...] [--json]
 
-# Skill evaluation harness (evals.yaml)
+# Skill evaluation harness (evals.yaml — supports expect_contains, expect_not_contains, expect_matches, expect_not_matches)
 skillctl eval init [skill] [--overwrite] [--json]
-skillctl eval [skills...] [--strict|--ci] [--json]
-skillctl eval <skill> --agent <claude|codex> [--timeout <seconds>]
+skillctl eval [skills...] [--strict|--ci] [--format text|json|junit|markdown] [--json]
+skillctl eval <skill> --agent <claude|codex|gemini|opencode> [--concurrency <n>] [--timeout <seconds>]
 
 # Automation hooks, Raycast bridge (macOS), TUI dashboard, and self-upgrade
 skillctl hook install|uninstall|status

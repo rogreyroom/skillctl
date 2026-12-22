@@ -183,7 +183,7 @@ Run `skillctl --help` or `skillctl <command> --help` for all flags.
 | `skillctl init` | Scan project (including monorepo workspaces), capture unknown local skills, suggest matches, and sync (auto-runs setup on first run) |
 | `skillctl add [skills...]` | Add skill(s) to current project (`--link` personal / `--copy` shared / `--temp` temporary personal symlink / `--private-ref` optional private reference for licensed teammates) |
 | `skillctl rm [skills...]` | Remove skill(s) from current project |
-| `skillctl sync` | Rebuild symlinks/copies (`--all` for all tracked projects; `--install-missing [--strict]` to restore missing public skills at locked commits and verify lock hashes; `--from-packages` for `node_modules` bundled skills; `--force` to overwrite locally drifted copies; `--gitignore` to manage `.gitignore` instead of `.git/info/exclude`) |
+| `skillctl sync` | Rebuild symlinks/copies (`--all` for all tracked projects; `--install-missing [--strict] [--offline]` to restore missing public skills at locked commits and verify lock hashes; `--from-packages` for `node_modules` bundled skills; `--force` to overwrite locally drifted copies; `--gitignore` to manage `.gitignore` instead of `.git/info/exclude`) |
 | `skillctl prune [--dry-run] [--json]` | Remove deleted project directories from `trackedProjects` and clear stale Raycast active project |
 | `skillctl diff [skill]` | Compare copied (`--copy`) project skills against your central library |
 | `skillctl promote [skill]` | Push improvements from copied (`--copy`) project skill(s) back up to your library (audited automatically; interactive picker in TTY when multiple skills drifted; `--yes`, `--allow-unsafe`) |
@@ -195,8 +195,8 @@ Run `skillctl --help` or `skillctl <command> --help` for all flags.
 | `skillctl ui` (`dashboard`) | Interactive terminal dashboard (also default when running `skillctl` with no args in a TTY) to toggle project/global skills and inspect live token budgets |
 | `skillctl stats` / `unused` | Show library usage analytics (`stats [--unused] [--json]`), unused skills (`unused [--json]`), and global promote/demote recommendations |
 | `skillctl edit [skill]` | Open a skill's `SKILL.md` in `$EDITOR` and validate frontmatter on save |
-| `skillctl search <query>` | Search library skills by name, description, `@group`, or match rules (or pass `--remote` to query `skills.sh`) |
-| `skillctl find <query>` | Search the public `skills.sh` registry for community Agent Skills (`--limit`, `--owner`, `--try`, `--install`, `--json`) |
+| `skillctl search <query>` | Search library skills by name, description, `@group`, or match rules (or pass `--remote` to query `skills.sh`; `--offline` guarantees no network) |
+| `skillctl find <query>` | Search the public `skills.sh` registry for community Agent Skills with similar-skill library overlap warnings (`--limit`, `--owner`, `--try`, `--install`, `--offline`, `--json`) |
 | `skillctl try [source]` | Try a remote (`owner/repo`, git URL, or `https://skills.sh/<owner>/<repo>/<skill>`) or local skill temporarily in the current project without adding it to dotfiles (`--skill`, `--list`, `--keep <skill> [--project\|--global\|--library] [--save-ignore]`, `--clean`, `--allow-unsafe`) |
 | `skillctl info [skill]` | Show metadata, body size, `scripts/`/`references/`/`assets/`, `evals.yaml`, rules, upstream source, and tracked project usage (interactive picker in TTY when omitted) |
 | `skillctl group list\|add\|rm` | Create and manage `@group` bundles in `index.yaml` |
@@ -214,9 +214,9 @@ Run `skillctl --help` or `skillctl <command> --help` for all flags.
 | `skillctl outdated` | Check tracked upstream skills for newer commits via lightweight `git ls-remote` without full clones (`--group @name`, `--json`) |
 | `skillctl pin` / `unpin` | Pin or unpin library skill(s) in `index.yaml` (`--ref <tag\|sha>`, `--list`; interactive pickers in TTY when omitted) so `skillctl update` skips pinned skills |
 | `skillctl migrate` | Import existing skills from `~/.agents/skills`, `~/.claude/skills`, `~/.cursor/skills`, `~/.codegpt/skills` with security audit & symlink stripping (`--overwrite`, `--allow-unsafe`) |
-| `skillctl audit [skills...]` | Scan library or current project (`-p`) skills for prompt injection, hidden Unicode, credential exfiltration, and dangerous shell patterns (`--ignore`, `--unignore`, `--no-allowlist`, `--verbose`, `--strict\|--ci`, `--json`) |
-| `skillctl eval [skills...]` | Validate `evals.yaml` harnesses (`eval init [skill]` to scaffold — interactive picker in TTY when omitted), score trigger heuristics (`--strict\|--ci`), and optionally run live task assertions via `--agent claude\|codex` |
-| `skillctl doctor [--all] [--fix] [--no-allowlist] [--strict\|--ci] [--json]` | Audit current or all tracked projects for broken symlinks, duplicates, copy drift, quality lints (`doctorIgnore`), `evals.yaml` errors, `AGENTS.md`↔`CLAUDE.md` drift, combined context budgets, and trigger collisions |
+| `skillctl audit [skills...]` | Scan library or current project (`-p`) skills for prompt injection, hidden Unicode, credential exfiltration, and dangerous shell patterns (`--format text\|json\|sarif`, `--ignore`, `--unignore`, `--no-allowlist`, `--verbose`, `--strict\|--ci`, `--json`) |
+| `skillctl eval [skills...]` | Validate `evals.yaml` harnesses (`eval init [skill]`, `expect_contains`/`expect_matches` regex assertions), score trigger heuristics (`--strict\|--ci`), run live tasks via `--agent claude\|codex\|gemini\|opencode` with `--concurrency <n>`, and export `--format text\|json\|junit\|markdown` |
+| `skillctl doctor [--all] [--fix] [--no-allowlist] [--offline] [--strict\|--ci] [--json]` | Audit current or all tracked projects for broken symlinks, duplicates, copy drift, quality lints (`doctorIgnore`), `evals.yaml` errors, `AGENTS.md`↔`CLAUDE.md` drift, combined context budgets, and trigger collisions |
 | `skillctl upgrade [--check] [--manager npm\|pnpm\|bun]` | Check for and install the latest version of `skillctl` itself from npm |
 | `skillctl completion <zsh\|bash\|fish\|powershell>` | Print dynamic shell autocompletion script for subcommands, skills, and `@groups` |
 
@@ -347,6 +347,8 @@ Run `skillctl doctor --ci` and `skillctl audit --project --ci` on every pull req
     doctor: "true"
     audit: "true"
     strict: "true"
+    sarif: "skillctl-audit.sarif"       # optional: write SARIF 2.1.0 report
+    upload-sarif: "true"                # optional: upload to GitHub Code Scanning (requires security-events: write)
 ```
 
 ## Development
