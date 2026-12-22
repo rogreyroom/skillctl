@@ -4974,11 +4974,24 @@ jobs:
         const now = new Date();
         const yesterday = isoDateUtc(new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - 1)));
         const start = LAUNCH_DATE <= yesterday ? LAUNCH_DATE : yesterday;
-        const cacheKey = `skillctl_npm_dl_v1_${yesterday}`;
+        const cacheKey = `skillctl_npm_dl_v2_${yesterday}`;
+        const CACHE_TTL_MS = 30 * 60 * 1000;
 
         try {
-          const cached = sessionStorage.getItem(cacheKey);
-          if (cached) return JSON.parse(cached);
+          const raw = sessionStorage.getItem(cacheKey);
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (
+              parsed &&
+              typeof parsed.ts === "number" &&
+              Date.now() - parsed.ts < CACHE_TTL_MS &&
+              Array.isArray(parsed.days) &&
+              parsed.days.length > 0 &&
+              parsed.days[parsed.days.length - 1]?.day === yesterday
+            ) {
+              return parsed.days;
+            }
+          }
         } catch {}
 
         const chunks = [];
@@ -5015,9 +5028,12 @@ jobs:
         const firstNonZero = merged.findIndex((d) => d.downloads > 0);
         const trimmed = firstNonZero >= 0 ? merged.slice(firstNonZero) : merged;
 
-        try {
-          sessionStorage.setItem(cacheKey, JSON.stringify(trimmed));
-        } catch {}
+        // Only cache once npm has published yesterday's rollup; otherwise refreshing should re-check.
+        if (trimmed.length > 0 && trimmed[trimmed.length - 1]?.day === yesterday) {
+          try {
+            sessionStorage.setItem(cacheKey, JSON.stringify({ ts: Date.now(), days: trimmed }));
+          } catch {}
+        }
         return trimmed;
       }
 
