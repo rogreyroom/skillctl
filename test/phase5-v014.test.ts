@@ -1,0 +1,279 @@
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  createSkillBackup,
+  listAllBackedUpSkills,
+  listSkillBackups,
+  MAX_BACKUPS_PER_SKILL,
+} from "../src/backups.js";
+import { createDefaultConfig, saveConfig } from "../src/config.js";
+import {
+  ensureLibraryScaffold,
+  loadLibraryIndex,
+  saveLibraryIndex,
+} from "../src/library.js";
+import {
+  getLibrarySkillsDir,
+  getProjectAgentsSkillsDir,
+} from "../src/paths.js";
+import { runExtractCommand } from "../src/commands/extract.js";
+import { runRenameSkillCommand } from "../src/commands/lifecycle.js";
+import { runProjectAddCommand } from "../src/commands/project.js";
+import { runRollbackCommand } from "../src/commands/rollback.js";
+import { runPromoteCommand } from "../src/commands/sync-loop.js";
+import { runUpdateCommand } from "../src/commands/update.js";
+
+async function writeSkill(
+  baseDir: string,
+  name: string,
+  description = "Helps with testing skillctl workflows. Use when testing.",
+  body = "# Skill\n\nInstructions.\n",
+): Promise<string> {
+  const dir = path.join(baseDir, name);
+  await fs.mkdir(dir, { recursive: true });
+  await fs.writeFile(
+    path.join(dir, "SKILL.md"),
+    `---\nname: ${name}\ndescription: ${description}\n---\n\n${body}`,
+    "utf8",
+  );
+  return dir;
+}
+
+function captureJsonLogs(): { logs: string[]; restore: () => void } {
+  const logs: string[] = [];
+  const spy = vi.spyOn(console, "log").mockImplementation((...args) => {
+    logs.push(args.map(String).join(" "));
+  });
+  return {
+    logs,
+    restore: () => spy.mockRestore(),
+  };
+}
+
+describe("Phase 5 (v0.14.0): Snapshots & Rollback, Outdated, Split, Group Match, Similarity", () => {
+  let tmpHome: string;
+  let libraryPath: string;
+  let projectDir: string;
+  let prevHome: string | undefined;
+  let prevConfigDir: string | undefined;
+
+  beforeEach(async () => {
+    tmpHome = await fs.mkdtemp(path.join(os.tmpdir(), "skillctl-p5-"));
+    prevHome = process.env.SKILLCTL_HOME;
+    prevConfigDir = process.env.SKILLCTL_CONFIG_DIR;
+    process.env.SKILLCTL_HOME = tmpHome;
+    process.env.SKILLCTL_CONFIG_DIR = path.join(tmpHome, ".config", "skillctl");
+
+    libraryPath = path.join(tmpHome, "dotfiles", "agent-skills");
+    projectDir = path.join(tmpHome, "projects", "demo-app");
+    await ensureLibraryScaffold(libraryPath);
+    await fs.mkdir(path.join(projectDir, ".git", "info"), { recursive: true });
+
+    const config = createDefaultConfig();
+    config.libraryPath = libraryPath;
+    await saveConfig(config);
+  });
+
+  afterEach(async () => {
+    process.exitCode = 0;
+    vi.restoreAllMocks();
+    if (prevHome === undefined) delete process.env.SKILLCTL_HOME;
+    else process.env.SKILLCTL_HOME = prevHome;
+    if (prevConfigDir === undefined) delete process.env.SKILLCTL_CONFIG_DIR;
+    else process.env.SKILLCTL_CONFIG_DIR = prevConfigDir;
+    await fs.rm(tmpHome, { recursive: true, force: true });
+  });
+
+  it("enforces last-5 retention per skill and restores specific or latest snapshots via rollback", async () => {
+    const pubSkillsDir = getLibrarySkillsDir(libraryPath);
+    const skillDir = await writeSkill(
+      pubSkillsDir,
+      "alpha-skill",
+      "Version 0 description for testing snapshots.",
+      "# Alpha\n\nVersion 0.\n",
+    );
+
+    const createdIds: string[] = [];
+    for (let i = 1; i <= 7; i++) {
+      await fs.writeFile(
+        path.join(skillDir, "SKILL.md"),
+        `---\nname: alpha-skill\ndescription: Version ${i} description for testing snapshots.\n---\n\n# Alpha\n\nVersion ${i}.\n`,
+        "utf8",
+      );
+      const meta = await createSkillBackup(skillDir, {
+        skill: "alpha-skill",
+        reason: "update",
+      });
+      expect(meta).not.toBeNull();
+      createdIds.push(meta!.id);
+    }
+
+    const backups = await listSkillBackups("alpha-skill");
+    expect(backups).toHaveLength(MAX_BACKUPS_PER_SKILL);
+    // Oldest two should have been pruned; newest five kept
+    expect(backups.map((b) => b.id)).toEqual(createdIds.slice(-5).reverse());
+
+    // Mutate current skill to Version 99
+    await fs.writeFile(
+      path.join(skillDir, "SKILL.md"),
+      `---\nname: alpha-skill\ndescription: Version 99 broken.\n---\n\n# Alpha\n\nBroken.\n`,
+      "utf8",
+    );
+
+    // List via CLI --list --json
+    const listCap = captureJsonLogs();
+    await runRollbackCommand("alpha-skill", { list: true, json: true });
+    listCap.restore();
+    const listPayload = JSON.parse(listCap.logs.join("\n"));
+    expect(listPayload.skill).toBe("alpha-skill");
+    expect(listPayload.backups).toHaveLength(5);
+
+    // Restore specific older snapshot (Version 3 = createdIds[2])
+    const restoreOldCap = captureJsonLogs();
+    await runRollbackCommand("alpha-skill", {
+      to: createdIds[2],
+      json: true,
+    });
+    restoreOldCap.restore();
+    const restoreOldPayload = JSON.parse(restoreOldCap.logs.join("\n"));
+    expect(restoreOldPayload.restored).toBe(true);
+    expect(restoreOldPayload.backup.id).toBe(createdIds[2]);
+    expect(restoreOldPayload.preRollbackBackupId).toBeTruthy();
+
+    const restoredContent = await fs.readFile(
+      path.join(skillDir, "SKILL.md"),
+      "utf8",
+    );
+    expect(restoredContent).toContain("Version 3.");
+
+    // Undo rollback by restoring the pre-rollback snapshot
+    const undoCap = captureJsonLogs();
+    await runRollbackCommand("alpha-skill", {
+      to: restoreOldPayload.preRollbackBackupId,
+      json: true,
+    });
+    undoCap.restore();
+    const undoPayload = JSON.parse(undoCap.logs.join("\n"));
+    expect(undoPayload.restored).toBe(true);
+    const afterUndo = await fs.readFile(path.join(skillDir, "SKILL.md"), "utf8");
+    expect(afterUndo).toContain("Version 99 broken.");
+
+    // Reject unsafe snapshot IDs
+    const errCap = captureJsonLogs();
+    await runRollbackCommand("alpha-skill", { to: "../evil", json: true });
+    errCap.restore();
+    const errPayload = JSON.parse(errCap.logs.join("\n"));
+    expect(errPayload.restored).toBe(false);
+    expect(process.exitCode).toBe(1);
+  });
+
+  it("creates automatic pre-mutation snapshots before update, promote, extract --overwrite, and rename", async () => {
+    const pubSkillsDir = getLibrarySkillsDir(libraryPath);
+
+    // 1. Update snapshot
+    const upstreamRoot = path.join(tmpHome, "upstream");
+    await writeSkill(
+      upstreamRoot,
+      "synced-skill",
+      "Upstream v2 description for testing updates.",
+      "# Synced\n\nUpstream v2.\n",
+    );
+    await writeSkill(
+      pubSkillsDir,
+      "synced-skill",
+      "Local v1 description for testing updates.",
+      "# Synced\n\nLocal v1.\n",
+    );
+    const index = await loadLibraryIndex(libraryPath);
+    index.skills["synced-skill"] = { source: upstreamRoot };
+    await saveLibraryIndex(libraryPath, index);
+
+    await runUpdateCommand(["synced-skill"], { json: true });
+    const updateBackups = await listSkillBackups("synced-skill");
+    expect(updateBackups.length).toBe(1);
+    expect(updateBackups[0]!.reason).toBe("update");
+
+    // Rollback brings back Local v1
+    await runRollbackCommand("synced-skill", { json: true });
+    const syncedMd = await fs.readFile(
+      path.join(pubSkillsDir, "synced-skill", "SKILL.md"),
+      "utf8",
+    );
+    expect(syncedMd).toContain("Local v1.");
+
+    // 2. Promote snapshot
+    await writeSkill(
+      pubSkillsDir,
+      "promo-skill",
+      "Original library version for promote test.",
+      "# Promo\n\nOriginal library.\n",
+    );
+    await runProjectAddCommand(["promo-skill"], {
+      dir: projectDir,
+      copy: true,
+      quiet: true,
+    });
+    const projCopyMd = path.join(
+      getProjectAgentsSkillsDir(projectDir),
+      "promo-skill",
+      "SKILL.md",
+    );
+    await fs.writeFile(
+      projCopyMd,
+      `---\nname: promo-skill\ndescription: Edited in project for promote test.\n---\n\n# Promo\n\nProject edit.\n`,
+      "utf8",
+    );
+    await runPromoteCommand("promo-skill", { dir: projectDir, yes: true });
+    const promoBackups = await listSkillBackups("promo-skill");
+    expect(promoBackups.length).toBe(1);
+    expect(promoBackups[0]!.reason).toBe("promote");
+
+    // 3. Extract --overwrite snapshot
+    await writeSkill(
+      pubSkillsDir,
+      "deploy-flow",
+      "Old deploy flow before extract overwrite.",
+      "# Deploy Flow\n\nOld deploy instructions.\n",
+    );
+    const claudeMd = path.join(projectDir, "CLAUDE.md");
+    await fs.writeFile(
+      claudeMd,
+      `# Project\n\n## Deploy Flow\n\nRun pnpm build and deploy to staging.\n`,
+      "utf8",
+    );
+    await runExtractCommand("CLAUDE.md", {
+      dir: projectDir,
+      section: "Deploy Flow",
+      name: "deploy-flow",
+      overwrite: true,
+      json: true,
+    });
+    const extractBackups = await listSkillBackups("deploy-flow");
+    expect(extractBackups.length).toBe(1);
+    expect(extractBackups[0]!.reason).toBe("extract");
+
+    // 4. Rename snapshot
+    await writeSkill(
+      pubSkillsDir,
+      "old-helper",
+      "Helper before rename snapshot test.",
+      "# Old Helper\n\nOriginal content.\n",
+    );
+    await runRenameSkillCommand("old-helper", "new-helper", { json: true });
+    const renameBackups = await listSkillBackups("old-helper");
+    expect(renameBackups.length).toBe(1);
+    expect(renameBackups[0]!.reason).toBe("rename");
+    expect(renameBackups[0]!.renamedTo).toBe("new-helper");
+
+    // Global --list shows all backed up skills
+    const allBackedUp = await listAllBackedUpSkills();
+    expect(allBackedUp.map((e) => e.skill)).toEqual([
+      "deploy-flow",
+      "old-helper",
+      "promo-skill",
+      "synced-skill",
+    ]);
+  });
+});

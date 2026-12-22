@@ -5,6 +5,7 @@ import { promisify } from "node:util";
 import * as p from "@clack/prompts";
 import pc from "picocolors";
 import { auditSkillDir, extractBlockedReasons } from "../audit.js";
+import { createSkillBackup } from "../backups.js";
 import {
   loadConfig,
   loadMergedProjectManifest,
@@ -359,6 +360,16 @@ export async function runPromoteCommand(
       );
       process.exitCode = 1;
       continue;
+    }
+
+    if (await pathExists(libPath)) {
+      await createSkillBackup(libPath, {
+        skill: name,
+        reason: "promote",
+        isPrivate: false,
+        commit: index.skills[name]?.commit,
+        source: index.skills[name]?.source,
+      });
     }
 
     const newHash = await copySkillDir(projPath, libPath);

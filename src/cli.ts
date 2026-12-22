@@ -428,6 +428,14 @@ program
   .option("--json", "Output machine-readable JSON")
   .action(lazy(() => import("./commands/lifecycle.js").then((m) => m.runRenameSkillCommand)));
 
+program
+  .command("rollback [skill]")
+  .description("List or restore pre-mutation skill snapshots from ~/.config/skillctl/backups/")
+  .option("--list", "List available snapshots without restoring")
+  .option("--to <id>", "Restore a specific snapshot ID (defaults to latest)")
+  .option("--json", "Output machine-readable JSON")
+  .action(lazy(() => import("./commands/rollback.js").then((m) => m.runRollbackCommand)));
+
 const privateCmd = program
   .command("private")
   .description("Manage private/licensed skills stored in git-ignored private-skills/");

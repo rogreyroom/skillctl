@@ -41,6 +41,7 @@ export const TOP_LEVEL_COMMANDS = [
   "install",
   "uninstall",
   "rename",
+  "rollback",
   "private",
   "library",
   "update",
@@ -135,6 +136,7 @@ _skillctl() {
     'install:Install skill(s) from GitHub, npm installer, or local folder'
     'uninstall:Remove skill(s) from your central library and clean metadata'
     'rename:Rename a library skill and update index, groups, globals, and tracked projects'
+    'rollback:List or restore pre-mutation skill snapshots'
     'private:Manage private/licensed skills in private-skills/'
     'library:Manage git-backed library (sync, export-plugin, rm)'
     'update:Update installed skill(s) from upstream source'
@@ -162,7 +164,7 @@ _skillctl() {
       targets=(\${targets//:/\\\\:})
       _describe 'skill or @group' targets
       ;;
-    edit|info|update|diff|promote|audit|pin|unpin|uninstall)
+    edit|info|update|diff|promote|audit|pin|unpin|uninstall|rollback)
       local -a skills
       skills=(\${(f)"$(skillctl __complete skills 2>/dev/null)"})
       skills=(\${skills//:/\\\\:})
@@ -290,7 +292,7 @@ _skillctl_completions() {
       targets="$(skillctl __complete targets 2>/dev/null)"
       _skillctl_set_compreply "$targets"
       ;;
-    edit|info|update|diff|promote|audit|pin|unpin|uninstall)
+    edit|info|update|diff|promote|audit|pin|unpin|uninstall|rollback)
       local skills
       skills="$(skillctl __complete skills 2>/dev/null)"
       _skillctl_set_compreply "$skills"
@@ -385,7 +387,7 @@ complete -F _skillctl_completions skillctl
 complete -c skillctl -f
 complete -c skillctl -n "__fish_use_subcommand" -a "${TOP_LEVEL_COMMANDS.join(" ")}"
 complete -c skillctl -n "__fish_seen_subcommand_from add rm; and not __fish_seen_subcommand_from global raycast private group library" -a "(skillctl __complete targets 2>/dev/null)"
-complete -c skillctl -n "__fish_seen_subcommand_from edit info update diff promote audit pin unpin" -a "(skillctl __complete skills 2>/dev/null)"
+complete -c skillctl -n "__fish_seen_subcommand_from edit info update diff promote audit pin unpin rollback" -a "(skillctl __complete skills 2>/dev/null)"
 complete -c skillctl -n "__fish_seen_subcommand_from rename; and test (count (commandline -opc)) -eq 2" -a "(skillctl __complete skills 2>/dev/null)"
 complete -c skillctl -n "__fish_seen_subcommand_from uninstall; and not __fish_seen_subcommand_from hook" -a "(skillctl __complete skills 2>/dev/null)"
 complete -c skillctl -n "__fish_seen_subcommand_from eval; and not __fish_seen_subcommand_from init" -a "init (skillctl __complete skills 2>/dev/null)"
@@ -434,6 +436,7 @@ Register-ArgumentCompleter -Native -CommandName skillctl -ScriptBlock {
       'pin'        { $candidates = @(skillctl __complete skills 2>$null) }
       'unpin'      { $candidates = @(skillctl __complete skills 2>$null) }
       'uninstall'  { $candidates = @(skillctl __complete skills 2>$null) }
+      'rollback'   { $candidates = @(skillctl __complete skills 2>$null) }
       'rename'     { $candidates = if ($tokens.Count -le 3 -and $wordToComplete -ne '' -or $tokens.Count -eq 2) { @(skillctl __complete skills 2>$null) } else { @() } }
       'eval'       { $candidates = if ($tokens.Count -le 3 -and $wordToComplete -ne '' -or $tokens.Count -eq 2) { @('init') + @(skillctl __complete skills 2>$null) } else { @(skillctl __complete skills 2>$null) } }
       'global'     { $candidates = if ($tokens.Count -le 3 -and $wordToComplete -ne '' -or $tokens.Count -eq 2) { @('list','ls','add','rm','sync') } elseif ($sub2 -in @('add','rm')) { @(skillctl __complete targets 2>$null) } else { @() } }

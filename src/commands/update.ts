@@ -12,6 +12,7 @@ import {
   isValidAuditRuleCode,
   type BlockedAuditReason,
 } from "../audit.js";
+import { createSkillBackup } from "../backups.js";
 import { loadConfig } from "../config.js";
 import {
   defaultRunNpmSkillInstaller,
@@ -438,6 +439,15 @@ export async function runUpdateCommand(
         }
 
         if (!dryRun) {
+          if (localHash) {
+            await createSkillBackup(destDir, {
+              skill: name,
+              reason: "update",
+              isPrivate,
+              commit: prevCommit,
+              source: index.skills[name]?.source ?? source,
+            });
+          }
           if (isPrivate) {
             await fs.mkdir(privateLibraryDir, { recursive: true });
             await ensurePrivateLibraryIgnored(privateLibraryDir);

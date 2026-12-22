@@ -5,6 +5,7 @@ import * as p from "@clack/prompts";
 import pc from "picocolors";
 import YAML from "yaml";
 import { auditSkillDir, extractBlockedReasons } from "../audit.js";
+import { createSkillBackup } from "../backups.js";
 import { loadConfig, loadMergedProjectManifest } from "../config.js";
 import {
   ensureLibraryScaffold,
@@ -378,14 +379,23 @@ export async function runExtractCommand(
     }
 
     await ensureLibraryScaffold(config.libraryPath);
-    // Guard against following symlinks on --overwrite
+    // Guard against following symlinks on --overwrite, and snapshot existing real directory
+    let existingSkillDirStat: Awaited<ReturnType<typeof fs.lstat>> | null = null;
     try {
-      const dirStat = await fs.lstat(skillDir);
-      if (dirStat.isSymbolicLink()) {
-        await fs.unlink(skillDir);
+      existingSkillDirStat = await fs.lstat(skillDir);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code !== "ENOENT") {
+        throw err;
       }
-    } catch {
-      // does not exist
+    }
+    if (existingSkillDirStat?.isSymbolicLink()) {
+      await fs.unlink(skillDir);
+    } else if (existingSkillDirStat?.isDirectory()) {
+      await createSkillBackup(skillDir, {
+        skill: skillName,
+        reason: "extract",
+        isPrivate: false,
+      });
     }
     await fs.mkdir(skillDir, { recursive: true });
     try {

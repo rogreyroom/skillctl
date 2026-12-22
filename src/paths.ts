@@ -251,6 +251,14 @@ export function getTempSkillsRootDir(): string {
   return path.join(getConfigDir(), "temp");
 }
 
+export function getBackupsRootDir(): string {
+  return path.join(getConfigDir(), "backups");
+}
+
+export function getSkillBackupsDir(skillName: string): string {
+  return resolveSafeChildPath(getBackupsRootDir(), skillName);
+}
+
 export function getProjectTempSkillsDir(projectDir: string): string {
   const hash = crypto
     .createHash("sha256")

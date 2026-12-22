@@ -4,6 +4,7 @@ import path from "node:path";
 import * as p from "@clack/prompts";
 import pc from "picocolors";
 import YAML from "yaml";
+import { createSkillBackup } from "../backups.js";
 import {
   loadConfig,
   loadMergedProjectManifest,
@@ -844,6 +845,16 @@ export async function runRenameSkillCommand(
 
   // Capture pre-rename library hash so we can distinguish clean vs drifted `--copy` project skills
   const preLibHash = await computeDirHash(oldDir);
+
+  // Create pre-mutation snapshot under oldName before renaming
+  await createSkillBackup(oldDir, {
+    skill: oldName,
+    reason: "rename",
+    isPrivate,
+    commit: index.skills[oldName]?.commit,
+    source: index.skills[oldName]?.source,
+    renamedTo: newName,
+  });
 
   await renameDirSafe(baseDir, oldDir, newDir, isCaseOnlyRename);
 
