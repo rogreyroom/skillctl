@@ -6,12 +6,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import YAML from "yaml";
 import { AUDIT_RULE_CODES, sanitizeSarifText } from "../src/audit.js";
 import { createDefaultConfig, saveConfig } from "../src/config.js";
+import { validateSafeRegexPattern } from "../src/evals.js";
 import { ensureLibraryScaffold } from "../src/library.js";
 import {
   getLibrarySkillsDir,
   getProjectAgentsSkillsDir,
 } from "../src/paths.js";
 import { runAuditCommand } from "../src/commands/audit.js";
+import { runEvalCommand } from "../src/commands/eval.js";
 import { runProjectAddCommand } from "../src/commands/project.js";
 
 const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -162,5 +164,130 @@ describe("Phase 6 (v0.15.0): SARIF 2.1.0, Expanded Evals, and Offline Mode", () 
     );
     expect(uploadStep).toBeDefined();
     expect(uploadStep!.uses).toMatch(/@[0-9a-f]{40}$/);
+  });
+
+  it("supports regex eval assertions with ReDoS validation, --concurrency, gemini/opencode agents, and junit/markdown formats", async () => {
+    // 1. ReDoS / regex safety checks
+    expect(validateSafeRegexPattern("^v\\d+\\.\\d+\\.\\d+$").valid).toBe(true);
+    expect(validateSafeRegexPattern("(a+)+").valid).toBe(false);
+    expect(validateSafeRegexPattern("(foo|foobar)+").valid).toBe(false);
+    expect(validateSafeRegexPattern("(\\w+)\\1").valid).toBe(false);
+    expect(validateSafeRegexPattern("a".repeat(300)).valid).toBe(false);
+
+    const pubSkillsDir = getLibrarySkillsDir(libraryPath);
+    const skillDir = await writeSkill(
+      pubSkillsDir,
+      "release-helper",
+      "Guides semantic version releases and changelog verification. Use when releasing packages.",
+    );
+
+    // Unsafe regex in evals.yaml is caught by schema validation
+    await fs.writeFile(
+      path.join(skillDir, "evals.yaml"),
+      YAML.stringify({
+        version: 1,
+        should_trigger: ["Help me release a new package version"],
+        cases: [
+          {
+            name: "bad-regex",
+            prompt: "Release v1.0.0",
+            expect_matches: ["(a+)+"],
+          },
+        ],
+      }),
+      "utf8",
+    );
+    const badCap = captureLogs();
+    await runEvalCommand(["release-helper"], { json: true });
+    badCap.restore();
+    const badPayload = JSON.parse(badCap.logs.join("\n"));
+    expect(badPayload.passed).toBe(false);
+    expect(badPayload.results[0].schemaErrors[0]).toContain("ReDoS");
+    expect(process.exitCode).toBe(1);
+    process.exitCode = 0;
+
+    // Valid evals.yaml with expect_matches & expect_not_matches across 3 cases
+    await fs.writeFile(
+      path.join(skillDir, "evals.yaml"),
+      YAML.stringify({
+        version: 1,
+        should_trigger: ["Help me release a new package version"],
+        should_not_trigger: ["Format a standalone CSS stylesheet"],
+        cases: [
+          {
+            name: "semver-tag",
+            prompt: "Print release tag",
+            expect_matches: ["^v\\d+\\.\\d+\\.\\d+$"],
+            expect_not_matches: ["\\bTODO\\b"],
+          },
+          {
+            name: "changelog-check",
+            prompt: "Verify changelog",
+            expect_matches: ["CHANGELOG\\.md"],
+          },
+          {
+            name: "failing-case",
+            prompt: "Run dry check",
+            expect_matches: ["MUST_APPEAR"],
+            expect_not_matches: ["FORBIDDEN_TOKEN"],
+          },
+        ],
+      }),
+      "utf8",
+    );
+
+    // 2. Test bounded --concurrency 2 + gemini agent + junit format
+    let activeCount = 0;
+    let maxObservedConcurrency = 0;
+    const seenAgents = new Set<string>();
+    const mockRunner = async (opts: {
+      agent: string;
+      prompt: string;
+    }): Promise<string> => {
+      seenAgents.add(opts.agent);
+      activeCount++;
+      maxObservedConcurrency = Math.max(maxObservedConcurrency, activeCount);
+      await new Promise((r) => setTimeout(r, 25));
+      activeCount--;
+      if (opts.prompt.includes("Print release tag")) return "v1.2.3";
+      if (opts.prompt.includes("Verify changelog")) return "Updated CHANGELOG.md cleanly.";
+      return "Output with FORBIDDEN_TOKEN & <xml>";
+    };
+
+    const junitCap = captureLogs();
+    await runEvalCommand(["release-helper"], {
+      agent: "gemini",
+      concurrency: 2,
+      format: "junit",
+      agentRunner: mockRunner,
+    });
+    junitCap.restore();
+    expect(seenAgents.has("gemini")).toBe(true);
+    expect(maxObservedConcurrency).toBe(2);
+    expect(process.exitCode).toBe(1);
+    const junitXml = junitCap.logs.join("\n");
+    expect(junitXml).toContain('<?xml version="1.0" encoding="UTF-8"?>');
+    expect(junitXml).toContain('<testsuite name="release-helper"');
+    expect(junitXml).toContain('name="case:semver-tag" />');
+    expect(junitXml).toContain('name="case:failing-case">');
+    expect(junitXml).toContain("MUST_APPEAR");
+    expect(junitXml).toContain("FORBIDDEN_TOKEN");
+    process.exitCode = 0;
+
+    // 3. Test opencode agent + markdown format
+    const mdCap = captureLogs();
+    await runEvalCommand(["release-helper"], {
+      agent: "opencode",
+      concurrency: 2,
+      format: "markdown",
+      agentRunner: mockRunner,
+    });
+    mdCap.restore();
+    expect(seenAgents.has("opencode")).toBe(true);
+    const mdOut = mdCap.logs.join("\n");
+    expect(mdOut).toContain("## skillctl eval ❌ FAIL");
+    expect(mdOut).toContain("`opencode`");
+    expect(mdOut).toContain("| `release-helper` | FAIL |");
+    expect(mdOut).toContain("### Failures");
   });
 });

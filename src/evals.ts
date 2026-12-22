@@ -15,12 +15,23 @@ import type { SkillInfo } from "./types.js";
 
 const EVAL_MAX_OUTPUT_BYTES = 4 * 1024 * 1024;
 const EVAL_MAX_FILE_BYTES = 512 * 1024;
+export const MAX_EVAL_REGEX_LENGTH = 256;
+export const MAX_EVAL_CONCURRENCY = 16;
+
+export const EVAL_AGENTS = ["claude", "codex", "gemini", "opencode"] as const;
+export type EvalAgent = (typeof EVAL_AGENTS)[number];
+
+export function isValidEvalAgent(val: string): val is EvalAgent {
+  return (EVAL_AGENTS as readonly string[]).includes(val);
+}
 
 export interface EvalTaskCase {
   name: string;
   prompt: string;
   expect_contains?: string[];
   expect_not_contains?: string[];
+  expect_matches?: string[];
+  expect_not_matches?: string[];
 }
 
 export interface SkillEvals {
@@ -52,11 +63,168 @@ export interface EvalCaseRunResult {
 }
 
 export type EvalAgentRunner = (opts: {
-  agent: "claude" | "codex";
+  agent: EvalAgent;
   cwd: string;
   prompt: string;
   timeoutMs: number;
 }) => Promise<string>;
+
+export interface SkillEvalReport {
+  skill: string;
+  filePath: string | null;
+  schemaErrors: string[];
+  triggerChecks: TriggerHeuristicCheck[];
+  caseResults: EvalCaseRunResult[];
+  passed: boolean;
+}
+
+/**
+ * Validate a user-supplied regex pattern against ReDoS hazards (length cap,
+ * backreferences, nested quantifiers, and quantified alternations) before
+ * compiling it for eval assertions.
+ */
+export function validateSafeRegexPattern(
+  pattern: string,
+): { valid: true; regex: RegExp } | { valid: false; error: string } {
+  if (typeof pattern !== "string" || pattern.length === 0) {
+    return { valid: false, error: "Regex pattern must be a non-empty string." };
+  }
+  if (pattern.length > MAX_EVAL_REGEX_LENGTH) {
+    return {
+      valid: false,
+      error: `Regex pattern exceeds ${MAX_EVAL_REGEX_LENGTH} character limit.`,
+    };
+  }
+
+  // Linear scan tracking character classes, escapes, group nesting, quantifiers, and alternations
+  interface GroupFrame {
+    hasQuantifier: boolean;
+    hasAlternation: boolean;
+  }
+  const stack: GroupFrame[] = [{ hasQuantifier: false, hasAlternation: false }];
+  let inCharClass = false;
+
+  const readQuantifierAt = (
+    idx: number,
+  ): { isQuantifier: boolean; unbounded: boolean; endIdx: number } => {
+    const ch = pattern[idx];
+    if (ch === "+" || ch === "*") {
+      let endIdx = idx;
+      if (pattern[idx + 1] === "?") endIdx++;
+      return { isQuantifier: true, unbounded: true, endIdx };
+    }
+    if (ch === "?") {
+      let endIdx = idx;
+      if (pattern[idx + 1] === "?") endIdx++;
+      return { isQuantifier: true, unbounded: false, endIdx };
+    }
+    if (ch === "{") {
+      const m = pattern.slice(idx).match(/^\{(\d+)(,(\d*))?\}\??/);
+      if (m) {
+        const min = Number.parseInt(m[1]!, 10);
+        const hasComma = m[2] !== undefined;
+        const maxStr = m[3];
+        const max =
+          !hasComma ? min : maxStr ? Number.parseInt(maxStr, 10) : Infinity;
+        return {
+          isQuantifier: true,
+          unbounded: max === Infinity || max > 1,
+          endIdx: idx + m[0].length - 1,
+        };
+      }
+    }
+    return { isQuantifier: false, unbounded: false, endIdx: idx };
+  };
+
+  for (let i = 0; i < pattern.length; i++) {
+    const ch = pattern[i]!;
+    if (ch === "\\") {
+      const next = pattern[i + 1];
+      if (!inCharClass && next !== undefined) {
+        if ((next >= "1" && next <= "9") || next === "k") {
+          return {
+            valid: false,
+            error: "Regex backreferences are not allowed in eval assertions.",
+          };
+        }
+      }
+      i++; // skip escaped char
+      continue;
+    }
+
+    if (inCharClass) {
+      if (ch === "]") inCharClass = false;
+      continue;
+    }
+
+    if (ch === "[") {
+      inCharClass = true;
+      continue;
+    }
+
+    if (ch === "(") {
+      stack.push({ hasQuantifier: false, hasAlternation: false });
+      continue;
+    }
+
+    if (ch === "|") {
+      stack[stack.length - 1]!.hasAlternation = true;
+      continue;
+    }
+
+    if (ch === ")") {
+      if (stack.length > 1) {
+        const closed = stack.pop()!;
+        const q = readQuantifierAt(i + 1);
+        if (q.isQuantifier && q.unbounded) {
+          if (closed.hasQuantifier) {
+            return {
+              valid: false,
+              error:
+                "Nested quantifiers in regex are disallowed (ReDoS risk).",
+            };
+          }
+          if (closed.hasAlternation) {
+            return {
+              valid: false,
+              error:
+                "Repeated alternation group in regex is disallowed (ReDoS risk).",
+            };
+          }
+        }
+        const parent = stack[stack.length - 1]!;
+        if (closed.hasQuantifier || (q.isQuantifier && q.unbounded)) {
+          parent.hasQuantifier = true;
+        }
+        if (closed.hasAlternation) {
+          parent.hasAlternation = true;
+        }
+        if (q.isQuantifier) {
+          i = q.endIdx;
+        }
+      }
+      continue;
+    }
+
+    const q = readQuantifierAt(i);
+    if (q.isQuantifier) {
+      if (q.unbounded) {
+        stack[stack.length - 1]!.hasQuantifier = true;
+      }
+      i = q.endIdx;
+    }
+  }
+
+  try {
+    const regex = new RegExp(pattern, "im");
+    return { valid: true, regex };
+  } catch (err) {
+    return {
+      valid: false,
+      error: `Invalid regular expression: ${err instanceof Error ? err.message : String(err)}`,
+    };
+  }
+}
 
 export async function findEvalsFile(skillDir: string): Promise<string | null> {
   for (const candidate of ["evals.yaml", "evals.yml"]) {
@@ -216,14 +384,42 @@ export async function loadSkillEvals(
           `cases[${i}].expect_not_contains`,
           errors,
         );
+        const expectMatches = validateStringArray(
+          c.expect_matches,
+          `cases[${i}].expect_matches`,
+          errors,
+        );
+        const expectNotMatches = validateStringArray(
+          c.expect_not_matches,
+          `cases[${i}].expect_not_matches`,
+          errors,
+        );
+        for (let rIdx = 0; rIdx < expectMatches.length; rIdx++) {
+          const check = validateSafeRegexPattern(expectMatches[rIdx]!);
+          if (!check.valid) {
+            errors.push(
+              `"cases[${i}].expect_matches[${rIdx}]": ${check.error}`,
+            );
+          }
+        }
+        for (let rIdx = 0; rIdx < expectNotMatches.length; rIdx++) {
+          const check = validateSafeRegexPattern(expectNotMatches[rIdx]!);
+          if (!check.valid) {
+            errors.push(
+              `"cases[${i}].expect_not_matches[${rIdx}]": ${check.error}`,
+            );
+          }
+        }
         if (
           name &&
           prompt &&
           c.expect_contains === undefined &&
-          c.expect_not_contains === undefined
+          c.expect_not_contains === undefined &&
+          c.expect_matches === undefined &&
+          c.expect_not_matches === undefined
         ) {
           errors.push(
-            `"cases[${i}]" ("${name}") must specify at least one expect_contains or expect_not_contains assertion.`,
+            `"cases[${i}]" ("${name}") must specify at least one assertion (expect_contains, expect_not_contains, expect_matches, or expect_not_matches).`,
           );
         }
         if (name && prompt) {
@@ -235,6 +431,12 @@ export async function loadSkillEvals(
               : {}),
             ...(expectNotContains.length > 0
               ? { expect_not_contains: expectNotContains }
+              : {}),
+            ...(expectMatches.length > 0
+              ? { expect_matches: expectMatches }
+              : {}),
+            ...(expectNotMatches.length > 0
+              ? { expect_not_matches: expectNotMatches }
               : {}),
           });
         }
@@ -366,12 +568,76 @@ export function buildStarterEvalsYaml(
   return (
     `# Agent Skill evaluation harness for "${skill.name}"\n` +
     `# Validate with: skillctl eval ${skill.name}\n` +
-    `# Run live agent cases with: skillctl eval ${skill.name} --agent claude|codex\n` +
+    `# Run live agent cases with: skillctl eval ${skill.name} --agent claude|codex|gemini|opencode\n` +
     YAML.stringify(doc)
   );
 }
 
-function buildMinimalAgentEnv(agent: "claude" | "codex"): NodeJS.ProcessEnv {
+function buildMinimalAgentEnv(agent: EvalAgent): NodeJS.ProcessEnv {
+  const agentKeys: string[] =
+    agent === "claude"
+      ? [
+          "ANTHROPIC_API_KEY",
+          "ANTHROPIC_AUTH_TOKEN",
+          "ANTHROPIC_BASE_URL",
+          "CLAUDE_CODE_OAUTH_TOKEN",
+          "CLAUDE_CONFIG_DIR",
+          "CLAUDE_CODE_USE_BEDROCK",
+          "CLAUDE_CODE_USE_VERTEX",
+          "CLAUDE_CODE_USE_FOUNDRY",
+          ...(process.env.CLAUDE_CODE_USE_BEDROCK
+            ? [
+                "AWS_REGION",
+                "AWS_DEFAULT_REGION",
+                "AWS_PROFILE",
+                "AWS_ACCESS_KEY_ID",
+                "AWS_SECRET_ACCESS_KEY",
+                "AWS_SESSION_TOKEN",
+              ]
+            : []),
+          ...(process.env.CLAUDE_CODE_USE_VERTEX
+            ? [
+                "CLOUD_ML_REGION",
+                "ANTHROPIC_VERTEX_PROJECT_ID",
+                "GOOGLE_APPLICATION_CREDENTIALS",
+              ]
+            : []),
+          ...(process.env.CLAUDE_CODE_USE_FOUNDRY
+            ? [
+                "AZURE_FOUNDRY_RESOURCE",
+                "ANTHROPIC_FOUNDRY_RESOURCE",
+                "ANTHROPIC_FOUNDRY_BASE_URL",
+                "ANTHROPIC_FOUNDRY_API_KEY",
+              ]
+            : []),
+        ]
+      : agent === "codex"
+        ? [
+            "OPENAI_API_KEY",
+            "CODEX_API_KEY",
+            "OPENAI_BASE_URL",
+            "OPENAI_ORG_ID",
+            "OPENAI_PROJECT_ID",
+            "CODEX_HOME",
+          ]
+        : agent === "gemini"
+          ? [
+              "GEMINI_API_KEY",
+              "GOOGLE_API_KEY",
+              "GOOGLE_CLOUD_PROJECT",
+              "GOOGLE_CLOUD_LOCATION",
+              "GOOGLE_APPLICATION_CREDENTIALS",
+              "GOOGLE_GENAI_USE_VERTEXAI",
+            ]
+          : [
+              "OPENAI_API_KEY",
+              "ANTHROPIC_API_KEY",
+              "GEMINI_API_KEY",
+              "OPENROUTER_API_KEY",
+              "OPENCODE_CONFIG",
+              "OPENCODE_CONFIG_DIR",
+            ];
+
   const allowKeys = [
     "PATH",
     "Path",
@@ -413,50 +679,7 @@ function buildMinimalAgentEnv(agent: "claude" | "codex"): NodeJS.ProcessEnv {
     "https_proxy",
     "no_proxy",
     "all_proxy",
-    ...(agent === "claude"
-      ? [
-          "ANTHROPIC_API_KEY",
-          "ANTHROPIC_AUTH_TOKEN",
-          "ANTHROPIC_BASE_URL",
-          "CLAUDE_CODE_OAUTH_TOKEN",
-          "CLAUDE_CONFIG_DIR",
-          "CLAUDE_CODE_USE_BEDROCK",
-          "CLAUDE_CODE_USE_VERTEX",
-          "CLAUDE_CODE_USE_FOUNDRY",
-          ...(process.env.CLAUDE_CODE_USE_BEDROCK
-            ? [
-                "AWS_REGION",
-                "AWS_DEFAULT_REGION",
-                "AWS_PROFILE",
-                "AWS_ACCESS_KEY_ID",
-                "AWS_SECRET_ACCESS_KEY",
-                "AWS_SESSION_TOKEN",
-              ]
-            : []),
-          ...(process.env.CLAUDE_CODE_USE_VERTEX
-            ? [
-                "CLOUD_ML_REGION",
-                "ANTHROPIC_VERTEX_PROJECT_ID",
-                "GOOGLE_APPLICATION_CREDENTIALS",
-              ]
-            : []),
-          ...(process.env.CLAUDE_CODE_USE_FOUNDRY
-            ? [
-                "AZURE_FOUNDRY_RESOURCE",
-                "ANTHROPIC_FOUNDRY_RESOURCE",
-                "ANTHROPIC_FOUNDRY_BASE_URL",
-                "ANTHROPIC_FOUNDRY_API_KEY",
-              ]
-            : []),
-        ]
-      : [
-          "OPENAI_API_KEY",
-          "CODEX_API_KEY",
-          "OPENAI_BASE_URL",
-          "OPENAI_ORG_ID",
-          "OPENAI_PROJECT_ID",
-          "CODEX_HOME",
-        ]),
+    ...agentKeys,
   ];
   const env: NodeJS.ProcessEnv = {};
   for (const key of allowKeys) {
@@ -533,14 +756,17 @@ export const defaultEvalAgentRunner: EvalAgentRunner = async ({
   prompt,
   timeoutMs,
 }) => {
-  const bin = agent === "claude" ? "claude" : "codex";
+  const bin = agent;
   const resolved = resolveWindowsExecutable(bin);
-  const args = [
-    ...resolved.prefixArgs,
-    ...(agent === "claude"
+  const agentArgs: string[] =
+    agent === "claude"
       ? ["-p", "--output-format", "text", "--", prompt]
-      : ["exec", "--", prompt]),
-  ];
+      : agent === "codex"
+        ? ["exec", "--", prompt]
+        : agent === "gemini"
+          ? ["--output-format", "text", `--prompt=${prompt}`]
+          : ["run", "--", prompt];
+  const args = [...resolved.prefixArgs, ...agentArgs];
 
   return await new Promise<string>((resolve, reject) => {
     const useDetached = process.platform !== "win32";
@@ -653,83 +879,305 @@ export const defaultEvalAgentRunner: EvalAgentRunner = async ({
   });
 };
 
+async function stageIsolatedEvalWorkspace(
+  skill: SkillInfo,
+): Promise<string> {
+  const tempWork = await fs.mkdtemp(path.join(os.tmpdir(), "skillctl-eval-"));
+  // Stage the skill in an isolated workspace for both .agents/skills and .claude/skills,
+  // stripping evals.yaml / evals.yml so the agent under test cannot read its own rubric.
+  const agentsDest = resolveSafeChildPath(
+    getProjectAgentsSkillsDir(tempWork),
+    skill.name,
+  );
+  const claudeDest = resolveSafeChildPath(
+    getProjectClaudeSkillsDir(tempWork),
+    skill.name,
+  );
+  await copySkillDir(skill.dirPath, agentsDest);
+  await copySkillDir(skill.dirPath, claudeDest);
+  for (const dest of [agentsDest, claudeDest]) {
+    for (const evalFile of ["evals.yaml", "evals.yml"]) {
+      await fs.rm(path.join(dest, evalFile), { force: true });
+    }
+  }
+  return tempWork;
+}
+
+function evaluateCaseOutput(c: EvalTaskCase, output: string): string[] {
+  const failures: string[] = [];
+  const lowerOut = output.toLowerCase();
+  for (const expected of c.expect_contains ?? []) {
+    if (!lowerOut.includes(expected.toLowerCase())) {
+      failures.push(`Expected output to contain "${expected}".`);
+    }
+  }
+  for (const forbidden of c.expect_not_contains ?? []) {
+    if (lowerOut.includes(forbidden.toLowerCase())) {
+      failures.push(`Expected output NOT to contain "${forbidden}".`);
+    }
+  }
+  for (const pattern of c.expect_matches ?? []) {
+    const check = validateSafeRegexPattern(pattern);
+    if (!check.valid) {
+      failures.push(`Unsafe/invalid expect_matches pattern "${pattern}": ${check.error}`);
+    } else if (!check.regex.test(output)) {
+      failures.push(`Expected output to match /${pattern}/im.`);
+    }
+  }
+  for (const pattern of c.expect_not_matches ?? []) {
+    const check = validateSafeRegexPattern(pattern);
+    if (!check.valid) {
+      failures.push(`Unsafe/invalid expect_not_matches pattern "${pattern}": ${check.error}`);
+    } else if (check.regex.test(output)) {
+      failures.push(`Expected output NOT to match /${pattern}/im.`);
+    }
+  }
+  return failures;
+}
+
 export async function runLiveEvalCases(
   skill: SkillInfo,
   evals: SkillEvals,
   options: {
-    agent: "claude" | "codex";
+    agent: EvalAgent;
     timeoutMs?: number;
+    concurrency?: number;
     agentRunner?: EvalAgentRunner;
   },
 ): Promise<EvalCaseRunResult[]> {
   if (evals.cases.length === 0) return [];
   const timeoutMs = options.timeoutMs ?? 60_000;
+  const concurrency = Math.max(
+    1,
+    Math.min(
+      MAX_EVAL_CONCURRENCY,
+      Math.floor(options.concurrency ?? 1),
+      evals.cases.length,
+    ),
+  );
   const runner = options.agentRunner ?? defaultEvalAgentRunner;
 
-  const tempWork = await fs.mkdtemp(path.join(os.tmpdir(), "skillctl-eval-"));
-  try {
-    // Stage the skill in an isolated workspace for both .agents/skills and .claude/skills,
-    // stripping evals.yaml / evals.yml so the agent under test cannot read its own rubric.
-    const agentsDest = resolveSafeChildPath(
-      getProjectAgentsSkillsDir(tempWork),
-      skill.name,
-    );
-    const claudeDest = resolveSafeChildPath(
-      getProjectClaudeSkillsDir(tempWork),
-      skill.name,
-    );
-    await copySkillDir(skill.dirPath, agentsDest);
-    await copySkillDir(skill.dirPath, claudeDest);
-    for (const dest of [agentsDest, claudeDest]) {
-      for (const evalFile of ["evals.yaml", "evals.yml"]) {
-        await fs.rm(path.join(dest, evalFile), { force: true });
-      }
-    }
+  const results = new Array<EvalCaseRunResult>(evals.cases.length);
+  let nextIdx = 0;
 
-    const results: EvalCaseRunResult[] = [];
-    for (const c of evals.cases) {
-      const failures: string[] = [];
-      let output = "";
-      try {
-        output = await runner({
-          agent: options.agent,
-          cwd: tempWork,
-          prompt: c.prompt,
-          timeoutMs,
-        });
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        results.push({
+  const worker = async (): Promise<void> => {
+    const tempWork = await stageIsolatedEvalWorkspace(skill);
+    try {
+      while (true) {
+        const idx = nextIdx++;
+        if (idx >= evals.cases.length) break;
+        const c = evals.cases[idx]!;
+        let output = "";
+        try {
+          output = await runner({
+            agent: options.agent,
+            cwd: tempWork,
+            prompt: c.prompt,
+            timeoutMs,
+          });
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          results[idx] = {
+            name: c.name,
+            prompt: c.prompt,
+            passed: false,
+            failures: [`Agent execution failed: ${msg}`],
+          };
+          continue;
+        }
+        const failures = evaluateCaseOutput(c, output);
+        results[idx] = {
           name: c.name,
           prompt: c.prompt,
-          passed: false,
-          failures: [`Agent execution failed: ${msg}`],
-        });
-        continue;
+          passed: failures.length === 0,
+          failures,
+          outputPreview: output.trim().slice(0, 200),
+        };
       }
-
-      const lowerOut = output.toLowerCase();
-      for (const expected of c.expect_contains ?? []) {
-        if (!lowerOut.includes(expected.toLowerCase())) {
-          failures.push(`Expected output to contain "${expected}".`);
-        }
-      }
-      for (const forbidden of c.expect_not_contains ?? []) {
-        if (lowerOut.includes(forbidden.toLowerCase())) {
-          failures.push(`Expected output NOT to contain "${forbidden}".`);
-        }
-      }
-
-      results.push({
-        name: c.name,
-        prompt: c.prompt,
-        passed: failures.length === 0,
-        failures,
-        outputPreview: output.trim().slice(0, 200),
-      });
+    } finally {
+      await fs.rm(tempWork, { recursive: true, force: true });
     }
-    return results;
-  } finally {
-    await fs.rm(tempWork, { recursive: true, force: true });
+  };
+
+  await Promise.all(Array.from({ length: concurrency }, () => worker()));
+  return results;
+}
+
+function escapeXml(raw: string): string {
+  return raw
+    // Strip illegal XML 1.0 control characters
+    .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&apos;");
+}
+
+function escapeMdCell(raw: string): string {
+  return raw
+    .replace(/[\r\n]+/g, " ")
+    .replace(/\|/g, "\\|")
+    .trim();
+}
+
+export function formatEvalJunitXml(summary: {
+  results: SkillEvalReport[];
+  missing: string[];
+  strict: boolean;
+}): string {
+  const suites: string[] = [];
+  let totalTests = 0;
+  let totalFailures = 0;
+
+  if (summary.missing.length > 0) {
+    const casesXml = summary.missing.map((m) => {
+      totalTests++;
+      totalFailures++;
+      return `    <testcase classname="skillctl.eval" name="missing:${escapeXml(m)}">\n      <failure message="Skill not found in library">${escapeXml(`Skill "${m}" not found in library.`)}</failure>\n    </testcase>`;
+    });
+    suites.push(
+      `  <testsuite name="missing-skills" tests="${summary.missing.length}" failures="${summary.missing.length}">\n${casesXml.join("\n")}\n  </testsuite>`,
+    );
   }
+
+  for (const r of summary.results) {
+    const casesXml: string[] = [];
+    let suiteTests = 0;
+    let suiteFailures = 0;
+
+    if (r.schemaErrors.length > 0) {
+      suiteTests++;
+      suiteFailures++;
+      casesXml.push(
+        `    <testcase classname="${escapeXml(r.skill)}" name="schema">\n      <failure message="evals.yaml schema error">${escapeXml(r.schemaErrors.join("\n"))}</failure>\n    </testcase>`,
+      );
+    } else {
+      suiteTests++;
+      casesXml.push(
+        `    <testcase classname="${escapeXml(r.skill)}" name="schema" />`,
+      );
+    }
+
+    for (let i = 0; i < r.triggerChecks.length; i++) {
+      const t = r.triggerChecks[i]!;
+      suiteTests++;
+      const caseName = `trigger[${i + 1}]:${t.expected}`;
+      if (!t.passed && summary.strict) {
+        suiteFailures++;
+        const msg =
+          t.expected === "trigger"
+            ? `Should trigger prompt did not match skill keywords: ${t.prompt}`
+            : `Should NOT trigger prompt overlapped (${t.matchedKeywords.join(", ")}): ${t.prompt}`;
+        casesXml.push(
+          `    <testcase classname="${escapeXml(r.skill)}" name="${escapeXml(caseName)}">\n      <failure message="Trigger heuristic failed">${escapeXml(msg)}</failure>\n    </testcase>`,
+        );
+      } else {
+        casesXml.push(
+          `    <testcase classname="${escapeXml(r.skill)}" name="${escapeXml(caseName)}" />`,
+        );
+      }
+    }
+
+    for (const c of r.caseResults) {
+      suiteTests++;
+      if (!c.passed) {
+        suiteFailures++;
+        casesXml.push(
+          `    <testcase classname="${escapeXml(r.skill)}" name="case:${escapeXml(c.name)}">\n      <failure message="Eval case failed">${escapeXml(c.failures.join("\n"))}</failure>\n    </testcase>`,
+        );
+      } else {
+        casesXml.push(
+          `    <testcase classname="${escapeXml(r.skill)}" name="case:${escapeXml(c.name)}" />`,
+        );
+      }
+    }
+
+    totalTests += suiteTests;
+    totalFailures += suiteFailures;
+    suites.push(
+      `  <testsuite name="${escapeXml(r.skill)}" tests="${suiteTests}" failures="${suiteFailures}">\n${casesXml.join("\n")}\n  </testsuite>`,
+    );
+  }
+
+  return [
+    `<?xml version="1.0" encoding="UTF-8"?>`,
+    `<testsuites name="skillctl-eval" tests="${totalTests}" failures="${totalFailures}">`,
+    ...suites,
+    `</testsuites>`,
+  ].join("\n");
+}
+
+export function formatEvalMarkdown(summary: {
+  passed: boolean;
+  agent: EvalAgent | null;
+  strict: boolean;
+  results: SkillEvalReport[];
+  missing: string[];
+}): string {
+  const lines: string[] = [
+    `## skillctl eval ${summary.passed ? "✅ PASS" : "❌ FAIL"}`,
+    "",
+    `- **Skills evaluated:** ${summary.results.length}`,
+    `- **Mode:** ${summary.agent ? `live agent (\`${summary.agent}\`)` : "static schema + trigger heuristic"}${summary.strict ? " (strict)" : ""}`,
+    "",
+  ];
+
+  if (summary.missing.length > 0) {
+    lines.push(
+      `> **Missing skills:** ${summary.missing.map((m) => `\`${escapeMdCell(m)}\``).join(", ")}`,
+      "",
+    );
+  }
+
+  if (summary.results.length > 0) {
+    lines.push(
+      "| Skill | Status | Schema | Triggers | Live Cases |",
+      "| --- | --- | --- | --- | --- |",
+    );
+    for (const r of summary.results) {
+      const trigPassed = r.triggerChecks.filter((t) => t.passed).length;
+      const trigCol =
+        r.triggerChecks.length > 0
+          ? `${trigPassed}/${r.triggerChecks.length}`
+          : "—";
+      const casePassed = r.caseResults.filter((c) => c.passed).length;
+      const caseCol =
+        r.caseResults.length > 0
+          ? `${casePassed}/${r.caseResults.length}`
+          : "—";
+      const schemaCol =
+        r.schemaErrors.length === 0
+          ? "ok"
+          : `${r.schemaErrors.length} error(s)`;
+      lines.push(
+        `| \`${escapeMdCell(r.skill)}\` | ${r.passed ? "PASS" : "FAIL"} | ${schemaCol} | ${trigCol} | ${caseCol} |`,
+      );
+    }
+    lines.push("");
+
+    const failedSkills = summary.results.filter((r) => !r.passed);
+    if (failedSkills.length > 0) {
+      lines.push("### Failures", "");
+      for (const r of failedSkills) {
+        lines.push(`#### \`${escapeMdCell(r.skill)}\``);
+        for (const err of r.schemaErrors) {
+          lines.push(`- **Schema:** ${escapeMdCell(err)}`);
+        }
+        for (const t of r.triggerChecks.filter((x) => !x.passed)) {
+          lines.push(
+            `- **Trigger (${t.expected}):** ${escapeMdCell(t.prompt)}`,
+          );
+        }
+        for (const c of r.caseResults.filter((x) => !x.passed)) {
+          lines.push(
+            `- **Case \`${escapeMdCell(c.name)}\`:** ${escapeMdCell(c.failures.join("; "))}`,
+          );
+        }
+        lines.push("");
+      }
+    }
+  }
+
+  return lines.join("\n").trimEnd();
 }

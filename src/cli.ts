@@ -556,9 +556,11 @@ program
 const evalCmd = program
   .command("eval [skills...]")
   .enablePositionalOptions()
-  .description("Validate evals.yaml harnesses, score trigger heuristics, and optionally run live cases via claude or codex")
-  .option("--agent <claude|codex>", "Run eval task cases live using your local authenticated claude or codex CLI")
+  .description("Validate evals.yaml harnesses, score trigger heuristics, and optionally run live cases via claude, codex, gemini, or opencode")
+  .option("--agent <claude|codex|gemini|opencode>", "Run eval task cases live using your local authenticated agent CLI")
   .option("--timeout <seconds>", "Per-case timeout in seconds (default: 60)", parseStrictPositiveFloat)
+  .option("--concurrency <n>", "Bounded parallel case execution (1-16, default: 1)", parseStrictPositiveInt)
+  .option("--format <text|json|junit|markdown>", "Output format: text (default), json, junit, or markdown")
   .option("--strict", "Exit with code 1 if any heuristic trigger check warns")
   .option("--ci", "Alias for --strict (recommended for CI pipelines)")
   .option("--json", "Output machine-readable JSON")

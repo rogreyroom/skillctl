@@ -5,13 +5,18 @@ import pc from "picocolors";
 import { loadConfig } from "../config.js";
 import {
   buildStarterEvalsYaml,
+  EVAL_AGENTS,
   evaluateTriggersHeuristic,
   findEvalsFile,
+  formatEvalJunitXml,
+  formatEvalMarkdown,
+  isValidEvalAgent,
   loadSkillEvals,
+  MAX_EVAL_CONCURRENCY,
   runLiveEvalCases,
+  type EvalAgent,
   type EvalAgentRunner,
-  type EvalCaseRunResult,
-  type TriggerHeuristicCheck,
+  type SkillEvalReport,
 } from "../evals.js";
 import { listLibrarySkills } from "../library.js";
 import { getPrivateLibraryPath } from "../paths.js";
@@ -23,9 +28,13 @@ import {
   sectionHeader,
 } from "../ui.js";
 
+export type EvalOutputFormat = "text" | "json" | "junit" | "markdown";
+
 export interface EvalCommandOptions {
   agent?: string;
   timeout?: number;
+  concurrency?: number;
+  format?: EvalOutputFormat | string;
   strict?: boolean;
   ci?: boolean;
   json?: boolean;
@@ -114,7 +123,9 @@ export async function runEvalInitCommand(
     `${icons.ok} ${pc.green(`Created starter evals at ${targetPath}`)}`,
   );
   console.log(
-    pc.dim(`  Validate with \`skillctl eval ${sanitizeTerminalText(skill.name)}\` or run live with \`--agent claude|codex\`.`),
+    pc.dim(
+      `  Validate with \`skillctl eval ${sanitizeTerminalText(skill.name)}\` or run live with \`--agent claude|codex|gemini|opencode\`.`,
+    ),
   );
 }
 
@@ -122,13 +133,13 @@ export async function runEvalCommand(
   skillNames: string[],
   options: EvalCommandOptions = {},
 ): Promise<void> {
-  let agent: "claude" | "codex" | undefined;
+  let agent: EvalAgent | undefined;
   if (options.agent) {
     const norm = options.agent.trim().toLowerCase();
-    if (norm !== "claude" && norm !== "codex") {
+    if (!isValidEvalAgent(norm)) {
       console.error(
         pc.red(
-          `Unsupported --agent "${sanitizeTerminalText(options.agent)}". Supported agents: claude, codex.`,
+          `Unsupported --agent "${sanitizeTerminalText(options.agent)}". Supported agents: ${EVAL_AGENTS.join(", ")}.`,
         ),
       );
       process.exitCode = 1;
@@ -136,6 +147,49 @@ export async function runEvalCommand(
     }
     agent = norm;
   }
+
+  let outputFormat: EvalOutputFormat = options.json ? "json" : "text";
+  if (options.format !== undefined) {
+    const normFmt = String(options.format).trim().toLowerCase();
+    if (
+      normFmt !== "text" &&
+      normFmt !== "json" &&
+      normFmt !== "junit" &&
+      normFmt !== "markdown"
+    ) {
+      console.error(
+        pc.red(
+          `Invalid --format "${sanitizeTerminalText(String(options.format))}". Expected: text, json, junit, markdown.`,
+        ),
+      );
+      process.exitCode = 1;
+      return;
+    }
+    if (options.json && normFmt !== "json") {
+      console.error(
+        pc.red(`Cannot combine --json with --format ${normFmt}.`),
+      );
+      process.exitCode = 1;
+      return;
+    }
+    outputFormat = normFmt;
+  }
+
+  if (
+    options.concurrency !== undefined &&
+    (!Number.isInteger(options.concurrency) ||
+      options.concurrency < 1 ||
+      options.concurrency > MAX_EVAL_CONCURRENCY)
+  ) {
+    console.error(
+      pc.red(
+        `Invalid --concurrency value (${options.concurrency}). Must be an integer between 1 and ${MAX_EVAL_CONCURRENCY}.`,
+      ),
+    );
+    process.exitCode = 1;
+    return;
+  }
+  const concurrency = options.concurrency ?? 1;
 
   const MAX_TIMEOUT_SECONDS = 3600;
   if (
@@ -176,13 +230,31 @@ export async function runEvalCommand(
       : librarySkills.filter((s) => s.hasEvals);
 
   if (targets.length === 0 && missing.length === 0) {
-    if (options.json) {
+    if (outputFormat === "json") {
       console.log(
         JSON.stringify(
           { passed: true, evaluated: 0, missing: [], results: [] },
           null,
           2,
         ),
+      );
+      return;
+    }
+    if (outputFormat === "junit") {
+      console.log(
+        formatEvalJunitXml({ results: [], missing: [], strict: isStrict }),
+      );
+      return;
+    }
+    if (outputFormat === "markdown") {
+      console.log(
+        formatEvalMarkdown({
+          passed: true,
+          agent: agent ?? null,
+          strict: isStrict,
+          results: [],
+          missing: [],
+        }),
       );
       return;
     }
@@ -194,14 +266,7 @@ export async function runEvalCommand(
     return;
   }
 
-  const results: Array<{
-    skill: string;
-    filePath: string | null;
-    schemaErrors: string[];
-    triggerChecks: TriggerHeuristicCheck[];
-    caseResults: EvalCaseRunResult[];
-    passed: boolean;
-  }> = [];
+  const results: SkillEvalReport[] = [];
 
   for (const skill of targets) {
     const loaded = await loadSkillEvals(skill.dirPath);
@@ -227,6 +292,7 @@ export async function runEvalCommand(
         ? await runLiveEvalCases(skill, loaded.evals, {
             agent,
             timeoutMs,
+            concurrency,
             agentRunner: options.agentRunner,
           })
         : [];
@@ -251,7 +317,29 @@ export async function runEvalCommand(
   const overallPassed =
     missing.length === 0 && results.every((r) => r.passed);
 
-  if (options.json) {
+  if (outputFormat === "junit") {
+    console.log(
+      formatEvalJunitXml({ results, missing, strict: isStrict }),
+    );
+    if (!overallPassed) process.exitCode = 1;
+    return;
+  }
+
+  if (outputFormat === "markdown") {
+    console.log(
+      formatEvalMarkdown({
+        passed: overallPassed,
+        agent: agent ?? null,
+        strict: isStrict,
+        results,
+        missing,
+      }),
+    );
+    if (!overallPassed) process.exitCode = 1;
+    return;
+  }
+
+  if (outputFormat === "json") {
     console.log(
       JSON.stringify(
         {
