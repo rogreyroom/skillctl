@@ -11,6 +11,10 @@ import {
   isValidAuditRuleCode,
   type BlockedAuditReason,
 } from "../audit.js";
+import {
+  findSimilarLibrarySkills,
+  type SimilarSkillMatch,
+} from "../collisions.js";
 import { loadConfig } from "../config.js";
 import { findProjectDuplicates } from "../duplicates.js";
 import {
@@ -36,6 +40,7 @@ import {
   estimateTokens,
   inspectSkillDir,
   isValidSkillName,
+  listLibrarySkills,
   loadLibraryIndex,
   MAX_SKILL_NAME_LENGTH,
   saveLibraryIndex,
@@ -615,7 +620,14 @@ export async function runInstallCommand(
         );
       }
       const nameWidth = Math.max(...selected.map((s) => s.name.length), 12);
-      for (const item of selected) {
+      // Snapshot existing library skills before copying so we can warn about similar-skill overlaps
+    const preInstallLibrarySkills = await listLibrarySkills(
+      config.libraryPath,
+      privateLibraryDir,
+    ).catch(() => []);
+    const installedInfos: Array<{ name: string; description?: string }> = [];
+
+    for (const item of selected) {
         const badges = item.plugins.map((pl) => badge(sanitizeTerminalText(pl), "magenta"));
         if (isPrivateInstall) badges.unshift(badge("private", "yellow"));
         const audit = audits.get(item.name);
@@ -689,6 +701,13 @@ export async function runInstallCommand(
     const frontmatterHints: string[] = [];
     const overriddenAuditCodes = new Map<string, string[]>();
     const preIndex = await loadLibraryIndex(config.libraryPath);
+
+    // Snapshot existing library skills before copying so we can warn about similar-skill overlaps
+    const preInstallLibrarySkills = await listLibrarySkills(
+      config.libraryPath,
+      privateLibraryDir,
+    ).catch(() => []);
+    const installedInfos: Array<{ name: string; description?: string }> = [];
 
     for (const item of selected) {
       const skillName = item.name;
@@ -772,6 +791,10 @@ export async function runInstallCommand(
       }
       try {
         const postInfo = await inspectSkillDir(destDir);
+        installedInfos.push({
+          name: skillName,
+          description: postInfo.description ?? item.description,
+        });
         if (
           postInfo.issues.some(
             (i) =>
@@ -782,10 +805,15 @@ export async function runInstallCommand(
           frontmatterHints.push(skillName);
         }
       } catch {
-        // ignore post-install inspect errors
+        installedInfos.push({ name: skillName, description: item.description });
       }
       installed.push(skillName);
     }
+
+    const similarWarnings: SimilarSkillMatch[] =
+      installedInfos.length > 0 && preInstallLibrarySkills.length > 0
+        ? findSimilarLibrarySkills(installedInfos, preInstallLibrarySkills)
+        : [];
 
     const blockedSet = new Set(blocked.map((b) => b.name));
     const allowedSelected = selected.filter((s) => !blockedSet.has(s.name));
@@ -930,6 +958,7 @@ export async function runInstallCommand(
             })),
             auditWarnings,
             frontmatterWarnings: frontmatterHints.sort(),
+            similarWarnings,
             notFound,
           },
           null,
@@ -1004,6 +1033,24 @@ export async function runInstallCommand(
       console.log(
         pc.yellow(
           `Frontmatter YAML issue(s) detected in: ${frontmatterHints.map(sanitizeTerminalText).join(", ")}. Run \`skillctl doctor --fix\` (auto-quotes unquoted description colons) or \`skillctl edit <skill>\`.`,
+        ),
+      );
+    }
+    if (similarWarnings.length > 0) {
+      console.log(
+        pc.yellow(
+          `Similar skill overlap detected with your existing library:`,
+        ),
+      );
+      for (const sw of similarWarnings) {
+        const pct = Math.round(sw.similarity * 100);
+        console.log(
+          `  ${pc.yellow("•")} ${pc.bold(sanitizeTerminalText(sw.candidate))} overlaps with ${pc.bold(sanitizeTerminalText(sw.existingSkill))} ${pc.dim(`(${pct}% · shared: ${sw.sharedKeywords.slice(0, 6).join(", ")})`)}`,
+        );
+      }
+      console.log(
+        pc.dim(
+          '  Tip: keep descriptions distinct or add a "Do not use for..." clause to avoid trigger collisions.',
         ),
       );
     }

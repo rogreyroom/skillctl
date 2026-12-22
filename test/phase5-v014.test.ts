@@ -21,7 +21,9 @@ import {
   getProjectAgentsSkillsDir,
 } from "../src/paths.js";
 import { runExtractCommand } from "../src/commands/extract.js";
+import { runFindCommand } from "../src/commands/find.js";
 import { runInitCommand } from "../src/commands/init.js";
+import { runInstallCommand } from "../src/commands/install.js";
 import { runRenameSkillCommand } from "../src/commands/lifecycle.js";
 import { runOutdatedCommand } from "../src/commands/outdated.js";
 import { runProjectAddCommand } from "../src/commands/project.js";
@@ -537,5 +539,85 @@ describe("Phase 5 (v0.14.0): Snapshots & Rollback, Outdated, Split, Group Match,
       "nuxt-core",
       "vue-patterns",
     ]);
+  });
+
+  it("warns about similar existing library skills during find and install", async () => {
+    const pubSkillsDir = getLibrarySkillsDir(libraryPath);
+    await writeSkill(
+      pubSkillsDir,
+      "postgres-migrations",
+      "Guides PostgreSQL schema migrations, rollback safety, index locking, and zero-downtime database deployments.",
+    );
+
+    // 1. `find --json` flags exact name and keyword-overlapping remote skills
+    const fakeFetch: typeof fetch = async () =>
+      new Response(
+        JSON.stringify({
+          skills: [
+            {
+              id: "acme/db/postgres-migrations",
+              name: "postgres-migrations",
+              source: "acme/db",
+              installs: 500,
+            },
+            {
+              id: "acme/db/postgres-schema-migrations",
+              name: "postgres-schema-migrations",
+              source: "acme/db",
+              installs: 200,
+            },
+            {
+              id: "acme/ui/tailwind-animations",
+              name: "tailwind-animations",
+              source: "acme/ui",
+              installs: 100,
+            },
+          ],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+
+    const findCap = captureJsonLogs();
+    await runFindCommand("postgres", { json: true, fetchImpl: fakeFetch });
+    findCap.restore();
+    const findPayload = JSON.parse(findCap.logs.join("\n"));
+    const exactRes = findPayload.results.find(
+      (r: { name: string }) => r.name === "postgres-migrations",
+    );
+    const similarRes = findPayload.results.find(
+      (r: { name: string }) => r.name === "postgres-schema-migrations",
+    );
+    const unrelatedRes = findPayload.results.find(
+      (r: { name: string }) => r.name === "tailwind-animations",
+    );
+    expect(exactRes.similarInLibrary?.[0]).toMatchObject({
+      skill: "postgres-migrations",
+      reason: "same-name",
+    });
+    expect(similarRes.similarInLibrary?.[0]).toMatchObject({
+      skill: "postgres-migrations",
+      reason: "keyword-overlap",
+    });
+    expect(unrelatedRes.similarInLibrary).toBeUndefined();
+
+    // 2. `install --json` surfaces similarWarnings when installing a skill with heavy description overlap
+    const incomingSource = path.join(tmpHome, "incoming-db-skills");
+    await writeSkill(
+      incomingSource,
+      "pg-zero-downtime",
+      "Guides PostgreSQL schema migrations, index locking, rollback safety, and zero-downtime database deployments.",
+    );
+
+    const installCap = captureJsonLogs();
+    await runInstallCommand(incomingSource, { all: true, yes: true, json: true });
+    installCap.restore();
+    const installPayload = JSON.parse(installCap.logs.join("\n"));
+    expect(installPayload.installed).toEqual(["pg-zero-downtime"]);
+    expect(installPayload.similarWarnings).toHaveLength(1);
+    expect(installPayload.similarWarnings[0]).toMatchObject({
+      candidate: "pg-zero-downtime",
+      existingSkill: "postgres-migrations",
+      reason: "keyword-overlap",
+    });
   });
 });

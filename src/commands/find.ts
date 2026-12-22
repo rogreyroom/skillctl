@@ -1,6 +1,13 @@
 import * as p from "@clack/prompts";
 import pc from "picocolors";
 import {
+  findSimilarLibrarySkills,
+  type SimilarSkillMatch,
+} from "../collisions.js";
+import { configExists, loadConfig } from "../config.js";
+import { listLibrarySkills } from "../library.js";
+import { getPrivateLibraryPath } from "../paths.js";
+import {
   badge,
   formatSkillRow,
   icons,
@@ -230,6 +237,31 @@ export async function runFindCommand(
 
   const { results, registry } = searchResult;
 
+  // Check for similar or already-installed skills in the user's local library (non-fatal if unconfigured)
+  const similarByCandidate = new Map<string, SimilarSkillMatch[]>();
+  try {
+    if (await configExists()) {
+      const config = await loadConfig();
+      const localSkills = await listLibrarySkills(
+        config.libraryPath,
+        getPrivateLibraryPath(config),
+      );
+      if (localSkills.length > 0 && results.length > 0) {
+        const uniqueCandidates = [...new Map(results.map((r) => [r.name, r])).values()];
+        const matches = findSimilarLibrarySkills(uniqueCandidates, localSkills, {
+          includeNameOnly: true,
+        });
+        for (const m of matches) {
+          const list = similarByCandidate.get(m.candidate) ?? [];
+          list.push(m);
+          similarByCandidate.set(m.candidate, list);
+        }
+      }
+    }
+  } catch {
+    // Non-fatal: `find` should still work if config/library is unreadable
+  }
+
   if (options.json) {
     console.log(
       JSON.stringify(
@@ -240,6 +272,7 @@ export async function runFindCommand(
           results: results.map((r) => {
             const safeInstallable =
               r.isGitHubRepo && SAFE_REMOTE_SKILL_RE.test(r.name);
+            const similar = similarByCandidate.get(r.name) ?? [];
             return {
               ...r,
               installCommand: safeInstallable
@@ -248,6 +281,16 @@ export async function runFindCommand(
               tryCommand: safeInstallable
                 ? `skillctl try ${r.source} --skill ${r.name}`
                 : null,
+              ...(similar.length > 0
+                ? {
+                    similarInLibrary: similar.map((s) => ({
+                      skill: s.existingSkill,
+                      similarity: s.similarity,
+                      reason: s.reason,
+                      sharedKeywords: s.sharedKeywords,
+                    })),
+                  }
+                : {}),
             };
           }),
         },
@@ -284,6 +327,15 @@ export async function runFindCommand(
     if (r.installs > 0) {
       badges.push(badge(`${formatInstallCount(r.installs)} installs`, "dim"));
     }
+    const similar = similarByCandidate.get(r.name);
+    if (similar && similar.length > 0) {
+      const top = similar[0]!;
+      badges.push(
+        top.reason === "same-name"
+          ? badge("in library", "yellow")
+          : badge(`similar: ${sanitizeTerminalText(top.existingSkill)}`, "yellow"),
+      );
+    }
     // Keep the row concise so repository names are never awkwardly truncated
     const hint = r.isGitHubRepo ? r.source : `${r.source} (${r.url})`;
     console.log(
@@ -293,6 +345,14 @@ export async function runFindCommand(
         badges,
         description: hint,
       }),
+    );
+  }
+
+  if (similarByCandidate.size > 0) {
+    console.log(
+      pc.yellow(
+        `\n  ${icons.warn} ${similarByCandidate.size} result(s) overlap with skills already in your library (marked above).`,
+      ),
     );
   }
 
