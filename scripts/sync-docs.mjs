@@ -349,15 +349,17 @@ async function main() {
     process.exit(1);
   }
 
+  const displayDocsPath = path.relative(rootDir, docsPath).split(path.sep).join("/");
+
   if (checkOnly) {
     if (result.changed) {
       console.error(
-        `✗ ${path.relative(rootDir, docsPath)} is out of sync (${result.changes.join(", ")}). Run \`pnpm sync-docs\` to update it.`,
+        `✗ ${displayDocsPath} is out of sync (${result.changes.join(", ")}). Run \`pnpm sync-docs\` to update it.`,
       );
       process.exit(1);
     }
     console.log(
-      `✓ ${path.relative(rootDir, docsPath)} is in sync (${result.counts.commands} commands, ${result.counts.rules.total} audit rules: ${result.counts.rules.critical} critical, ${result.counts.rules.warn} warn, ${result.counts.rules.info} info).`,
+      `✓ ${displayDocsPath} is in sync (${result.counts.commands} commands, ${result.counts.rules.total} audit rules: ${result.counts.rules.critical} critical, ${result.counts.rules.warn} warn, ${result.counts.rules.info} info).`,
     );
     return;
   }
@@ -365,11 +367,11 @@ async function main() {
   if (result.changed) {
     fs.writeFileSync(docsPath, result.html, "utf8");
     console.log(
-      `✓ Updated ${path.relative(rootDir, docsPath)}: ${result.changes.join(", ")}`,
+      `✓ Updated ${displayDocsPath}: ${result.changes.join(", ")}`,
     );
   } else {
     console.log(
-      `✓ ${path.relative(rootDir, docsPath)} already up to date (${result.counts.commands} commands, ${result.counts.rules.total} audit rules).`,
+      `✓ ${displayDocsPath} already up to date (${result.counts.commands} commands, ${result.counts.rules.total} audit rules).`,
     );
   }
 }
