@@ -266,17 +266,40 @@ export async function loadLibraryIndex(
       `Invalid library index "${indexPath}": expected a YAML mapping.`,
     );
   }
-  const parsed = parsedUnknown as Partial<LibraryIndex>;
+  const parsed = parsedUnknown as Partial<Omit<LibraryIndex, "groups">> & {
+    groups?: Record<string, unknown>;
+  };
   const groups: Record<string, string[]> = {};
+  const groupMatch: Record<string, NonNullable<LibraryIndex["groupMatch"]>[string]> = {};
   if (
     parsed.groups &&
     typeof parsed.groups === "object" &&
     !Array.isArray(parsed.groups)
   ) {
-    for (const [k, v] of Object.entries(parsed.groups)) {
+    for (const [k, v] of Object.entries(parsed.groups as Record<string, unknown>)) {
       if (FORBIDDEN_RECORD_KEYS.has(k)) continue;
       if (Array.isArray(v)) {
         groups[k] = [...new Set(v.map(String))];
+      } else if (v && typeof v === "object") {
+        const obj = v as { skills?: unknown; match?: unknown };
+        if (Array.isArray(obj.skills)) {
+          groups[k] = [...new Set(obj.skills.map(String))];
+          if (obj.match && typeof obj.match === "object" && !Array.isArray(obj.match)) {
+            const m = obj.match as { deps?: unknown; files?: unknown };
+            const deps = Array.isArray(m.deps)
+              ? [...new Set(m.deps.filter((d): d is string => typeof d === "string").map((s) => s.trim()).filter(Boolean))]
+              : [];
+            const files = Array.isArray(m.files)
+              ? [...new Set(m.files.filter((f): f is string => typeof f === "string").map((s) => s.trim()).filter(Boolean))]
+              : [];
+            if (deps.length > 0 || files.length > 0) {
+              groupMatch[k] = {
+                ...(deps.length > 0 ? { deps } : {}),
+                ...(files.length > 0 ? { files } : {}),
+              };
+            }
+          }
+        }
       }
     }
   }
@@ -339,6 +362,7 @@ export async function loadLibraryIndex(
       ? [...new Set(parsed.global.map(String))]
       : [],
     ...(Object.keys(groups).length > 0 ? { groups } : {}),
+    ...(Object.keys(groupMatch).length > 0 ? { groupMatch } : {}),
     skills: normalizedSkills,
   };
 }
@@ -356,10 +380,28 @@ export async function saveLibraryIndex(
           Object.entries(index.groups)
             .filter(([k]) => !FORBIDDEN_RECORD_KEYS.has(k))
             .sort(([a], [b]) => a.localeCompare(b))
-            .map(([k, v]) => [k, [...new Set(v)].sort()]),
+            .map(([k, v]) => {
+              const sortedSkills = [...new Set(v)].sort();
+              const rule = index.groupMatch?.[k];
+              const deps = rule?.deps?.filter(Boolean) ?? [];
+              const files = rule?.files?.filter(Boolean) ?? [];
+              if (deps.length > 0 || files.length > 0) {
+                return [
+                  k,
+                  {
+                    skills: sortedSkills,
+                    match: {
+                      ...(deps.length > 0 ? { deps: [...new Set(deps)] } : {}),
+                      ...(files.length > 0 ? { files: [...new Set(files)] } : {}),
+                    },
+                  },
+                ];
+              }
+              return [k, sortedSkills];
+            }),
         )
       : undefined;
-  const normalized: LibraryIndex = {
+  const normalized = {
     global: [...new Set(index.global)].sort(),
     ...(sortedGroups && Object.keys(sortedGroups).length > 0
       ? { groups: sortedGroups }

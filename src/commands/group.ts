@@ -53,8 +53,16 @@ export async function runGroupListCommand(): Promise<void> {
       pc.bold(pc.magenta(`@${sanitizeTerminalText(groupName)}`)),
       nameWidth,
     );
+    const rule = index.groupMatch?.[groupName];
+    const matchParts: string[] = [];
+    if (rule?.deps?.length) matchParts.push(`deps=${rule.deps.join(",")}`);
+    if (rule?.files?.length) matchParts.push(`files=${rule.files.join(",")}`);
+    const matchHint =
+      matchParts.length > 0
+        ? ` ${pc.cyan(`[match: ${sanitizeTerminalText(matchParts.join("; "))}]`)}`
+        : "";
     console.log(
-      `  ${icons.bullet} ${label} ${badge(`${members.length}`, "dim")}  ${pc.dim(members.map(sanitizeTerminalText).join(", "))}`,
+      `  ${icons.bullet} ${label} ${badge(`${members.length}`, "dim")}  ${pc.dim(members.map(sanitizeTerminalText).join(", "))}${matchHint}`,
     );
   }
   console.log("");

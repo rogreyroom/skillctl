@@ -13,7 +13,11 @@ import {
   trackProject,
 } from "../config.js";
 import { runSetupCommand } from "./setup.js";
-import { detectProjectSkills } from "../detect.js";
+import {
+  detectProjectGroups,
+  detectProjectSkills,
+  scanProjectFacts,
+} from "../detect.js";
 import { findGlobalDuplicates } from "../duplicates.js";
 import {
   discoverProjectUnmanagedSkills,
@@ -237,7 +241,11 @@ export async function runInitCommand(options: InitOptions): Promise<void> {
 
   const availableNames = new Set(librarySkills.map((s) => s.name));
   const globalSet = new Set(index.global);
-  const matches = await detectProjectSkills(projectDir, index, availableNames);
+  const projectFacts = await scanProjectFacts(projectDir);
+  const [matches, groupMatches] = await Promise.all([
+    detectProjectSkills(projectDir, index, availableNames, projectFacts),
+    detectProjectGroups(projectDir, index, availableNames, projectFacts),
+  ]);
   const matchMap = new Map(matches.map((m) => [m.skill, m.reasons]));
 
   const explicitMode: InstallMode | undefined = options.copy
@@ -315,6 +323,16 @@ export async function runInitCommand(options: InitOptions): Promise<void> {
       ),
     );
     return;
+  }
+
+  if (groupMatches.length > 0) {
+    const groupSummary = groupMatches
+      .map(
+        (g) =>
+          `  ${pc.cyan("•")} ${pc.bold(`@${sanitizeTerminalText(g.group)}`)} ${pc.dim(`[${g.skills.join(", ")}]`)} ${pc.dim(`(${g.reasons.join(", ")})`)}`,
+      )
+      .join("\n");
+    p.log.info(`Detected matching @group bundles:\n${groupSummary}`);
   }
 
   if (matches.length > 0) {

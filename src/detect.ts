@@ -3,7 +3,12 @@ import path from "node:path";
 import YAML from "yaml";
 import { normalizeProjectTargetPath } from "./config.js";
 import { isPathInside, isSafeSkillSegment, pathsEqual } from "./paths.js";
-import type { DetectionMatch, LibraryIndex } from "./types.js";
+import type {
+  DetectionMatch,
+  GroupDetectionMatch,
+  LibraryIndex,
+  SkillMatchRule,
+} from "./types.js";
 
 const SAFE_NPM_DEP_NAME_RE =
   /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/i;
@@ -604,44 +609,108 @@ async function projectHasFilePattern(
   return null;
 }
 
+async function evaluateMatchRule(
+  rule: SkillMatchRule,
+  facts: ProjectFacts,
+  lowerDeps: Set<string>,
+  searchDirs: string[],
+): Promise<string[]> {
+  const reasons: string[] = [];
+
+  for (const dep of rule.deps ?? []) {
+    if (facts.deps.has(dep) || lowerDeps.has(dep.toLowerCase())) {
+      reasons.push(`dep "${dep}"`);
+    }
+  }
+
+  for (const filePattern of rule.files ?? []) {
+    const matched = await projectHasFilePattern(
+      searchDirs,
+      facts.files,
+      filePattern,
+    );
+    if (matched) {
+      reasons.push(`file "${matched}"`);
+    }
+  }
+
+  return reasons;
+}
+
+export async function detectProjectGroups(
+  projectDir: string,
+  index: LibraryIndex,
+  availableSkillNames: Set<string>,
+  precomputedFacts?: ProjectFacts,
+): Promise<GroupDetectionMatch[]> {
+  if (!index.groupMatch || !index.groups) return [];
+  const facts = precomputedFacts ?? (await scanProjectFacts(projectDir));
+  const lowerDeps = new Set([...facts.deps].map((d) => d.toLowerCase()));
+  const searchDirs = [projectDir, ...facts.workspaces];
+  const matches: GroupDetectionMatch[] = [];
+
+  for (const [groupName, rule] of Object.entries(index.groupMatch)) {
+    const members = index.groups[groupName];
+    if (!Array.isArray(members) || members.length === 0) continue;
+    const validMembers = members
+      .filter((s) => availableSkillNames.has(s))
+      .sort();
+    if (validMembers.length === 0) continue;
+
+    const reasons = await evaluateMatchRule(rule, facts, lowerDeps, searchDirs);
+    if (reasons.length > 0) {
+      matches.push({
+        group: groupName,
+        skills: validMembers,
+        reasons,
+      });
+    }
+  }
+
+  return matches.sort((a, b) => a.group.localeCompare(b.group));
+}
+
 export async function detectProjectSkills(
   projectDir: string,
   index: LibraryIndex,
   availableSkillNames: Set<string>,
+  precomputedFacts?: ProjectFacts,
 ): Promise<DetectionMatch[]> {
-  const facts = await scanProjectFacts(projectDir);
+  const facts = precomputedFacts ?? (await scanProjectFacts(projectDir));
   const lowerDeps = new Set([...facts.deps].map((d) => d.toLowerCase()));
   const searchDirs = [projectDir, ...facts.workspaces];
-  const matches: DetectionMatch[] = [];
+  const reasonsBySkill = new Map<string, string[]>();
 
   for (const [skillName, entry] of Object.entries(index.skills)) {
     if (!availableSkillNames.has(skillName)) continue;
     const rule = entry.match;
     if (!rule) continue;
 
-    const reasons: string[] = [];
-
-    for (const dep of rule.deps ?? []) {
-      if (facts.deps.has(dep) || lowerDeps.has(dep.toLowerCase())) {
-        reasons.push(`dep "${dep}"`);
-      }
-    }
-
-    for (const filePattern of rule.files ?? []) {
-      const matched = await projectHasFilePattern(
-        searchDirs,
-        facts.files,
-        filePattern,
-      );
-      if (matched) {
-        reasons.push(`file "${matched}"`);
-      }
-    }
-
+    const reasons = await evaluateMatchRule(rule, facts, lowerDeps, searchDirs);
     if (reasons.length > 0) {
-      matches.push({ skill: skillName, reasons });
+      reasonsBySkill.set(skillName, reasons);
     }
   }
 
-  return matches.sort((a, b) => a.skill.localeCompare(b.skill));
+  // Also include skills from matched @group bundles
+  const groupMatches = await detectProjectGroups(
+    projectDir,
+    index,
+    availableSkillNames,
+    facts,
+  );
+  for (const gm of groupMatches) {
+    const groupTag = `@${gm.group} (${gm.reasons.join(", ")})`;
+    for (const skillName of gm.skills) {
+      const prev = reasonsBySkill.get(skillName) ?? [];
+      if (!prev.includes(groupTag)) {
+        prev.push(groupTag);
+      }
+      reasonsBySkill.set(skillName, prev);
+    }
+  }
+
+  return [...reasonsBySkill.entries()]
+    .map(([skill, reasons]) => ({ skill, reasons }))
+    .sort((a, b) => a.skill.localeCompare(b.skill));
 }

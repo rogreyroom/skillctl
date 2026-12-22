@@ -8,22 +8,26 @@ import {
   listSkillBackups,
   MAX_BACKUPS_PER_SKILL,
 } from "../src/backups.js";
-import { createDefaultConfig, saveConfig } from "../src/config.js";
+import { createDefaultConfig, loadMergedProjectManifest, saveConfig } from "../src/config.js";
+import { detectProjectGroups, detectProjectSkills } from "../src/detect.js";
 import {
   ensureLibraryScaffold,
   loadLibraryIndex,
   saveLibraryIndex,
 } from "../src/library.js";
 import {
+  getLibraryIndexPath,
   getLibrarySkillsDir,
   getProjectAgentsSkillsDir,
 } from "../src/paths.js";
 import { runExtractCommand } from "../src/commands/extract.js";
+import { runInitCommand } from "../src/commands/init.js";
 import { runRenameSkillCommand } from "../src/commands/lifecycle.js";
 import { runOutdatedCommand } from "../src/commands/outdated.js";
 import { runProjectAddCommand } from "../src/commands/project.js";
 import { runRollbackCommand } from "../src/commands/rollback.js";
 import { runSplitCommand } from "../src/commands/split.js";
+import { runSuggestCommand } from "../src/commands/suggest.js";
 import { runPromoteCommand } from "../src/commands/sync-loop.js";
 import { runUpdateCommand } from "../src/commands/update.js";
 
@@ -447,5 +451,91 @@ describe("Phase 5 (v0.14.0): Snapshots & Rollback, Outdated, Split, Group Match,
     await runRollbackCommand("heavy-skill", { json: true });
     const rolledBackMd = await fs.readFile(path.join(skillDir, "SKILL.md"), "utf8");
     expect(rolledBackMd).toContain("Endpoint 20");
+  });
+
+  it("supports group-level match rules in index.yaml across load/save, detect, init --yes, and suggest", async () => {
+    const pubSkillsDir = getLibrarySkillsDir(libraryPath);
+    await writeSkill(
+      pubSkillsDir,
+      "nuxt-core",
+      "Provides Nuxt 3 core conventions and routing patterns. Use in Nuxt projects.",
+    );
+    await writeSkill(
+      pubSkillsDir,
+      "vue-patterns",
+      "Provides Vue Composition API conventions. Use in Vue or Nuxt projects.",
+    );
+    await writeSkill(
+      pubSkillsDir,
+      "plain-helper",
+      "General helper skill for testing plain array groups.",
+    );
+
+    // Save index with both object-form (matched) group and plain array group
+    const index = await loadLibraryIndex(libraryPath);
+    index.groups = {
+      "nuxt-stack": ["nuxt-core", "vue-patterns"],
+      plain: ["plain-helper"],
+    };
+    index.groupMatch = {
+      "nuxt-stack": {
+        deps: ["nuxt"],
+        files: ["nuxt.config.*"],
+      },
+    };
+    await saveLibraryIndex(libraryPath, index);
+
+    // Verify YAML format and clean round-trip load
+    const rawYaml = await fs.readFile(getLibraryIndexPath(libraryPath), "utf8");
+    expect(rawYaml).toContain("nuxt-stack:");
+    expect(rawYaml).toContain("skills:");
+    expect(rawYaml).toContain("match:");
+
+    const reloaded = await loadLibraryIndex(libraryPath);
+    expect(reloaded.groups?.["nuxt-stack"]).toEqual(["nuxt-core", "vue-patterns"]);
+    expect(reloaded.groups?.plain).toEqual(["plain-helper"]);
+    expect(reloaded.groupMatch?.["nuxt-stack"]).toEqual({
+      deps: ["nuxt"],
+      files: ["nuxt.config.*"],
+    });
+
+    // Create a Nuxt project with package.json + nuxt.config.ts
+    await fs.writeFile(
+      path.join(projectDir, "package.json"),
+      JSON.stringify({ name: "my-nuxt-app", dependencies: { nuxt: "^3.12.0" } }),
+      "utf8",
+    );
+    await fs.writeFile(path.join(projectDir, "nuxt.config.ts"), "export default {};\n", "utf8");
+
+    const available = new Set(["nuxt-core", "vue-patterns", "plain-helper"]);
+    const groupMatches = await detectProjectGroups(projectDir, reloaded, available);
+    expect(groupMatches).toHaveLength(1);
+    expect(groupMatches[0]!.group).toBe("nuxt-stack");
+    expect(groupMatches[0]!.skills).toEqual(["nuxt-core", "vue-patterns"]);
+    expect(groupMatches[0]!.reasons).toEqual(['dep "nuxt"', 'file "nuxt.config.ts"']);
+
+    const skillMatches = await detectProjectSkills(projectDir, reloaded, available);
+    expect(skillMatches.map((m) => m.skill)).toEqual(["nuxt-core", "vue-patterns"]);
+
+    // `suggest --json` recommends @nuxt-stack bundle directly
+    const suggestCap = captureJsonLogs();
+    await runSuggestCommand({ dir: projectDir, json: true });
+    suggestCap.restore();
+    const suggestPayload = JSON.parse(suggestCap.logs.join("\n"));
+    expect(suggestPayload.groupsToEnable).toEqual([
+      {
+        group: "nuxt-stack",
+        skills: ["nuxt-core", "vue-patterns"],
+        reasons: ['dep "nuxt"', 'file "nuxt.config.ts"'],
+      },
+    ]);
+
+    // `init --yes --link` installs both skills from the matched @nuxt-stack bundle
+    await runInitCommand({ dir: projectDir, yes: true, link: true });
+    const merged = await loadMergedProjectManifest(projectDir);
+    expect(Object.keys(merged.merged?.skills ?? {}).sort()).toEqual([
+      "nuxt-core",
+      "vue-patterns",
+    ]);
   });
 });

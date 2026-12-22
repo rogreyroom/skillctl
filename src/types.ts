@@ -43,6 +43,7 @@ export interface SkillIndexEntry {
 export interface LibraryIndex {
   global: string[];
   groups?: Record<string, string[]>;
+  groupMatch?: Record<string, SkillMatchRule>;
   skills: Record<string, SkillIndexEntry>;
 }
 
@@ -111,6 +112,12 @@ export interface SkillInfo {
 
 export interface DetectionMatch {
   skill: string;
+  reasons: string[];
+}
+
+export interface GroupDetectionMatch {
+  group: string;
+  skills: string[];
   reasons: string[];
 }
 

@@ -18,19 +18,60 @@
     },
     "groups": {
       "type": "object",
-      "description": "Named skill bundles referenced with @group syntax (e.g. `skillctl add @nuxt`).",
+      "description": "Named skill bundles referenced with @group syntax (e.g. `skillctl add @nuxt`). Each group may be an array of skill names or an object with `skills` and optional `match` auto-detection rules.",
       "propertyNames": {
         "maxLength": 64,
         "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
       },
       "additionalProperties": {
-        "type": "array",
-        "items": {
-          "type": "string",
-          "maxLength": 64,
-          "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
-        },
-        "uniqueItems": true
+        "oneOf": [
+          {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 64,
+              "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+            },
+            "uniqueItems": true
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["skills"],
+            "properties": {
+              "skills": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "maxLength": 64,
+                  "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+                },
+                "uniqueItems": true
+              },
+              "match": {
+                "type": "object",
+                "additionalProperties": false,
+                "description": "Auto-detection rules evaluated during `skillctl init` and `skillctl suggest` to recommend this @group bundle.",
+                "properties": {
+                  "deps": {
+                    "type": "array",
+                    "description": "Dependency names matched against project manifests.",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "files": {
+                    "type": "array",
+                    "description": "File names or glob patterns (e.g. 'nuxt.config.*') matched in the project root.",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
       }
     },
     "skills": {

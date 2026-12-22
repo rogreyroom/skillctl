@@ -3,6 +3,7 @@ import path from "node:path";
 import { stripNegativeTriggerClauses } from "./collisions.js";
 import { loadMergedProjectManifest } from "./config.js";
 import {
+  detectProjectGroups,
   fileMatchesPattern,
   scanProjectFacts,
   type ProjectFacts,
@@ -301,9 +302,16 @@ export interface InferredMatchRule {
   matchedLabel: string;
 }
 
+export interface GroupEnableSuggestion {
+  group: string;
+  skills: string[];
+  reasons: string[];
+}
+
 export interface ProjectSuggestions {
   projectDir: string;
   activeSkills: string[];
+  groupsToEnable: GroupEnableSuggestion[];
   libraryToEnable: LibraryEnableSuggestion[];
   stackGaps: StackGapSuggestion[];
   contextExtractions: ContextExtractionSuggestion[];
@@ -809,9 +817,32 @@ export async function analyzeProjectSuggestions(
     });
   }
 
-  const libraryToEnable = [...librarySuggestionByName.values()].sort((a, b) =>
-    a.skill.localeCompare(b.skill),
+  const availableSkillNames = new Set(librarySkills.map((s) => s.name));
+  const matchedGroups = await detectProjectGroups(
+    projectDir,
+    index,
+    availableSkillNames,
+    facts,
   );
+  const groupsToEnable: GroupEnableSuggestion[] = [];
+  const skillsCoveredByGroupSuggestion = new Set<string>();
+  for (const gm of matchedGroups) {
+    const pendingSkills = gm.skills.filter((s) => !activeSkillSet.has(s));
+    if (pendingSkills.length > 0) {
+      groupsToEnable.push({
+        group: gm.group,
+        skills: pendingSkills,
+        reasons: gm.reasons,
+      });
+      for (const s of pendingSkills) {
+        skillsCoveredByGroupSuggestion.add(s);
+      }
+    }
+  }
+
+  const libraryToEnable = [...librarySuggestionByName.values()]
+    .filter((item) => !skillsCoveredByGroupSuggestion.has(item.skill))
+    .sort((a, b) => a.skill.localeCompare(b.skill));
 
   const [contextExtractions, mcpSuggestions, workflowCandidates, inferredMatchRules] =
     await Promise.all([
@@ -824,6 +855,7 @@ export async function analyzeProjectSuggestions(
   return {
     projectDir,
     activeSkills: [...activeSkillSet].sort(),
+    groupsToEnable,
     libraryToEnable,
     stackGaps,
     contextExtractions,

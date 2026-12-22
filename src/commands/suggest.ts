@@ -76,6 +76,7 @@ export async function runSuggestCommand(
   console.log(sectionHeader("skillctl suggest", path.basename(projectDir)));
 
   const totalCount =
+    suggestions.groupsToEnable.length +
     suggestions.libraryToEnable.length +
     suggestions.stackGaps.length +
     suggestions.contextExtractions.length +
@@ -88,6 +89,15 @@ export async function runSuggestCommand(
       `  ${icons.ok} ${pc.green("Your project stack, instruction files, and library rules look well covered!")}\n`,
     );
     return;
+  }
+
+  if (suggestions.groupsToEnable.length > 0) {
+    console.log(`\n  ${pc.bold("Matching @group bundles in your library (ready to add)")}`);
+    for (const grp of suggestions.groupsToEnable) {
+      console.log(
+        `    ${icons.ok} ${pc.cyan(`@${sanitizeTerminalText(grp.group)}`)} ${pc.dim(`[${grp.skills.map(sanitizeTerminalText).join(", ")}]`)} ${pc.dim(`(${grp.reasons.map(sanitizeTerminalText).join(", ")})`)}  ${icons.arrow} ${pc.dim(`skillctl add @${sanitizeTerminalText(grp.group)}`)}`,
+      );
+    }
   }
 
   if (suggestions.libraryToEnable.length > 0) {
