@@ -85,10 +85,11 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Typecheck, build, test, smoke-test, and audit
+      - name: Typecheck, build, check-docs, test, smoke-test, and audit
         run: |
           pnpm typecheck
           pnpm build
+          pnpm check-docs
           pnpm test
           pnpm smoke-test
           pnpm audit

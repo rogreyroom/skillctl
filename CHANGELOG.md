@@ -5,6 +5,15 @@ All notable changes to `skillctl` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.16.0] - 2026-12-22
+
+### Added
+- **Single source of truth for interactive docs (`scripts/sync-docs.mjs`)**:
+  - Added `pnpm sync-docs` and `pnpm check-docs` reading `AUDIT_RULE_CODES` / `AUDIT_RULE_SEVERITIES` from `dist/audit.js` and live Commander AST metadata from `createProgram()` in `dist/cli.js` to synchronize and verify marked catalog blocks (`cmd-count`, `sec-kicker`, `sec-stats-rules`, `commands`, `audit-rules`) in `docs/index.html`.
+  - Wired `pnpm check-docs` into GitHub CI (`.github/workflows/main.yml`), GitHub Release (`.github/workflows/release.yml`), and `scripts/release.mjs`, plus unit/CLI drift tests in `test/phase7-v016.test.ts`.
+- **Expanded packaged CLI smoke-test (`scripts/smoke-test.mjs`)**:
+  - Verifies the packed npm tarball end-to-end (strictly offline, cross-platform including Windows without raw `.cmd` spawn) across `setup --yes`, `new --yes`, `rename --json`, `rollback --list --json`, `split --dry-run --json`, `outdated --json`, `audit --format sarif` (SARIF 2.1.0), `eval init`, `eval --format junit`, `eval --format markdown`, `doctor --offline --json`, `find --offline --json`, and `uninstall --yes --json`.
+
 ## [0.15.0] - 2026-12-22
 
 ### Added
