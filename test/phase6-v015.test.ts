@@ -176,6 +176,10 @@ describe("Phase 6 (v0.15.0): SARIF 2.1.0, Expanded Evals, and Offline Mode", () 
     // 1. ReDoS / regex safety checks
     expect(validateSafeRegexPattern("^v\\d+\\.\\d+\\.\\d+$").valid).toBe(true);
     expect(validateSafeRegexPattern("(a+)+").valid).toBe(false);
+    expect(validateSafeRegexPattern("(a?a)+b").valid).toBe(false);
+    expect(validateSafeRegexPattern("((a|aa))+").valid).toBe(false);
+    expect(validateSafeRegexPattern(".*.*.*x").valid).toBe(false);
+    expect(validateSafeRegexPattern("a+a+a+a+b").valid).toBe(false);
     expect(validateSafeRegexPattern("(foo|foobar)+").valid).toBe(false);
     expect(validateSafeRegexPattern("(\\w+)\\1").valid).toBe(false);
     expect(validateSafeRegexPattern("a".repeat(300)).valid).toBe(false);

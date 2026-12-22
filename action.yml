@@ -87,18 +87,20 @@ runs:
           AUDIT_ARGS+=(--ci)
         fi
         if [ -n "$SARIF_INPUT" ] || [ "$UPLOAD_SARIF" = "true" ]; then
+          if [[ "$SARIF_INPUT" == *$'\n'* || "$SARIF_INPUT" == *$'\r'* ]]; then
+            echo "::error::Invalid sarif path input (newlines are not allowed)."
+            exit 1
+          fi
           SARIF_FILE="${SARIF_INPUT:-skillctl-audit.sarif}"
           mkdir -p "$(dirname "$SARIF_FILE")"
           set +e
           skillctl audit "${AUDIT_ARGS[@]}" --format sarif > "$SARIF_FILE"
           AUDIT_RC=$?
           set -e
-          if [[ "$SARIF_FILE" = /* ]]; then
-            SARIF_RESOLVED="$SARIF_FILE"
-          else
-            SARIF_RESOLVED="$(pwd)/$SARIF_FILE"
+          SARIF_RESOLVED="$(node -e 'console.log(require("node:path").resolve(process.argv[1]))' "$SARIF_FILE")"
+          if [ -s "$SARIF_FILE" ]; then
+            printf 'sarif_file=%s\n' "$SARIF_RESOLVED" >> "$GITHUB_OUTPUT"
           fi
-          printf 'sarif_file=%s\n' "$SARIF_RESOLVED" >> "$GITHUB_OUTPUT"
           printf 'exit_code=%s\n' "$AUDIT_RC" >> "$GITHUB_OUTPUT"
           if [ "$UPLOAD_SARIF" != "true" ]; then
             exit "$AUDIT_RC"

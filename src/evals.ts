@@ -98,25 +98,40 @@ export function validateSafeRegexPattern(
 
   // Linear scan tracking character classes, escapes, group nesting, quantifiers, and alternations
   interface GroupFrame {
-    hasQuantifier: boolean;
+    hasVariableQuantifier: boolean;
     hasAlternation: boolean;
+    branchUnboundedCount: number;
+    branchWildcardCount: number;
   }
-  const stack: GroupFrame[] = [{ hasQuantifier: false, hasAlternation: false }];
+  const stack: GroupFrame[] = [
+    {
+      hasVariableQuantifier: false,
+      hasAlternation: false,
+      branchUnboundedCount: 0,
+      branchWildcardCount: 0,
+    },
+  ];
   let inCharClass = false;
+  let lastAtomWasWildcard = false;
 
   const readQuantifierAt = (
     idx: number,
-  ): { isQuantifier: boolean; unbounded: boolean; endIdx: number } => {
+  ): {
+    isQuantifier: boolean;
+    unbounded: boolean;
+    variable: boolean;
+    endIdx: number;
+  } => {
     const ch = pattern[idx];
     if (ch === "+" || ch === "*") {
       let endIdx = idx;
       if (pattern[idx + 1] === "?") endIdx++;
-      return { isQuantifier: true, unbounded: true, endIdx };
+      return { isQuantifier: true, unbounded: true, variable: true, endIdx };
     }
     if (ch === "?") {
       let endIdx = idx;
       if (pattern[idx + 1] === "?") endIdx++;
-      return { isQuantifier: true, unbounded: false, endIdx };
+      return { isQuantifier: true, unbounded: false, variable: true, endIdx };
     }
     if (ch === "{") {
       const m = pattern.slice(idx).match(/^\{(\d+)(,(\d*))?\}\??/);
@@ -129,11 +144,12 @@ export function validateSafeRegexPattern(
         return {
           isQuantifier: true,
           unbounded: max === Infinity || max > 1,
+          variable: max !== min,
           endIdx: idx + m[0].length - 1,
         };
       }
     }
-    return { isQuantifier: false, unbounded: false, endIdx: idx };
+    return { isQuantifier: false, unbounded: false, variable: false, endIdx: idx };
   };
 
   for (let i = 0; i < pattern.length; i++) {
@@ -148,27 +164,42 @@ export function validateSafeRegexPattern(
           };
         }
       }
+      lastAtomWasWildcard = false;
       i++; // skip escaped char
       continue;
     }
 
     if (inCharClass) {
-      if (ch === "]") inCharClass = false;
+      if (ch === "]") {
+        inCharClass = false;
+        lastAtomWasWildcard = false;
+      }
       continue;
     }
 
     if (ch === "[") {
       inCharClass = true;
+      lastAtomWasWildcard = false;
       continue;
     }
 
     if (ch === "(") {
-      stack.push({ hasQuantifier: false, hasAlternation: false });
+      stack.push({
+        hasVariableQuantifier: false,
+        hasAlternation: false,
+        branchUnboundedCount: 0,
+        branchWildcardCount: 0,
+      });
+      lastAtomWasWildcard = false;
       continue;
     }
 
     if (ch === "|") {
-      stack[stack.length - 1]!.hasAlternation = true;
+      const top = stack[stack.length - 1]!;
+      top.hasAlternation = true;
+      top.branchUnboundedCount = 0;
+      top.branchWildcardCount = 0;
+      lastAtomWasWildcard = false;
       continue;
     }
 
@@ -177,7 +208,7 @@ export function validateSafeRegexPattern(
         const closed = stack.pop()!;
         const q = readQuantifierAt(i + 1);
         if (q.isQuantifier && q.unbounded) {
-          if (closed.hasQuantifier) {
+          if (closed.hasVariableQuantifier) {
             return {
               valid: false,
               error:
@@ -193,26 +224,55 @@ export function validateSafeRegexPattern(
           }
         }
         const parent = stack[stack.length - 1]!;
-        if (closed.hasQuantifier || (q.isQuantifier && q.unbounded)) {
-          parent.hasQuantifier = true;
+        if (closed.hasVariableQuantifier || (q.isQuantifier && q.variable)) {
+          parent.hasVariableQuantifier = true;
         }
         if (closed.hasAlternation) {
           parent.hasAlternation = true;
+        }
+        if (q.isQuantifier && q.unbounded) {
+          parent.branchUnboundedCount++;
+          if (parent.branchUnboundedCount > 3) {
+            return {
+              valid: false,
+              error:
+                "Too many unbounded quantifiers in a single regex branch (ReDoS risk).",
+            };
+          }
         }
         if (q.isQuantifier) {
           i = q.endIdx;
         }
       }
+      lastAtomWasWildcard = false;
       continue;
     }
 
     const q = readQuantifierAt(i);
     if (q.isQuantifier) {
-      if (q.unbounded) {
-        stack[stack.length - 1]!.hasQuantifier = true;
+      const top = stack[stack.length - 1]!;
+      if (q.variable) {
+        top.hasVariableQuantifier = true;
       }
+      if (q.unbounded) {
+        top.branchUnboundedCount++;
+        if (lastAtomWasWildcard) {
+          top.branchWildcardCount++;
+        }
+        if (top.branchWildcardCount > 2 || top.branchUnboundedCount > 3) {
+          return {
+            valid: false,
+            error:
+              "Too many unbounded quantifiers in a single regex branch (ReDoS risk).",
+          };
+        }
+      }
+      lastAtomWasWildcard = false;
       i = q.endIdx;
+      continue;
     }
+
+    lastAtomWasWildcard = ch === ".";
   }
 
   try {
@@ -410,16 +470,19 @@ export async function loadSkillEvals(
             );
           }
         }
-        if (
-          name &&
-          prompt &&
-          c.expect_contains === undefined &&
-          c.expect_not_contains === undefined &&
-          c.expect_matches === undefined &&
-          c.expect_not_matches === undefined
-        ) {
+        const totalAssertions =
+          expectContains.length +
+          expectNotContains.length +
+          expectMatches.length +
+          expectNotMatches.length;
+        const hasAssertionFieldError =
+          (c.expect_contains !== undefined && !Array.isArray(c.expect_contains)) ||
+          (c.expect_not_contains !== undefined && !Array.isArray(c.expect_not_contains)) ||
+          (c.expect_matches !== undefined && !Array.isArray(c.expect_matches)) ||
+          (c.expect_not_matches !== undefined && !Array.isArray(c.expect_not_matches));
+        if (name && prompt && totalAssertions === 0 && !hasAssertionFieldError) {
           errors.push(
-            `"cases[${i}]" ("${name}") must specify at least one assertion (expect_contains, expect_not_contains, expect_matches, or expect_not_matches).`,
+            `"cases[${i}]" ("${name}") must specify at least one non-empty assertion (expect_contains, expect_not_contains, expect_matches, or expect_not_matches).`,
           );
         }
         if (name && prompt) {
@@ -883,24 +946,29 @@ async function stageIsolatedEvalWorkspace(
   skill: SkillInfo,
 ): Promise<string> {
   const tempWork = await fs.mkdtemp(path.join(os.tmpdir(), "skillctl-eval-"));
-  // Stage the skill in an isolated workspace for both .agents/skills and .claude/skills,
-  // stripping evals.yaml / evals.yml so the agent under test cannot read its own rubric.
-  const agentsDest = resolveSafeChildPath(
-    getProjectAgentsSkillsDir(tempWork),
-    skill.name,
-  );
-  const claudeDest = resolveSafeChildPath(
-    getProjectClaudeSkillsDir(tempWork),
-    skill.name,
-  );
-  await copySkillDir(skill.dirPath, agentsDest);
-  await copySkillDir(skill.dirPath, claudeDest);
-  for (const dest of [agentsDest, claudeDest]) {
-    for (const evalFile of ["evals.yaml", "evals.yml"]) {
-      await fs.rm(path.join(dest, evalFile), { force: true });
+  try {
+    // Stage the skill in an isolated workspace for both .agents/skills and .claude/skills,
+    // stripping evals.yaml / evals.yml so the agent under test cannot read its own rubric.
+    const agentsDest = resolveSafeChildPath(
+      getProjectAgentsSkillsDir(tempWork),
+      skill.name,
+    );
+    const claudeDest = resolveSafeChildPath(
+      getProjectClaudeSkillsDir(tempWork),
+      skill.name,
+    );
+    await copySkillDir(skill.dirPath, agentsDest);
+    await copySkillDir(skill.dirPath, claudeDest);
+    for (const dest of [agentsDest, claudeDest]) {
+      for (const evalFile of ["evals.yaml", "evals.yml"]) {
+        await fs.rm(path.join(dest, evalFile), { force: true });
+      }
     }
+    return tempWork;
+  } catch (err) {
+    await fs.rm(tempWork, { recursive: true, force: true }).catch(() => {});
+    throw err;
   }
-  return tempWork;
 }
 
 function evaluateCaseOutput(c: EvalTaskCase, output: string): string[] {
@@ -947,13 +1015,13 @@ export async function runLiveEvalCases(
 ): Promise<EvalCaseRunResult[]> {
   if (evals.cases.length === 0) return [];
   const timeoutMs = options.timeoutMs ?? 60_000;
+  const rawConcurrency =
+    typeof options.concurrency === "number" && Number.isFinite(options.concurrency)
+      ? Math.floor(options.concurrency)
+      : 1;
   const concurrency = Math.max(
     1,
-    Math.min(
-      MAX_EVAL_CONCURRENCY,
-      Math.floor(options.concurrency ?? 1),
-      evals.cases.length,
-    ),
+    Math.min(MAX_EVAL_CONCURRENCY, rawConcurrency, evals.cases.length),
   );
   const runner = options.agentRunner ?? defaultEvalAgentRunner;
 
@@ -961,12 +1029,12 @@ export async function runLiveEvalCases(
   let nextIdx = 0;
 
   const worker = async (): Promise<void> => {
-    const tempWork = await stageIsolatedEvalWorkspace(skill);
-    try {
-      while (true) {
-        const idx = nextIdx++;
-        if (idx >= evals.cases.length) break;
-        const c = evals.cases[idx]!;
+    while (true) {
+      const idx = nextIdx++;
+      if (idx >= evals.cases.length) break;
+      const c = evals.cases[idx]!;
+      const tempWork = await stageIsolatedEvalWorkspace(skill);
+      try {
         let output = "";
         try {
           output = await runner({
@@ -993,9 +1061,9 @@ export async function runLiveEvalCases(
           failures,
           outputPreview: output.trim().slice(0, 200),
         };
+      } finally {
+        await fs.rm(tempWork, { recursive: true, force: true });
       }
-    } finally {
-      await fs.rm(tempWork, { recursive: true, force: true });
     }
   };
 
@@ -1019,6 +1087,15 @@ function escapeMdCell(raw: string): string {
     .replace(/[\r\n]+/g, " ")
     .replace(/\|/g, "\\|")
     .trim();
+}
+
+function mdCodeSpan(raw: string): string {
+  const safe = escapeMdCell(raw);
+  const runs = safe.match(/`+/g);
+  const maxRun = runs ? Math.max(...runs.map((r) => r.length)) : 0;
+  const fence = "`".repeat(maxRun + 1);
+  const needsPad = safe.startsWith("`") || safe.endsWith("`");
+  return needsPad ? `${fence} ${safe} ${fence}` : `${fence}${safe}${fence}`;
 }
 
 export function formatEvalJunitXml(summary: {
@@ -1171,7 +1248,7 @@ export function formatEvalMarkdown(summary: {
         }
         for (const c of r.caseResults.filter((x) => !x.passed)) {
           lines.push(
-            `- **Case \`${escapeMdCell(c.name)}\`:** ${escapeMdCell(c.failures.join("; "))}`,
+            `- **Case ${mdCodeSpan(c.name)}:** ${escapeMdCell(c.failures.join("; "))}`,
           );
         }
         lines.push("");

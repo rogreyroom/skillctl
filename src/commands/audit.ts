@@ -519,6 +519,13 @@ export async function runAuditCommand(
     (isStrict && totalWarn > 0);
 
   if (outputFormat === "sarif") {
+    if (missing.length > 0) {
+      console.error(
+        pc.red(
+          `Skill(s) not found in library: ${missing.map(sanitizeTerminalText).join(", ")}`,
+        ),
+      );
+    }
     const baseDir =
       scope === "project" && resolvedProjectDir
         ? resolvedProjectDir

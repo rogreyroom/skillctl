@@ -1353,9 +1353,9 @@ export function sanitizeSarifText(text: string, maxLen = 240): string {
     // Strip ANSI CSI/OSC sequences
     .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, "")
     .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, "")
-    // Replace bidi overrides, invisible formatters, and Unicode tag characters with visible escapes
+    // Replace bidi overrides, invisible formatters, soft hyphen, Unicode tags, and variation selectors with visible escapes
     .replace(
-      /[\u202a-\u202e\u2066-\u2069\u200b-\u200f\u061c\u2060\ufeff]|\uDB40[\uDC00-\uDC7F]/g,
+      /[\u202a-\u202e\u2066-\u2069\u200b-\u200f\u061c\u2060\u00ad\ufeff\u{E0000}-\u{E007F}\u{E0100}-\u{E01EF}]/gu,
       (ch) => {
         const cp = ch.codePointAt(0) ?? 0;
         return `\\u{${cp.toString(16).toUpperCase()}}`;
@@ -1366,6 +1366,14 @@ export function sanitizeSarifText(text: string, maxLen = 240): string {
     .replace(/\s+/g, " ")
     .trim();
   return cleaned.length > maxLen ? `${cleaned.slice(0, maxLen - 3)}...` : cleaned;
+}
+
+function encodeSarifUriPath(posixRelPath: string): string {
+  return posixRelPath
+    .split("/")
+    .filter((seg) => seg.length > 0 && seg !== ".")
+    .map((seg) => encodeURIComponent(seg))
+    .join("/");
 }
 
 function toSarifArtifactUri(
@@ -1379,16 +1387,15 @@ function toSarifArtifactUri(
   if (baseDir) {
     const resolvedBase = path.resolve(baseDir);
     if (isPathInside(fullPath, resolvedBase)) {
-      return path
-        .relative(resolvedBase, fullPath)
-        .split(path.sep)
-        .join("/");
+      return encodeSarifUriPath(
+        path.relative(resolvedBase, fullPath).split(path.sep).join("/"),
+      );
     }
   }
   const fallback = `${skillResult.skill}/${relFile}`
     .replace(/\\/g, "/")
     .replace(/^\/+/, "");
-  return fallback;
+  return encodeSarifUriPath(fallback);
 }
 
 /**
