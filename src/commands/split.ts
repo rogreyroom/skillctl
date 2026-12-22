@@ -64,7 +64,8 @@ function countBodyLines(markdown: string): number {
       }
     }
   }
-  return lines.slice(startIdx).join("\n").trim().split(/\r?\n/).filter(Boolean).length;
+  const trimmedBody = lines.slice(startIdx).join("\n").trim();
+  return trimmedBody ? trimmedBody.split(/\r?\n/).length : 0;
 }
 function toReferenceSlug(heading: string): string {
   const base = heading
@@ -287,12 +288,13 @@ export async function runSplitCommand(
       fileName,
       tokens: sec.tokens,
       lines: sec.endLine - sec.startLine,
-      content: `# ${sec.heading}${eol}${eol}${sec.body}${eol}`,
+      content: `# ${sec.heading}${eol}${eol}${sec.body.replace(/\r?\n/g, eol)}${eol}`,
     });
   }
 
   // Rebuild SKILL.md replacing each chosen section with a relative link to references/<slug>.md
   const origLines = content.split(/\r?\n/);
+  const hadTrailingNewline = content.endsWith("\n");
   const nextLines: string[] = [];
   let cursor = 0;
   for (const plan of plans) {
@@ -307,7 +309,10 @@ export async function runSplitCommand(
     cursor = plan.endLine;
   }
   nextLines.push(...origLines.slice(cursor));
-  const updatedSkillMd = nextLines.join(eol);
+  let updatedSkillMd = nextLines.join(eol);
+  if (hadTrailingNewline && !updatedSkillMd.endsWith(eol)) {
+    updatedSkillMd += eol;
+  }
 
   let backupId: string | undefined;
   let afterInfo = beforeInfo;

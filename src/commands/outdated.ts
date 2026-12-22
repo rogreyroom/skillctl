@@ -84,11 +84,11 @@ export async function defaultLsRemote(
   const branchSha = parseLsRemoteSha(stdout);
   if (branchSha) return branchSha;
 
-  // Fallback for tags or explicit refs if refs/heads/<ref> returned empty
+  // Fallback for tags (including peeled annotated tags `^{}`) or explicit refs if refs/heads/<ref> returned empty
   if (ref) {
     const fallback = await execFileAsync(
       "git",
-      ["ls-remote", "--", repoUrl, `refs/tags/${ref}`, ref],
+      ["ls-remote", "--", repoUrl, `refs/tags/${ref}`, `refs/tags/${ref}^{}`, ref],
       { timeout: 15_000, env },
     );
     return parseLsRemoteSha(fallback.stdout);
@@ -104,9 +104,12 @@ export async function runOutdatedCommand(
   const lsRemote = options.lsRemoteRunner ?? defaultLsRemote;
 
   let candidateNames: string[];
-  if (options.group) {
+  if (options.group !== undefined) {
     const groupName = options.group.trim().replace(/^@/, "");
-    const members = index.groups?.[groupName];
+    const members =
+      index.groups && Object.hasOwn(index.groups, groupName)
+        ? index.groups[groupName]
+        : undefined;
     if (!Array.isArray(members)) {
       const msg = `Group "@${sanitizeTerminalText(groupName)}" not found in index.yaml.`;
       if (options.json) {

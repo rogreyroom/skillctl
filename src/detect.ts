@@ -650,7 +650,9 @@ export async function detectProjectGroups(
   const matches: GroupDetectionMatch[] = [];
 
   for (const [groupName, rule] of Object.entries(index.groupMatch)) {
-    const members = index.groups[groupName];
+    const members = Object.hasOwn(index.groups, groupName)
+      ? index.groups[groupName]
+      : undefined;
     if (!Array.isArray(members) || members.length === 0) continue;
     const validMembers = members
       .filter((s) => availableSkillNames.has(s))

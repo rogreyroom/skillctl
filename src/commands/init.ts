@@ -329,7 +329,7 @@ export async function runInitCommand(options: InitOptions): Promise<void> {
     const groupSummary = groupMatches
       .map(
         (g) =>
-          `  ${pc.cyan("•")} ${pc.bold(`@${sanitizeTerminalText(g.group)}`)} ${pc.dim(`[${g.skills.join(", ")}]`)} ${pc.dim(`(${g.reasons.join(", ")})`)}`,
+          `  ${pc.cyan("•")} ${pc.bold(`@${sanitizeTerminalText(g.group)}`)} ${pc.dim(`[${g.skills.map(sanitizeTerminalText).join(", ")}]`)} ${pc.dim(`(${g.reasons.map(sanitizeTerminalText).join(", ")})`)}`,
       )
       .join("\n");
     p.log.info(`Detected matching @group bundles:\n${groupSummary}`);

@@ -65,7 +65,7 @@ export async function runRollbackCommand(
       console.log(sectionHeader("Skill Snapshots"));
       for (const entry of all) {
         console.log(
-          `  ${pc.bold(sanitizeTerminalText(entry.skill))} ${pc.dim(`(${entry.count} snapshot${entry.count === 1 ? "" : "s"}, latest: ${entry.latest.id} · ${entry.latest.reason})`)}`,
+          `  ${pc.bold(sanitizeTerminalText(entry.skill))} ${pc.dim(`(${entry.count} snapshot${entry.count === 1 ? "" : "s"}, latest: ${sanitizeTerminalText(entry.latest.id)} · ${sanitizeTerminalText(entry.latest.reason)})`)}`,
         );
       }
       console.log(
@@ -113,10 +113,12 @@ export async function runRollbackCommand(
     for (let i = 0; i < backups.length; i++) {
       const b = backups[i]!;
       const latestTag = i === 0 ? ` ${badge("latest", "cyan")}` : "";
-      const commitTag = b.commit ? ` @ ${b.commit.slice(0, 7)}` : "";
+      const commitTag = b.commit
+        ? ` @ ${sanitizeTerminalText(b.commit.slice(0, 7))}`
+        : "";
       const privTag = b.isPrivate ? ` ${badge("private", "yellow")}` : "";
       console.log(
-        `  ${pc.bold(b.id)}${latestTag}${privTag} ${pc.dim(`${b.reason} · ${b.hash}${commitTag}`)}`,
+        `  ${pc.bold(sanitizeTerminalText(b.id))}${latestTag}${privTag} ${pc.dim(`${sanitizeTerminalText(b.reason)} · ${sanitizeTerminalText(b.hash)}${commitTag}`)}`,
       );
     }
     return;
@@ -148,7 +150,7 @@ export async function runRollbackCommand(
         options: all.map((entry) => ({
           value: entry.skill,
           label: sanitizeTerminalText(entry.skill),
-          hint: `${entry.count} snapshot${entry.count === 1 ? "" : "s"}, latest ${entry.latest.id} (${entry.latest.reason})`,
+          hint: `${entry.count} snapshot${entry.count === 1 ? "" : "s"}, latest ${sanitizeTerminalText(entry.latest.id)} (${sanitizeTerminalText(entry.latest.reason)})`,
         })),
       });
       if (p.isCancel(chosenSkill)) {
@@ -164,8 +166,8 @@ export async function runRollbackCommand(
             message: `Select snapshot to restore for "${sanitizeTerminalText(skillName)}":`,
             options: backups.map((b, idx) => ({
               value: b.id,
-              label: `${b.id}${idx === 0 ? " (latest)" : ""}`,
-              hint: `${b.reason} · ${b.hash}${b.commit ? ` @ ${b.commit.slice(0, 7)}` : ""}`,
+              label: `${sanitizeTerminalText(b.id)}${idx === 0 ? " (latest)" : ""}`,
+              hint: `${sanitizeTerminalText(b.reason)} · ${sanitizeTerminalText(b.hash)}${b.commit ? ` @ ${sanitizeTerminalText(b.commit.slice(0, 7))}` : ""}`,
             })),
           });
           if (p.isCancel(chosenId)) {
@@ -205,9 +207,9 @@ export async function runRollbackCommand(
     }
 
     console.log(
-      `${icons.ok} Restored ${pc.bold(sanitizeTerminalText(result.skill))} from snapshot ${pc.cyan(result.backup.id)} ${pc.dim(`(${result.backup.reason}, hash ${result.hash})`)}`,
+      `${icons.ok} Restored ${pc.bold(sanitizeTerminalText(result.skill))} from snapshot ${pc.cyan(sanitizeTerminalText(result.backup.id))} ${pc.dim(`(${sanitizeTerminalText(result.backup.reason)}, hash ${sanitizeTerminalText(result.hash)})`)}`,
     );
-    console.log(pc.dim(`  Location: ${result.destDir}`));
+    console.log(pc.dim(`  Location: ${sanitizeTerminalText(result.destDir)}`));
     if (result.backup.renamedTo) {
       console.log(
         pc.dim(
@@ -218,7 +220,7 @@ export async function runRollbackCommand(
     if (result.preRollbackBackupId) {
       console.log(
         pc.dim(
-          `  Previous state saved as snapshot ${result.preRollbackBackupId} (undo with \`skillctl rollback ${sanitizeTerminalText(result.skill)} --to ${result.preRollbackBackupId}\`).`,
+          `  Previous state saved as snapshot ${sanitizeTerminalText(result.preRollbackBackupId)} (undo with \`skillctl rollback ${sanitizeTerminalText(result.skill)} --to ${sanitizeTerminalText(result.preRollbackBackupId)}\`).`,
         ),
       );
     }

@@ -144,9 +144,12 @@ export async function runUpdateCommand(
   const index = await loadLibraryIndex(config.libraryPath);
 
   let requestedNames = [...skillNames];
-  if (options.group) {
+  if (options.group !== undefined) {
     const groupName = options.group.trim().replace(/^@/, "");
-    const members = index.groups?.[groupName];
+    const members =
+      index.groups && Object.hasOwn(index.groups, groupName)
+        ? index.groups[groupName]
+        : undefined;
     if (!Array.isArray(members)) {
       const msg = `Group "@${sanitizeTerminalText(groupName)}" not found in index.yaml.`;
       if (options.json) {
@@ -179,7 +182,10 @@ export async function runUpdateCommand(
   for (const raw of requestedNames) {
     if (raw.startsWith("@")) {
       const groupName = raw.slice(1);
-      const members = index.groups?.[groupName];
+      const members =
+        index.groups && Object.hasOwn(index.groups, groupName)
+          ? index.groups[groupName]
+          : undefined;
       if (!Array.isArray(members)) {
         const msg = `Group "@${sanitizeTerminalText(groupName)}" not found in index.yaml.`;
         if (options.json) {
@@ -210,7 +216,8 @@ export async function runUpdateCommand(
     }
   }
   requestedNames = [...new Set(expandedNames)];
-  const hasExplicitSelection = skillNames.length > 0 || Boolean(options.group);
+  const hasExplicitSelection =
+    skillNames.length > 0 || options.group !== undefined;
 
   const candidates = hasExplicitSelection
     ? requestedNames

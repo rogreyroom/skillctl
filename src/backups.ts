@@ -83,20 +83,35 @@ function formatBackupTimestamp(date: Date = new Date()): string {
   return `${yyyy}${mm}${dd}T${hh}${mi}${ss}-${ms}Z`;
 }
 
-async function allocateBackupId(skillBackupsDir: string): Promise<string> {
+async function allocateBackupDir(
+  skillBackupsDir: string,
+): Promise<{ id: string; backupDir: string }> {
   const base = formatBackupTimestamp();
-  const candidate = resolveSafeChildPath(skillBackupsDir, base);
-  if (!(await pathExists(candidate))) {
-    return base;
-  }
-  for (let i = 1; i <= 999; i++) {
-    const suffix = String(i).padStart(3, "0");
-    const id = `${base}-${suffix}`;
-    if (!(await pathExists(resolveSafeChildPath(skillBackupsDir, id)))) {
-      return id;
+  const tryClaim = async (id: string): Promise<string | null> => {
+    const candidate = resolveSafeChildPath(skillBackupsDir, id);
+    try {
+      await fs.mkdir(candidate);
+      return candidate;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code === "EEXIST") {
+        return null;
+      }
+      throw err;
     }
+  };
+
+  const first = await tryClaim(base);
+  if (first) return { id: base, backupDir: first };
+
+  for (let i = 1; i <= 999; i++) {
+    const id = `${base}-${String(i).padStart(3, "0")}`;
+    const claimed = await tryClaim(id);
+    if (claimed) return { id, backupDir: claimed };
   }
-  return `${base}-${crypto.randomBytes(4).toString("hex")}`;
+  const fallbackId = `${base}-${crypto.randomBytes(4).toString("hex")}`;
+  const fallbackDir = resolveSafeChildPath(skillBackupsDir, fallbackId);
+  await fs.mkdir(fallbackDir);
+  return { id: fallbackId, backupDir: fallbackDir };
 }
 
 export async function pruneSkillBackups(
@@ -143,12 +158,10 @@ export async function createSkillBackup(
   const skillBackupsDir = getSkillBackupsDir(skillName);
   await fs.mkdir(skillBackupsDir, { recursive: true });
 
-  const id = await allocateBackupId(skillBackupsDir);
-  const backupDir = resolveSafeChildPath(skillBackupsDir, id);
+  const { id, backupDir } = await allocateBackupDir(skillBackupsDir);
   const backupSkillDir = path.join(backupDir, "skill");
   const metaPath = path.join(backupDir, "meta.json");
 
-  await fs.mkdir(backupDir, { recursive: true });
   try {
     const hash = await copySkillDir(sourceSkillDir, backupSkillDir);
     const meta: SkillBackupMeta = {
@@ -206,7 +219,12 @@ export async function listSkillBackups(
       const parsed = JSON.parse(raw) as Partial<SkillBackupMeta>;
       if (parsed && typeof parsed === "object") {
         meta = {
-          id: typeof parsed.id === "string" ? parsed.id : entry.name,
+          id:
+            typeof parsed.id === "string" &&
+            isSafeSkillSegment(parsed.id) &&
+            parsed.id === entry.name
+              ? parsed.id
+              : entry.name,
           skill: typeof parsed.skill === "string" ? parsed.skill : skillName,
           reason: typeof parsed.reason === "string" ? parsed.reason : "unknown",
           createdAt:

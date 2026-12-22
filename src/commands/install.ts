@@ -620,14 +620,7 @@ export async function runInstallCommand(
         );
       }
       const nameWidth = Math.max(...selected.map((s) => s.name.length), 12);
-      // Snapshot existing library skills before copying so we can warn about similar-skill overlaps
-    const preInstallLibrarySkills = await listLibrarySkills(
-      config.libraryPath,
-      privateLibraryDir,
-    ).catch(() => []);
-    const installedInfos: Array<{ name: string; description?: string }> = [];
-
-    for (const item of selected) {
+      for (const item of selected) {
         const badges = item.plugins.map((pl) => badge(sanitizeTerminalText(pl), "magenta"));
         if (isPrivateInstall) badges.unshift(badge("private", "yellow"));
         const audit = audits.get(item.name);
