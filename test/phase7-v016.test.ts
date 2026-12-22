@@ -96,8 +96,8 @@ describe("Phase 7 (v0.16.0): Docs Sync Script & Drift Detection", () => {
 
     // 2. Adding a new audit rule & CLI command scaffolds them cleanly while preserving `{}` in descriptions
     const withBracesHtml = originalHtml.replace(
-      'code: "dynamic-shell-command",\n        sev: "info",\n        desc: "',
-      'code: "dynamic-shell-command",\n        sev: "info",\n        desc: "Supports <code>${VAR}</code> and ',
+      /(code: "dynamic-shell-command",\r?\n        sev: "info",\r?\n        desc: ")/,
+      "$1Supports <code>${VAR}</code> and ",
     );
     const expanded = syncDocsHtml(withBracesHtml, {
       auditRuleCodes: [...AUDIT_RULE_CODES, "new-test-rule"],
