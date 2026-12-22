@@ -5,6 +5,26 @@ All notable changes to `skillctl` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.15.0] - 2026-12-22
+
+### Added
+- **SARIF 2.1.0 security reports & GitHub Code Scanning integration**:
+  - `skillctl audit --format sarif` emits valid SARIF 2.1.0 (`ruleId`, `level`, `%SRCROOT%`-relative encoded URIs aligned with the enclosing git repository root in monorepos, `startLine`, and ANSI/Unicode-bidi sanitized `snippet`s).
+  - Updated `action.yml` with optional `sarif` file output and `upload-sarif` support using commit-pinned `github/codeql-action/upload-sarif@v4` while preserving the audit exit code.
+- **Expanded skill evaluation harness (`skillctl eval`)**:
+  - Added `expect_matches` and `expect_not_matches` regex assertions in `evals.yaml` with ReDoS safety validation (pattern length cap, backreference rejection, nested quantifier & repeated alternation detection, wildcard class tracking, adjacent overlapping unbounded quantifier detection, and `{min,max}` bound cap <= 1000).
+  - Added bounded parallel case execution (`--concurrency <1-16>`) with per-case isolated temp workspaces (stripping `evals.yaml`/`evals.yml` from all staged targets).
+  - Added `--agent gemini` and `--agent opencode` live adapters (staging into `.gemini/skills` and `.opencode/skills` alongside `.agents/skills` and `.claude/skills`).
+  - Added `--format junit` (XML 1.0 escaped JUnit reports) and `--format markdown` (GitHub `$GITHUB_STEP_SUMMARY`-ready tables and failure reports).
+- **Strict `--offline` mode & `SKILLCTL_OFFLINE=1`**:
+  - Added `--offline` flag across `sync --install-missing`, `doctor`, `find`, and `search`, guaranteeing zero outbound network requests (including suppressing background update checks via `shouldCheckForUpdates`).
+
+### Changed
+- **Refreshed CLI, npm, README, and landing page descriptions & keywords** — updated tagline (`Manage, audit & sync AI agent skills from one library`), expanded npm `keywords`, and synced `README.md`, `skills/skillctl/SKILL.md`, and `docs/index.html` with all `v0.13`–`v0.15` commands and flags.
+
+### Fixed
+- **Phase 6 audit & validation hardening** — eliminated ReDoS validator false positives on standard linear regexes (ISO-8601 dates, semver prereleases, multi-segment URLs, fixed `{n}` bounds) while closing case-insensitive, nullable-separator, zero-width escape, wildcard character class (`[\s\S]`, `[^]`), and excessive `{min,max}` bypasses; filtered `..` segments in SARIF fallback URIs; aligned monorepo SARIF URIs with the enclosing git repo root; separated `--offline --strict` abort messaging from lockfile integrity failures in `sync`; and unified `mdCodeSpan` escaping in Markdown eval reports.
+
 ## [0.14.0] - 2026-12-22
 
 ### Added

@@ -518,7 +518,6 @@ async function installMissingProjectSkills(
           `${badge("offline", "yellow")} ${pc.yellow(`Skipped remote install of ${names.map(sanitizeTerminalText).join(", ")} from ${sanitizeTerminalText(redactUrlCredentials(source))} (--offline mode; re-run without --offline when online).`)}`,
         );
         if (strictIntegrity) {
-          integrityFailed = true;
           process.exitCode = 1;
         }
         continue;
@@ -632,10 +631,12 @@ export async function runProjectSyncCommand(options: {
           Boolean(options.strict),
           isOffline,
         );
-        if (res.integrityFailed && options.strict) {
+        if (options.strict && (res.integrityFailed || res.skippedOffline.length > 0)) {
           console.error(
             pc.red(
-              `Aborted syncing ${sanitizeTerminalText(path.basename(dir))} due to lockfile integrity failure (--strict).`,
+              res.integrityFailed
+                ? `Aborted syncing ${sanitizeTerminalText(path.basename(dir))} due to lockfile integrity failure (--strict).`
+                : `Aborted syncing ${sanitizeTerminalText(path.basename(dir))} because missing remote skill(s) could not be installed in --offline mode (--strict).`,
             ),
           );
           continue;
@@ -699,10 +700,15 @@ export async function runProjectSyncCommand(options: {
       Boolean(options.strict),
       isOffline,
     );
-    if (installRes.integrityFailed && options.strict) {
+    if (
+      options.strict &&
+      (installRes.integrityFailed || installRes.skippedOffline.length > 0)
+    ) {
       console.error(
         pc.red(
-          "Aborted project sync due to lockfile integrity failure (--strict). Manifest and project files were not modified.",
+          installRes.integrityFailed
+            ? "Aborted project sync due to lockfile integrity failure (--strict). Manifest and project files were not modified."
+            : "Aborted project sync because missing remote skill(s) could not be installed in --offline mode (--strict). Manifest and project files were not modified.",
         ),
       );
       return;

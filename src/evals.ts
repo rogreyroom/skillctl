@@ -102,36 +102,111 @@ export function validateSafeRegexPattern(
     hasAlternation: boolean;
     branchUnboundedCount: number;
     branchWildcardCount: number;
+    consecutiveOverlapUnbounded: number;
+    lastUnboundedAtom: string | null;
+    branchHasMandatoryAtom: boolean;
+    allBranchesHaveMandatoryAtom: boolean;
+    isLookaround: boolean;
   }
-  const stack: GroupFrame[] = [
-    {
-      hasVariableQuantifier: false,
-      hasAlternation: false,
-      branchUnboundedCount: 0,
-      branchWildcardCount: 0,
-    },
-  ];
+  const createFrame = (isLookaround = false): GroupFrame => ({
+    hasVariableQuantifier: false,
+    hasAlternation: false,
+    branchUnboundedCount: 0,
+    branchWildcardCount: 0,
+    consecutiveOverlapUnbounded: 0,
+    lastUnboundedAtom: null,
+    branchHasMandatoryAtom: false,
+    allBranchesHaveMandatoryAtom: true,
+    isLookaround,
+  });
+  const stack: GroupFrame[] = [createFrame()];
   let inCharClass = false;
+  let charClassStart = -1;
+  let lastAtomToken: string | null = null;
   let lastAtomWasWildcard = false;
+
+  const isWildcardCharClass = (rawClass: string): boolean => {
+    const inner = rawClass.slice(1, -1);
+    if (inner === "^") return true; // [^] matches everything in JS
+    // Complementary pairs that match any character (e.g. [\s\S], [\w\W], [\d\D])
+    if (
+      (inner.includes("\\s") && inner.includes("\\S")) ||
+      (inner.includes("\\w") && inner.includes("\\W")) ||
+      (inner.includes("\\d") && inner.includes("\\D"))
+    ) {
+      return true;
+    }
+    // Negated newline-only classes behave identically to `.`
+    if (/^\^(?:\\[rn])+$/i.test(inner)) {
+      return true;
+    }
+    return false;
+  };
+
+  const areAtomsDisjoint = (a: string, b: string): boolean => {
+    if (a === b || a === "." || b === "." || a === "<group>" || b === "<group>") {
+      return false;
+    }
+    // Single literal chars that differ are disjoint (case-insensitive because RegExp uses `"im"`)
+    if (a.startsWith("lit:") && b.startsWith("lit:")) {
+      return a.toLowerCase() !== b.toLowerCase();
+    }
+    // Known complementary shorthand character classes
+    const disjointPairs: ReadonlyArray<[string, string]> = [
+      ["\\s", "\\S"],
+      ["\\s", "\\w"],
+      ["\\s", "\\d"],
+      ["\\d", "\\D"],
+      ["\\w", "\\W"],
+    ];
+    for (const [x, y] of disjointPairs) {
+      if ((a === x && b === y) || (a === y && b === x)) return true;
+    }
+    return false;
+  };
+
+  const resetAdjacentUnbounded = (frame: GroupFrame) => {
+    frame.consecutiveOverlapUnbounded = 0;
+    frame.lastUnboundedAtom = null;
+  };
 
   const readQuantifierAt = (
     idx: number,
   ): {
     isQuantifier: boolean;
+    repeatsMultiple: boolean;
     unbounded: boolean;
     variable: boolean;
+    nullable: boolean;
+    excessiveBound: boolean;
     endIdx: number;
   } => {
     const ch = pattern[idx];
     if (ch === "+" || ch === "*") {
       let endIdx = idx;
       if (pattern[idx + 1] === "?") endIdx++;
-      return { isQuantifier: true, unbounded: true, variable: true, endIdx };
+      return {
+        isQuantifier: true,
+        repeatsMultiple: true,
+        unbounded: true,
+        variable: true,
+        nullable: ch === "*",
+        excessiveBound: false,
+        endIdx,
+      };
     }
     if (ch === "?") {
       let endIdx = idx;
       if (pattern[idx + 1] === "?") endIdx++;
-      return { isQuantifier: true, unbounded: false, variable: true, endIdx };
+      return {
+        isQuantifier: true,
+        repeatsMultiple: false,
+        unbounded: false,
+        variable: true,
+        nullable: true,
+        excessiveBound: false,
+        endIdx,
+      };
     }
     if (ch === "{") {
       const m = pattern.slice(idx).match(/^\{(\d+)(,(\d*))?\}\??/);
@@ -141,19 +216,63 @@ export function validateSafeRegexPattern(
         const maxStr = m[3];
         const max =
           !hasComma ? min : maxStr ? Number.parseInt(maxStr, 10) : Infinity;
+        const variable = max !== min;
         return {
           isQuantifier: true,
-          unbounded: max === Infinity || max > 1,
-          variable: max !== min,
+          repeatsMultiple: max === Infinity || max > 1,
+          unbounded: max === Infinity || (variable && max > 1),
+          variable,
+          nullable: min === 0,
+          excessiveBound: min > 1000 || (Number.isFinite(max) && max > 1000),
           endIdx: idx + m[0].length - 1,
         };
       }
     }
-    return { isQuantifier: false, unbounded: false, variable: false, endIdx: idx };
+    return {
+      isQuantifier: false,
+      repeatsMultiple: false,
+      unbounded: false,
+      variable: false,
+      nullable: false,
+      excessiveBound: false,
+      endIdx: idx,
+    };
+  };
+
+  const recordUnboundedQuantifier = (
+    frame: GroupFrame,
+    atomToken: string,
+    isWildcard: boolean,
+  ): string | null => {
+    frame.branchUnboundedCount++;
+    if (isWildcard) {
+      frame.branchWildcardCount++;
+    }
+    if (frame.branchWildcardCount > 2) {
+      return "Too many wildcard quantifiers in a single regex branch (ReDoS risk).";
+    }
+    if (frame.branchUnboundedCount > 12) {
+      return "Too many unbounded quantifiers in a single regex branch (ReDoS risk).";
+    }
+    if (
+      frame.lastUnboundedAtom !== null &&
+      !areAtomsDisjoint(frame.lastUnboundedAtom, atomToken)
+    ) {
+      frame.consecutiveOverlapUnbounded++;
+    } else {
+      frame.consecutiveOverlapUnbounded = 1;
+    }
+    frame.lastUnboundedAtom = atomToken;
+    if (frame.consecutiveOverlapUnbounded >= 3) {
+      return "Adjacent overlapping unbounded quantifiers in regex are disallowed (ReDoS risk).";
+    }
+    return null;
   };
 
   for (let i = 0; i < pattern.length; i++) {
     const ch = pattern[i]!;
+    const top = stack[stack.length - 1]!;
+
     if (ch === "\\") {
       const next = pattern[i + 1];
       if (!inCharClass && next !== undefined) {
@@ -163,8 +282,32 @@ export function validateSafeRegexPattern(
             error: "Regex backreferences are not allowed in eval assertions.",
           };
         }
+        // Zero-width word boundaries (\b, \B) do not consume input and must not break adjacent runs
+        if (next === "b" || next === "B") {
+          lastAtomToken = null;
+          lastAtomWasWildcard = false;
+          i++;
+          continue;
+        }
+        const escToken =
+          next === "d" ||
+          next === "D" ||
+          next === "w" ||
+          next === "W" ||
+          next === "s" ||
+          next === "S"
+            ? `\\${next}`
+            : `lit:${next}`;
+        const nextQ = readQuantifierAt(i + 2);
+        if (!nextQ.isQuantifier || (!nextQ.unbounded && !nextQ.nullable)) {
+          resetAdjacentUnbounded(top);
+          top.branchHasMandatoryAtom = true;
+        } else if (!nextQ.nullable) {
+          top.branchHasMandatoryAtom = true;
+        }
+        lastAtomToken = escToken;
+        lastAtomWasWildcard = false;
       }
-      lastAtomWasWildcard = false;
       i++; // skip escaped char
       continue;
     }
@@ -172,33 +315,68 @@ export function validateSafeRegexPattern(
     if (inCharClass) {
       if (ch === "]") {
         inCharClass = false;
-        lastAtomWasWildcard = false;
+        const classToken = pattern.slice(charClassStart, i + 1);
+        const isWild = isWildcardCharClass(classToken);
+        const nextQ = readQuantifierAt(i + 1);
+        if (!nextQ.isQuantifier || (!nextQ.unbounded && !nextQ.nullable)) {
+          resetAdjacentUnbounded(top);
+          top.branchHasMandatoryAtom = true;
+        } else if (!nextQ.nullable) {
+          top.branchHasMandatoryAtom = true;
+        }
+        lastAtomToken = isWild ? "." : classToken;
+        lastAtomWasWildcard = isWild;
       }
       continue;
     }
 
     if (ch === "[") {
       inCharClass = true;
+      charClassStart = i;
+      lastAtomToken = null;
       lastAtomWasWildcard = false;
       continue;
     }
 
     if (ch === "(") {
-      stack.push({
-        hasVariableQuantifier: false,
-        hasAlternation: false,
-        branchUnboundedCount: 0,
-        branchWildcardCount: 0,
-      });
+      let isLookaround = false;
+      if (pattern[i + 1] === "?") {
+        const prefix = pattern.slice(i + 2, i + 4);
+        if (
+          prefix.startsWith("=") ||
+          prefix.startsWith("!") ||
+          prefix === "<=" ||
+          prefix === "<!"
+        ) {
+          isLookaround = true;
+        }
+        // Skip group header tokens (`?:`, `?=`, `?!`, `?<=`, `?<!`, `?<name>`) so `?` is not treated as a quantifier
+        if (prefix.startsWith(":") || prefix.startsWith("=") || prefix.startsWith("!")) {
+          i += 2;
+        } else if (prefix === "<=" || prefix === "<!") {
+          i += 3;
+        } else if (prefix.startsWith("<")) {
+          const closeAngle = pattern.indexOf(">", i + 3);
+          if (closeAngle !== -1) {
+            i = closeAngle;
+          }
+        }
+      }
+      stack.push(createFrame(isLookaround));
+      lastAtomToken = null;
       lastAtomWasWildcard = false;
       continue;
     }
 
     if (ch === "|") {
-      const top = stack[stack.length - 1]!;
       top.hasAlternation = true;
+      top.allBranchesHaveMandatoryAtom =
+        top.allBranchesHaveMandatoryAtom && top.branchHasMandatoryAtom;
+      top.branchHasMandatoryAtom = false;
       top.branchUnboundedCount = 0;
       top.branchWildcardCount = 0;
+      resetAdjacentUnbounded(top);
+      lastAtomToken = null;
       lastAtomWasWildcard = false;
       continue;
     }
@@ -206,8 +384,18 @@ export function validateSafeRegexPattern(
     if (ch === ")") {
       if (stack.length > 1) {
         const closed = stack.pop()!;
+        const groupIsNonEmpty =
+          !closed.isLookaround &&
+          closed.allBranchesHaveMandatoryAtom &&
+          closed.branchHasMandatoryAtom;
         const q = readQuantifierAt(i + 1);
-        if (q.isQuantifier && q.unbounded) {
+        if (q.isQuantifier && q.excessiveBound) {
+          return {
+            valid: false,
+            error: "Regex quantifier bound exceeds limit of 1000 (ReDoS risk).",
+          };
+        }
+        if (q.isQuantifier && q.repeatsMultiple) {
           if (closed.hasVariableQuantifier) {
             return {
               valid: false,
@@ -231,48 +419,66 @@ export function validateSafeRegexPattern(
           parent.hasAlternation = true;
         }
         if (q.isQuantifier && q.unbounded) {
-          parent.branchUnboundedCount++;
-          if (parent.branchUnboundedCount > 3) {
-            return {
-              valid: false,
-              error:
-                "Too many unbounded quantifiers in a single regex branch (ReDoS risk).",
-            };
+          const err = recordUnboundedQuantifier(parent, "<group>", false);
+          if (err) return { valid: false, error: err };
+          if (groupIsNonEmpty && !q.nullable) {
+            parent.branchHasMandatoryAtom = true;
           }
+        } else if (groupIsNonEmpty && (!q.isQuantifier || !q.nullable)) {
+          resetAdjacentUnbounded(parent);
+          parent.branchHasMandatoryAtom = true;
         }
         if (q.isQuantifier) {
           i = q.endIdx;
         }
       }
+      lastAtomToken = null;
       lastAtomWasWildcard = false;
       continue;
     }
 
     const q = readQuantifierAt(i);
     if (q.isQuantifier) {
-      const top = stack[stack.length - 1]!;
+      if (q.excessiveBound) {
+        return {
+          valid: false,
+          error: "Regex quantifier bound exceeds limit of 1000 (ReDoS risk).",
+        };
+      }
       if (q.variable) {
         top.hasVariableQuantifier = true;
       }
       if (q.unbounded) {
-        top.branchUnboundedCount++;
-        if (lastAtomWasWildcard) {
-          top.branchWildcardCount++;
-        }
-        if (top.branchWildcardCount > 2 || top.branchUnboundedCount > 3) {
-          return {
-            valid: false,
-            error:
-              "Too many unbounded quantifiers in a single regex branch (ReDoS risk).",
-          };
-        }
+        const err = recordUnboundedQuantifier(
+          top,
+          lastAtomToken ?? "<atom>",
+          lastAtomWasWildcard,
+        );
+        if (err) return { valid: false, error: err };
+      } else if (!q.nullable) {
+        resetAdjacentUnbounded(top);
       }
+      lastAtomToken = null;
       lastAtomWasWildcard = false;
       i = q.endIdx;
       continue;
     }
 
-    lastAtomWasWildcard = ch === ".";
+    // Anchors (^, $) do not consume input and must not break adjacent overlapping runs
+    if (ch !== "^" && ch !== "$") {
+      const nextQ = readQuantifierAt(i + 1);
+      if (!nextQ.isQuantifier || (!nextQ.unbounded && !nextQ.nullable)) {
+        resetAdjacentUnbounded(top);
+        top.branchHasMandatoryAtom = true;
+      } else if (!nextQ.nullable) {
+        top.branchHasMandatoryAtom = true;
+      }
+      lastAtomToken = ch === "." ? "." : `lit:${ch}`;
+      lastAtomWasWildcard = ch === ".";
+    } else {
+      lastAtomToken = null;
+      lastAtomWasWildcard = false;
+    }
   }
 
   try {
@@ -944,22 +1150,34 @@ export const defaultEvalAgentRunner: EvalAgentRunner = async ({
 
 async function stageIsolatedEvalWorkspace(
   skill: SkillInfo,
+  agent: EvalAgent,
 ): Promise<string> {
   const tempWork = await fs.mkdtemp(path.join(os.tmpdir(), "skillctl-eval-"));
   try {
-    // Stage the skill in an isolated workspace for both .agents/skills and .claude/skills,
+    // Stage the skill in an isolated workspace for standard (.agents/skills, .claude/skills)
+    // plus agent-specific project skill folders (.gemini/skills, .opencode/skills),
     // stripping evals.yaml / evals.yml so the agent under test cannot read its own rubric.
-    const agentsDest = resolveSafeChildPath(
-      getProjectAgentsSkillsDir(tempWork),
-      skill.name,
-    );
-    const claudeDest = resolveSafeChildPath(
-      getProjectClaudeSkillsDir(tempWork),
-      skill.name,
-    );
-    await copySkillDir(skill.dirPath, agentsDest);
-    await copySkillDir(skill.dirPath, claudeDest);
-    for (const dest of [agentsDest, claudeDest]) {
+    const destDirs = [
+      resolveSafeChildPath(getProjectAgentsSkillsDir(tempWork), skill.name),
+      resolveSafeChildPath(getProjectClaudeSkillsDir(tempWork), skill.name),
+    ];
+    if (agent === "gemini") {
+      destDirs.push(
+        resolveSafeChildPath(
+          path.join(tempWork, ".gemini", "skills"),
+          skill.name,
+        ),
+      );
+    } else if (agent === "opencode") {
+      destDirs.push(
+        resolveSafeChildPath(
+          path.join(tempWork, ".opencode", "skills"),
+          skill.name,
+        ),
+      );
+    }
+    for (const dest of destDirs) {
+      await copySkillDir(skill.dirPath, dest);
       for (const evalFile of ["evals.yaml", "evals.yml"]) {
         await fs.rm(path.join(dest, evalFile), { force: true });
       }
@@ -1033,7 +1251,7 @@ export async function runLiveEvalCases(
       const idx = nextIdx++;
       if (idx >= evals.cases.length) break;
       const c = evals.cases[idx]!;
-      const tempWork = await stageIsolatedEvalWorkspace(skill);
+      const tempWork = await stageIsolatedEvalWorkspace(skill, options.agent);
       try {
         let output = "";
         try {
@@ -1202,7 +1420,7 @@ export function formatEvalMarkdown(summary: {
 
   if (summary.missing.length > 0) {
     lines.push(
-      `> **Missing skills:** ${summary.missing.map((m) => `\`${escapeMdCell(m)}\``).join(", ")}`,
+      `> **Missing skills:** ${summary.missing.map((m) => mdCodeSpan(m)).join(", ")}`,
       "",
     );
   }
@@ -1228,7 +1446,7 @@ export function formatEvalMarkdown(summary: {
           ? "ok"
           : `${r.schemaErrors.length} error(s)`;
       lines.push(
-        `| \`${escapeMdCell(r.skill)}\` | ${r.passed ? "PASS" : "FAIL"} | ${schemaCol} | ${trigCol} | ${caseCol} |`,
+        `| ${mdCodeSpan(r.skill)} | ${r.passed ? "PASS" : "FAIL"} | ${schemaCol} | ${trigCol} | ${caseCol} |`,
       );
     }
     lines.push("");
@@ -1237,7 +1455,7 @@ export function formatEvalMarkdown(summary: {
     if (failedSkills.length > 0) {
       lines.push("### Failures", "");
       for (const r of failedSkills) {
-        lines.push(`#### \`${escapeMdCell(r.skill)}\``);
+        lines.push(`#### ${mdCodeSpan(r.skill)}`);
         for (const err of r.schemaErrors) {
           lines.push(`- **Schema:** ${escapeMdCell(err)}`);
         }

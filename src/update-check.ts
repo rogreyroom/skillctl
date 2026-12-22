@@ -60,12 +60,20 @@ export function shouldCheckForUpdates(
   isTty: boolean = Boolean(process.stdout.isTTY && process.stderr.isTTY),
 ): boolean {
   if (!isTty) return false;
-  if (env.CI || env.SKILLCTL_NO_UPDATE_CHECK === "1" || env.NO_UPDATE_NOTIFIER) {
+  if (
+    env.CI ||
+    env.SKILLCTL_NO_UPDATE_CHECK === "1" ||
+    env.SKILLCTL_OFFLINE === "1" ||
+    env.NO_UPDATE_NOTIFIER
+  ) {
     return false;
   }
   const args = argv.slice(2);
   if (
     args.includes("--json") ||
+    args.includes("--offline") ||
+    args.includes("--format") ||
+    args.some((a) => a.startsWith("--format=")) ||
     args.includes("--version") ||
     args.includes("-V") ||
     args.includes("--help") ||

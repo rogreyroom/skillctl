@@ -22,7 +22,7 @@ import {
   loadLibraryIndex,
   saveLibraryIndex,
 } from "../library.js";
-import { pathExists } from "../linker.js";
+import { findEnclosingGitRepo, pathExists, resolveGitInfo } from "../linker.js";
 import {
   getPrivateLibraryPath,
   getProjectAgentsSkillsDir,
@@ -526,10 +526,17 @@ export async function runAuditCommand(
         ),
       );
     }
-    const baseDir =
-      scope === "project" && resolvedProjectDir
-        ? resolvedProjectDir
-        : config.libraryPath;
+    let baseDir = config.libraryPath;
+    if (scope === "project" && resolvedProjectDir) {
+      // Align SARIF %SRCROOT% URIs with the enclosing git repository root in monorepos
+      const directGit = await resolveGitInfo(resolvedProjectDir);
+      if (directGit) {
+        baseDir = resolvedProjectDir;
+      } else {
+        const enclosing = await findEnclosingGitRepo(resolvedProjectDir);
+        baseDir = enclosing ? enclosing.repoRoot : resolvedProjectDir;
+      }
+    }
     const sarif = formatAuditSarif(results, { baseDir });
     console.log(JSON.stringify(sarif, null, 2));
     if (failed) process.exitCode = 1;

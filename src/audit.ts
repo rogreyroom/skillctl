@@ -1371,7 +1371,7 @@ export function sanitizeSarifText(text: string, maxLen = 240): string {
 function encodeSarifUriPath(posixRelPath: string): string {
   return posixRelPath
     .split("/")
-    .filter((seg) => seg.length > 0 && seg !== ".")
+    .filter((seg) => seg.length > 0 && seg !== "." && seg !== "..")
     .map((seg) => encodeURIComponent(seg))
     .join("/");
 }
