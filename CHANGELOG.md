@@ -5,6 +5,26 @@ All notable changes to `skillctl` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.19.0] - 2026-12-23
+
+### Added
+- **Token Budget Diagnostics (`skillctl budget`)**:
+  - Visual terminal bar-chart breakdown of **always-on description tokens** (global + project) and **full-body on-demand tokens** (`SKILL.md` + `references/`), sorted by top consumers, with `--global`, `--project`, `--dir`, and `--json` support.
+  - Surfaces concrete optimization actions: `skillctl split` candidates (>500 lines / >5,000 tokens) and global-to-project demotion token savings (`skillctl global rm`).
+  - Hardened `references/` directory scanning with `O_NOFOLLOW`, symlink skipping, and bounded depth/file/byte caps.
+- **Trigger Routing Simulator (`skillctl route "<prompt>"`)**:
+  - Simulates prompt routing against currently active global + project skills (or `--all` central library skills), showing ranked match scores, matched keywords, negative-trigger exclusions, and ambiguity/collision warnings (`--dir`, `--json`).
+- **Complete CLI Parity (`group match`, `doctor --ignore/--unignore`, `--json`, `--offline`, `tags`)**:
+  - Added `--deps <list>`, `--files <list>`, and `--clear-match` to `skillctl group add` plus a dedicated `skillctl group match <group>` subcommand (`--deps`, `--files`, `--clear`, `--json`) with path-traversal and whitespace validation.
+  - Added `skillctl doctor [skills...] --ignore [codes]` and `--unignore [codes]` mirroring `skillctl audit --ignore` (interactive TTY picker when omitted, comma-separated codes for scripting, strictly restricted to `DOCTOR_IGNORE_CODES` — rejecting wildcards and error codes).
+  - Added `--json` output to `info`, `diff` (plus `--exit-code` returning 1 on drift/missing for CI), `group list`, `global list`, and `raycast status`.
+  - Extended strict `--offline` mode (and uniform `SKILLCTL_OFFLINE=1` handling) across `outdated`, `update`, `install`, `try`, `upgrade`, and `library sync` with zero outbound network requests.
+  - Added kebab-case `tags: string[]` per skill in `index.yaml` (`docs/schemas/index.schema.json`), `--tags <list>` on `skillctl new`, `--tag <tag>` filtering on `skillctl list` and `skillctl search`, tag display in `skillctl info`, and lifecycle awareness in `uninstall` / `rename`.
+- **CI / GitHub Action 2.0 (`action.yml` & `--format github`)**:
+  - Added `--format github` output to `skillctl doctor` and `skillctl audit` emitting sanitized GitHub workflow annotations (`::error` / `::warning file=...,line=...::`) with strict workflow-command escaping and zero host/private-library path leakage.
+  - Added `--project` and `--dir` support to `skillctl eval` for stateless CI evaluation of committed `--copy` and active project skills, and hardened Markdown/HTML escaping in `formatEvalMarkdown`.
+  - Added optional `annotations`, `eval`, and `eval-summary` inputs to `action.yml` (writing `skillctl eval --project --format markdown` to `$GITHUB_STEP_SUMMARY`).
+
 ## [0.18.0] - 2026-12-22
 
 ### Security & Added

@@ -9,7 +9,7 @@ import {
   parseNpmInstallSource,
   resolveLocalSkillSource,
 } from "../install/sources.js";
-import { loadLibraryIndex } from "../library.js";
+import { isOfflineMode, loadLibraryIndex } from "../library.js";
 import { redactUrlCredentials } from "../paths.js";
 import { badge, icons, sanitizeTerminalText, sectionHeader } from "../ui.js";
 
@@ -42,6 +42,7 @@ export type LsRemoteRunner = (
 
 export interface OutdatedCommandOptions {
   group?: string;
+  offline?: boolean;
   json?: boolean;
   lsRemoteRunner?: LsRemoteRunner;
 }
@@ -99,6 +100,7 @@ export async function defaultLsRemote(
 export async function runOutdatedCommand(
   options: OutdatedCommandOptions = {},
 ): Promise<void> {
+  const isOffline = isOfflineMode(options.offline);
   const config = await loadConfig();
   const index = await loadLibraryIndex(config.libraryPath);
   const lsRemote = options.lsRemoteRunner ?? defaultLsRemote;
@@ -134,6 +136,7 @@ export async function runOutdatedCommand(
       console.log(
         JSON.stringify(
           {
+            ...(isOffline ? { offline: true } : {}),
             checked: 0,
             outdated: [],
             upToDate: [],
@@ -261,6 +264,22 @@ export async function runOutdatedCommand(
       continue;
     }
 
+    if (isOffline) {
+      for (const name of names) {
+        const entry = index.skills[name]!;
+        details.push({
+          name,
+          source: safeSource,
+          status: "unknown",
+          ...(entry.commit ? { localCommit: entry.commit } : {}),
+          ...(entry.pinned ? { pinned: true } : {}),
+          ...(entry.ref ? { ref: entry.ref } : {}),
+          note: "skipped in --offline mode (remote git check disabled)",
+        });
+      }
+      continue;
+    }
+
     let remoteSha: string | null = null;
     let queryError: string | null = null;
     try {
@@ -351,6 +370,7 @@ export async function runOutdatedCommand(
     console.log(
       JSON.stringify(
         {
+          ...(isOffline ? { offline: true } : {}),
           checked: details.length,
           outdated,
           upToDate,

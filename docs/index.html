@@ -2313,7 +2313,7 @@
             <span class="search-kbd" aria-hidden="true">/</span>
           </div>
           <!-- sync-docs:start cmd-count -->
-          <span class="section-kicker tnum" id="cmd-count">39 COMMANDS</span>
+          <span class="section-kicker tnum" id="cmd-count">41 COMMANDS</span>
           <!-- sync-docs:end cmd-count -->
         </div>
 
@@ -4535,6 +4535,30 @@ jobs:
         examples: [
           { cmd: 'eval "$(skillctl completion zsh)"', note: "Enable dynamic zsh completion" },
           { cmd: "skillctl completion powershell | Out-String | Invoke-Expression", note: "Enable PowerShell completion on Windows" }
+        ]
+      },
+      {
+        base: "skillctl budget",
+        args: ["-g, --global", "-p, --project", "--dir <path>", "--json"],
+        copy: "skillctl budget",
+        cat: "library",
+        desc: "Visualize always-on description tokens and full-body (<code>SKILL.md</code> + <code>references/</code>) token budgets with terminal bar charts, <code>skillctl split</code> candidates, and global-to-project demotion savings.",
+        examples: [
+          { cmd: "skillctl budget", note: "Show combined global + project token budget breakdown" },
+          { cmd: "skillctl budget --global", note: "Inspect always-on global skills and demotion savings" },
+          { cmd: "skillctl budget --json", note: "Output structured token budget metrics for scripts/CI" }
+        ]
+      },
+      {
+        base: "skillctl route",
+        args: ["<prompt...>", "-a, --all", "--dir <path>", "--json"],
+        copy: 'skillctl route "write unit tests with vitest"',
+        cat: "library",
+        desc: "Simulate prompt routing against currently active global + project skills (or <code>--all</code> library skills), showing ranked matches, matched keywords, negative-trigger exclusions, and ambiguity/collision warnings.",
+        examples: [
+          { cmd: 'skillctl route "write unit tests with vitest"', note: "Simulate routing against active project + global skills" },
+          { cmd: 'skillctl route "configure docker compose" --all', note: "Test prompt routing across your entire central library" },
+          { cmd: 'skillctl route "deploy kubernetes helm" --json', note: "Output ranked routing simulation and collision warnings as JSON" }
         ]
       }
     ];

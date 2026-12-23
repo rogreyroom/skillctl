@@ -28,6 +28,8 @@ export const TOP_LEVEL_COMMANDS = [
   "find",
   "try",
   "info",
+  "budget",
+  "route",
   "suggest",
   "extract",
   "split",
@@ -125,6 +127,8 @@ _skillctl() {
     'find:Search public skills.sh registry for community Agent Skills'
     'try:Try a remote or local skill temporarily in this project'
     'info:Show details and usage for a skill'
+    'budget:Visualize always-on description and full-body token budgets'
+    'route:Simulate prompt routing against active global and project skills'
     'suggest:Analyze project for stack gaps, bloated docs, MCP recipes, and match rules'
     'extract:Extract a bloated section from CLAUDE.md or AGENTS.md into a skill'
     'split:Move heavy ## sections from SKILL.md into references/'
@@ -168,7 +172,7 @@ _skillctl() {
       targets=(\${targets//:/\\\\:})
       _describe 'skill or @group' targets
       ;;
-    edit|info|update|diff|promote|audit|pin|unpin|uninstall|rollback|split)
+    edit|info|update|diff|promote|audit|doctor|pin|unpin|uninstall|rollback|split)
       local -a skills
       skills=(\${(f)"$(skillctl __complete skills 2>/dev/null)"})
       skills=(\${skills//:/\\\\:})
@@ -244,7 +248,14 @@ _skillctl() {
       ;;
     group)
       if (( CURRENT == 3 )); then
-        _values 'subcommand' list ls add rm
+        _values 'subcommand' list ls add rm match
+      elif [[ "\${words[3]}" == "match" ]]; then
+        if (( CURRENT == 4 )); then
+          local -a groups
+          groups=(\${(f)"$(skillctl __complete groups 2>/dev/null)"})
+          groups=(\${groups//:/\\\\:})
+          _describe 'group' groups
+        fi
       elif [[ "\${words[3]}" == "add" || "\${words[3]}" == "rm" ]]; then
         if (( CURRENT == 4 )); then
           local -a groups
@@ -296,7 +307,7 @@ _skillctl_completions() {
       targets="$(skillctl __complete targets 2>/dev/null)"
       _skillctl_set_compreply "$targets"
       ;;
-    edit|info|update|diff|promote|audit|pin|unpin|uninstall|rollback|split)
+    edit|info|update|diff|promote|audit|doctor|pin|unpin|uninstall|rollback|split)
       local skills
       skills="$(skillctl __complete skills 2>/dev/null)"
       _skillctl_set_compreply "$skills"
@@ -362,7 +373,13 @@ _skillctl_completions() {
       ;;
     group)
       if [[ \${COMP_CWORD} -eq 2 ]]; then
-        _skillctl_set_compreply "list ls add rm"
+        _skillctl_set_compreply "list ls add rm match"
+      elif [[ "$sub" == "match" ]]; then
+        if [[ \${COMP_CWORD} -eq 3 ]]; then
+          local groups
+          groups="$(skillctl __complete groups 2>/dev/null)"
+          _skillctl_set_compreply "$groups"
+        fi
       elif [[ "$sub" == "add" || "$sub" == "rm" ]]; then
         if [[ \${COMP_CWORD} -eq 3 ]]; then
           local groups
@@ -391,7 +408,7 @@ complete -F _skillctl_completions skillctl
 complete -c skillctl -f
 complete -c skillctl -n "__fish_use_subcommand" -a "${TOP_LEVEL_COMMANDS.join(" ")}"
 complete -c skillctl -n "__fish_seen_subcommand_from add rm; and not __fish_seen_subcommand_from global raycast private group library" -a "(skillctl __complete targets 2>/dev/null)"
-complete -c skillctl -n "__fish_seen_subcommand_from edit info update diff promote audit pin unpin rollback split" -a "(skillctl __complete skills 2>/dev/null)"
+complete -c skillctl -n "__fish_seen_subcommand_from edit info update diff promote audit doctor pin unpin rollback split" -a "(skillctl __complete skills 2>/dev/null)"
 complete -c skillctl -n "__fish_seen_subcommand_from rename; and test (count (commandline -opc)) -eq 2" -a "(skillctl __complete skills 2>/dev/null)"
 complete -c skillctl -n "__fish_seen_subcommand_from uninstall; and not __fish_seen_subcommand_from hook" -a "(skillctl __complete skills 2>/dev/null)"
 complete -c skillctl -n "__fish_seen_subcommand_from eval; and not __fish_seen_subcommand_from init" -a "init (skillctl __complete skills 2>/dev/null)"
@@ -406,7 +423,8 @@ complete -c skillctl -n "__fish_seen_subcommand_from private; and not __fish_see
 complete -c skillctl -n "__fish_seen_subcommand_from private; and __fish_seen_subcommand_from add rm" -a "(skillctl __complete skills 2>/dev/null)"
 complete -c skillctl -n "__fish_seen_subcommand_from library; and not __fish_seen_subcommand_from sync export-plugin rm" -a "sync export-plugin rm"
 complete -c skillctl -n "__fish_seen_subcommand_from library; and __fish_seen_subcommand_from rm" -a "(skillctl __complete skills 2>/dev/null)"
-complete -c skillctl -n "__fish_seen_subcommand_from group; and not __fish_seen_subcommand_from list ls add rm" -a "list ls add rm"
+complete -c skillctl -n "__fish_seen_subcommand_from group; and not __fish_seen_subcommand_from list ls add rm match" -a "list ls add rm match"
+complete -c skillctl -n "__fish_seen_subcommand_from group; and __fish_seen_subcommand_from match" -a "(skillctl __complete groups 2>/dev/null)"
 complete -c skillctl -n "__fish_seen_subcommand_from group; and __fish_seen_subcommand_from add rm" -a "(skillctl __complete groups 2>/dev/null) (skillctl __complete skills 2>/dev/null)"
 complete -c skillctl -n "__fish_seen_subcommand_from completion" -a "zsh bash fish powershell"
 `;
@@ -437,6 +455,7 @@ Register-ArgumentCompleter -Native -CommandName skillctl -ScriptBlock {
       'diff'       { $candidates = @(skillctl __complete skills 2>$null) }
       'promote'    { $candidates = @(skillctl __complete skills 2>$null) }
       'audit'      { $candidates = @(skillctl __complete skills 2>$null) }
+      'doctor'     { $candidates = @(skillctl __complete skills 2>$null) }
       'pin'        { $candidates = @(skillctl __complete skills 2>$null) }
       'unpin'      { $candidates = @(skillctl __complete skills 2>$null) }
       'uninstall'  { $candidates = @(skillctl __complete skills 2>$null) }
@@ -447,7 +466,7 @@ Register-ArgumentCompleter -Native -CommandName skillctl -ScriptBlock {
       'global'     { $candidates = if ($tokens.Count -le 3 -and $wordToComplete -ne '' -or $tokens.Count -eq 2) { @('list','ls','add','rm','sync') } elseif ($sub2 -in @('add','rm')) { @(skillctl __complete targets 2>$null) } else { @() } }
       'raycast'    { $candidates = if ($tokens.Count -le 3 -and $wordToComplete -ne '' -or $tokens.Count -eq 2) { @('use','clear','add','rm','status','hook') } elseif ($sub2 -eq 'hook') { @('zsh','bash','fish') } elseif ($sub2 -in @('add','rm')) { @(skillctl __complete targets 2>$null) } else { @() } }
       'hook'       { $candidates = if ($tokens.Count -le 3 -and $wordToComplete -ne '' -or $tokens.Count -eq 2) { @('install','uninstall','status') } else { @() } }
-      'group'      { $candidates = if ($tokens.Count -le 3 -and $wordToComplete -ne '' -or $tokens.Count -eq 2) { @('list','ls','add','rm') } elseif ($sub2 -in @('add','rm')) { @(skillctl __complete groups 2>$null) + @(skillctl __complete skills 2>$null) } else { @() } }
+      'group'      { $candidates = if ($tokens.Count -le 3 -and $wordToComplete -ne '' -or $tokens.Count -eq 2) { @('list','ls','add','rm','match') } elseif ($sub2 -eq 'match') { @(skillctl __complete groups 2>$null) } elseif ($sub2 -in @('add','rm')) { @(skillctl __complete groups 2>$null) + @(skillctl __complete skills 2>$null) } else { @() } }
       'private'    { $candidates = if ($tokens.Count -le 3 -and $wordToComplete -ne '' -or $tokens.Count -eq 2) { @('list','ls','add','rm') } elseif ($sub2 -in @('add','rm')) { @(skillctl __complete skills 2>$null) } else { @() } }
       'library'    { $candidates = if ($tokens.Count -le 3 -and $wordToComplete -ne '' -or $tokens.Count -eq 2) { @('sync','export-plugin','rm') } elseif ($sub2 -eq 'rm') { @(skillctl __complete skills 2>$null) } else { @() } }
       'completion' { $candidates = @('zsh','bash','fish','powershell') }

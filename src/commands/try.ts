@@ -30,6 +30,7 @@ import {
   estimateTokens,
   importSkillDirToLibrary,
   inspectSkillDir,
+  isOfflineMode,
   computeDirHash,
   loadLibraryIndex,
   saveLibraryIndex,
@@ -86,6 +87,7 @@ export interface TryCommandOptions {
   allowUnsafe?: boolean;
   strict?: boolean;
   saveIgnore?: boolean;
+  offline?: boolean;
   dir?: string;
   json?: boolean;
   fetchImpl?: typeof fetch;
@@ -549,6 +551,15 @@ export async function runTryCommand(
     }
 
     if (!isLocal) {
+      if (isOfflineMode(options.offline)) {
+        console.error(
+          pc.red(
+            `Cannot try remote source "${sanitizeTerminalText(redactUrlCredentials(source))}" in --offline mode. Re-run without --offline when online, or pass a local folder path.`,
+          ),
+        );
+        process.exitCode = 1;
+        return;
+      }
       const parsed = parseGitSource(source);
       if (!parsed) {
         console.error(

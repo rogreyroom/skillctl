@@ -140,6 +140,35 @@ export function isValidSkillName(name: string): boolean {
   return KEBAB_CASE_RE.test(name);
 }
 
+export function isValidTag(tag: string): boolean {
+  return tag.length > 0 && tag.length <= MAX_SKILL_NAME_LENGTH && KEBAB_CASE_RE.test(tag);
+}
+
+export function parseTagList(raw: string): { valid: string[]; invalid: string[] } {
+  const parts = raw
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const valid: string[] = [];
+  const invalid: string[] = [];
+  const seen = new Set<string>();
+  for (const tag of parts) {
+    if (seen.has(tag)) continue;
+    seen.add(tag);
+    if (isValidTag(tag)) {
+      valid.push(tag);
+    } else {
+      invalid.push(tag);
+    }
+  }
+  valid.sort();
+  return { valid, invalid };
+}
+
+export function isOfflineMode(flag?: boolean): boolean {
+  return Boolean(flag || process.env.SKILLCTL_OFFLINE === "1");
+}
+
 export function expandSkillTargets(
   targets: string[],
   index: LibraryIndex,
@@ -323,6 +352,25 @@ export async function loadLibraryIndex(
         continue;
       }
       const entry = { ...rawEntry };
+      if (entry.tags !== undefined) {
+        if (Array.isArray(entry.tags)) {
+          const clean = [
+            ...new Set(
+              entry.tags
+                .filter((item): item is string => typeof item === "string")
+                .map((s) => s.trim())
+                .filter((s) => isValidTag(s)),
+            ),
+          ].sort();
+          if (clean.length > 0) {
+            entry.tags = clean;
+          } else {
+            delete entry.tags;
+          }
+        } else {
+          delete entry.tags;
+        }
+      }
       if (entry.auditIgnore !== undefined) {
         if (Array.isArray(entry.auditIgnore)) {
           const clean = [
@@ -419,7 +467,21 @@ export async function saveLibraryIndex(
     skills: Object.fromEntries(
       Object.entries(index.skills)
         .filter(([k]) => !FORBIDDEN_RECORD_KEYS.has(k))
-        .sort(([a], [b]) => a.localeCompare(b)),
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([k, entry]) => {
+          if (entry.tags) {
+            const cleanTags = [
+              ...new Set(entry.tags.map((t) => t.trim()).filter((t) => isValidTag(t))),
+            ].sort();
+            if (cleanTags.length > 0) {
+              return [k, { ...entry, tags: cleanTags }];
+            }
+            const rest = { ...entry };
+            delete rest.tags;
+            return [k, rest];
+          }
+          return [k, entry];
+        }),
     ),
   };
   await writeFileAtomic(

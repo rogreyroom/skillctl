@@ -588,6 +588,8 @@ async function checkProjectDoctorIssues(
               scope: "project",
               code: "copied-skill-hash-mismatch",
               message: `${prefix}Copied skill "${skillName}" on disk (${localHash}) does not match .skillctl.json lock hash (${entry.hash}).`,
+              skill: skillName,
+              file: path.join(installedPath, "SKILL.md"),
               projectDir,
               fixable: false,
             });
@@ -599,6 +601,10 @@ async function checkProjectDoctorIssues(
               scope: "project",
               code: issue.code,
               message: `${prefix}Committed skill "${skillName}": ${issue.message}`,
+              skill: skillName,
+              file: issue.relPath
+                ? path.join(installedPath, issue.relPath)
+                : path.join(installedPath, "SKILL.md"),
               projectDir,
               fixable: false,
             });
@@ -814,6 +820,8 @@ async function runCoreDoctor(
             scope: "library",
             code: "library-skill-tampered",
             message: `[${skill.name}] On-disk hash (${actualHash}) differs from recorded install hash (${recordedHash}). If you did not edit this skill manually, inspect for post-install tampering or run \`skillctl audit ${skill.name}\`.`,
+            skill: skill.name,
+            file: skill.skillMdPath,
             fixable: false,
           });
         }
@@ -829,6 +837,10 @@ async function runCoreDoctor(
           scope: "library",
           code: valIssue.code,
           message: `[${skill.name}] ${valIssue.message}`,
+          skill: skill.name,
+          file: valIssue.relPath
+            ? path.join(skill.dirPath, valIssue.relPath)
+            : skill.skillMdPath,
           fixable: false,
         });
         continue;
@@ -931,6 +943,10 @@ async function runCoreDoctor(
         scope: "library",
         code: valIssue.code,
         message: `[${skill.name}] ${valIssue.message}`,
+        skill: skill.name,
+        file: valIssue.relPath
+          ? path.join(skill.dirPath, valIssue.relPath)
+          : skill.skillMdPath,
         fixable,
         ...(fix ? { fix } : {}),
       });

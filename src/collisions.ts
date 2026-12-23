@@ -106,14 +106,26 @@ const STOPWORDS = new Set([
   "request",
 ]);
 
+const NEGATIVE_TRIGGER_CLAUSE_RE =
+  /\b(?:do\s+not\s+use|don't\s+use|when\s+not\s+to\s+use|not\s+intended\s+for|not\s+for|avoid\s+using)(?:[^.;\n]|\.(?!\s|$))*/gi;
+
 export function stripNegativeTriggerClauses(description: string): string {
   // Strip negative trigger clauses ("Do not use...", "When NOT to use...", etc.)
   // up to a sentence boundary (`. ` / end / `;` / newline) so dotted tokens like
   // `Next.js` or `.env` inside a negative clause don't prematurely end stripping.
-  return description.replace(
-    /\b(?:do\s+not\s+use|don't\s+use|when\s+not\s+to\s+use|not\s+intended\s+for|not\s+for|avoid\s+using)(?:[^.;\n]|\.(?!\s|$))*/gi,
-    " ",
-  );
+  return description.replace(NEGATIVE_TRIGGER_CLAUSE_RE, " ");
+}
+
+export function extractNegativeTriggerKeywords(description: string): Set<string> {
+  const matches = description.match(NEGATIVE_TRIGGER_CLAUSE_RE);
+  if (!matches || matches.length === 0) return new Set();
+  const tokens = matches
+    .join(" ")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .split(/\s+/)
+    .filter((t) => t.length >= 3 && !STOPWORDS.has(t));
+  return new Set(tokens);
 }
 
 export function extractDescriptionKeywords(description: string): Set<string> {

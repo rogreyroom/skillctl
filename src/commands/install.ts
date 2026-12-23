@@ -48,6 +48,7 @@ import {
   ensureLibraryScaffold,
   estimateTokens,
   inspectSkillDir,
+  isOfflineMode,
   isValidSkillName,
   listLibrarySkills,
   loadLibraryIndex,
@@ -138,6 +139,7 @@ export interface InstallOptions {
   project?: boolean;
   global?: boolean;
   yes?: boolean;
+  offline?: boolean;
   dir?: string;
   json?: boolean;
   // Injectable hooks for tests
@@ -288,6 +290,15 @@ export async function runInstallCommand(
       repoRootForGit = tempDir;
       searchRoot = tempDir;
     } else if (!isLocal) {
+      if (isOfflineMode(options.offline)) {
+        console.error(
+          pc.red(
+            `Cannot install remote source "${sanitizeTerminalText(redactUrlCredentials(source))}" in --offline mode. Re-run without --offline when online, or install from a local folder / --bundled.`,
+          ),
+        );
+        process.exitCode = 1;
+        return;
+      }
       npmPkgSpec = parseNpmInstallSource(source);
       if (npmPkgSpec) {
         if (pinRef) {

@@ -1302,7 +1302,12 @@ function escapeXml(raw: string): string {
 
 function escapeMdCell(raw: string): string {
   return raw
-    .replace(/[\r\n]+/g, " ")
+    .replace(/[\r\n\u2028\u2029]+/g, " ")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/\[/g, "\\[")
+    .replace(/\]/g, "\\]")
     .replace(/\|/g, "\\|")
     .trim();
 }

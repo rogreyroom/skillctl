@@ -17,7 +17,7 @@ export function stripAnsi(str: string): string {
 export function sanitizeTerminalText(str: string): string {
   return str
     .replace(TERMINAL_ESCAPE_RE, "")
-    .replace(/[\r\n\t]+/g, " ")
+    .replace(/[\r\n\t\u2028\u2029]+/g, " ")
     .trim();
 }
 
@@ -26,6 +26,49 @@ export function sanitizeTerminalText(str: string): string {
  */
 export function sanitizeTerminalMultiline(str: string): string {
   return str.replace(TERMINAL_ESCAPE_RE, "");
+}
+
+function escapeGitHubData(str: string): string {
+  return sanitizeTerminalText(str)
+    .replace(/%/g, "%25")
+    .replace(/\r/g, "%0D")
+    .replace(/\n/g, "%0A");
+}
+
+function escapeGitHubProperty(str: string): string {
+  return escapeGitHubData(str)
+    .replace(/:/g, "%3A")
+    .replace(/,/g, "%2C");
+}
+
+/**
+ * Format a sanitized GitHub Actions workflow annotation (`::error` / `::warning` / `::notice`)
+ * with strict escaping of `%`, `\r`, `\n`, `:`, `,` and control/bidi characters to prevent
+ * workflow-command injection from untrusted SKILL.md content or filenames.
+ */
+export function formatGitHubAnnotation(opts: {
+  level: "error" | "warning" | "notice";
+  title?: string;
+  file?: string;
+  line?: number;
+  message: string;
+}): string {
+  const props: string[] = [];
+  if (opts.file) {
+    props.push(`file=${escapeGitHubProperty(opts.file)}`);
+  }
+  if (
+    typeof opts.line === "number" &&
+    Number.isInteger(opts.line) &&
+    opts.line > 0
+  ) {
+    props.push(`line=${opts.line}`);
+  }
+  if (opts.title) {
+    props.push(`title=${escapeGitHubProperty(opts.title)}`);
+  }
+  const propPart = props.length > 0 ? ` ${props.join(",")}` : "";
+  return `::${opts.level}${propPart}::${escapeGitHubData(opts.message)}`;
 }
 
 export function visibleLength(str: string): number {

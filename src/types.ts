@@ -43,6 +43,7 @@ export interface SkillIndexEntry {
   ref?: string;
   pinned?: boolean;
   updatedAt?: string;
+  tags?: string[];
   auditIgnore?: string[];
   doctorIgnore?: string[];
 }
@@ -133,6 +134,9 @@ export interface DoctorIssue {
   scope: "library" | "global" | "project" | "raycast";
   code: string;
   message: string;
+  skill?: string;
+  file?: string;
+  line?: number;
   projectDir?: string;
   fixable: boolean;
   fix?: () => Promise<void>;

@@ -9,10 +9,13 @@ import { loadConfig, loadMergedProjectManifest } from "../config.js";
 import {
   ensureLibraryScaffold,
   inspectSkillDir,
+  isOfflineMode,
   isValidSkillName,
+  isValidTag,
   listLibrarySkills,
   loadLibraryIndex,
   MAX_SKILL_NAME_LENGTH,
+  parseTagList,
   refreshRecordedSkillHash,
   saveLibraryIndex,
   VALIDATION_WARN_CODES,
@@ -45,6 +48,7 @@ export interface NewSkillOptions {
   description?: string;
   deps?: string;
   files?: string;
+  tags?: string;
   global?: boolean;
   template?: string;
   withScripts?: boolean;
@@ -107,6 +111,21 @@ export async function runNewSkillCommand(
     );
     process.exitCode = 1;
     return;
+  }
+
+  let parsedTags: string[] = [];
+  if (options.tags !== undefined) {
+    const { valid, invalid } = parseTagList(options.tags);
+    if (invalid.length > 0 || valid.length === 0) {
+      console.error(
+        pc.red(
+          `Invalid tag(s): ${invalid.length > 0 ? invalid.map(sanitizeTerminalText).join(", ") : "(empty)"}. Tags must be kebab-case (<= ${MAX_SKILL_NAME_LENGTH} chars, e.g. "frontend", "ci-cd").`,
+        ),
+      );
+      process.exitCode = 1;
+      return;
+    }
+    parsedTags = valid;
   }
 
   const config = await loadConfig();
@@ -389,6 +408,7 @@ export async function runNewSkillCommand(
   const existingEntry = index.skills[name] ?? {};
   index.skills[name] = {
     ...existingEntry,
+    ...(parsedTags.length > 0 ? { tags: parsedTags } : {}),
     ...(deps.length > 0 || files.length > 0
       ? {
           match: {
@@ -428,11 +448,19 @@ export async function runSearchCommand(
     includeUntrusted?: boolean;
     trustedOnly?: boolean;
     offline?: boolean;
+    tag?: string;
     dir?: string;
     json?: boolean;
   } = {},
 ): Promise<void> {
   if (options.remote) {
+    if (options.tag) {
+      console.error(
+        pc.red("Cannot combine --tag with --remote (tags are local index.yaml metadata)."),
+      );
+      process.exitCode = 1;
+      return;
+    }
     await runFindCommand(query, {
       limit: options.limit,
       owner: options.owner,
@@ -444,6 +472,16 @@ export async function runSearchCommand(
       dir: options.dir,
       json: options.json,
     });
+    return;
+  }
+  const tagFilter = options.tag !== undefined ? options.tag.trim() : undefined;
+  if (tagFilter !== undefined && !isValidTag(tagFilter)) {
+    console.error(
+      pc.red(
+        `Invalid --tag "${sanitizeTerminalText(tagFilter)}". Tags must be kebab-case (<= ${MAX_SKILL_NAME_LENGTH} chars).`,
+      ),
+    );
+    process.exitCode = 1;
     return;
   }
   const config = await loadConfig();
@@ -465,7 +503,13 @@ export async function runSearchCommand(
   }
 
   const matches = skills.filter((skill) => {
-    const entry = index.skills[skill.name];
+    const entry = Object.hasOwn(index.skills, skill.name)
+      ? index.skills[skill.name]
+      : undefined;
+    const tags = entry?.tags ?? [];
+    if (tagFilter && !tags.includes(tagFilter)) {
+      return false;
+    }
     const groups = skillGroups.get(skill.name) ?? [];
     const haystack = [
       skill.name,
@@ -473,6 +517,8 @@ export async function runSearchCommand(
       ...(entry?.match?.deps ?? []),
       ...(entry?.match?.files ?? []),
       ...groups,
+      ...tags,
+      ...tags.map((t) => `#${t}`),
     ]
       .join(" ")
       .toLowerCase();
@@ -484,9 +530,8 @@ export async function runSearchCommand(
       JSON.stringify(
         {
           query,
-          ...(options.offline || process.env.SKILLCTL_OFFLINE === "1"
-            ? { offline: true }
-            : {}),
+          ...(tagFilter ? { tag: tagFilter } : {}),
+          ...(isOfflineMode(options.offline) ? { offline: true } : {}),
           count: matches.length,
           results: matches.map((s) => ({
             name: s.name,
@@ -494,6 +539,9 @@ export async function runSearchCommand(
             private: Boolean(s.isPrivate),
             global: globalSet.has(s.name),
             groups: skillGroups.get(s.name) ?? [],
+            tags: Object.hasOwn(index.skills, s.name)
+              ? index.skills[s.name]?.tags ?? []
+              : [],
           })),
         },
         null,
@@ -504,12 +552,18 @@ export async function runSearchCommand(
   }
 
   if (matches.length === 0) {
-    console.log(pc.yellow(`No skills matching "${sanitizeTerminalText(query)}".`));
+    const tagSuffix = tagFilter ? ` with tag #${sanitizeTerminalText(tagFilter)}` : "";
+    console.log(
+      pc.yellow(`No skills matching "${sanitizeTerminalText(query)}"${tagSuffix}.`),
+    );
     return;
   }
 
   console.log(
-    sectionHeader(`Search: "${query}"`, `${matches.length} match(es)`),
+    sectionHeader(
+      `Search: "${sanitizeTerminalText(query)}"${tagFilter ? ` (#${sanitizeTerminalText(tagFilter)})` : ""}`,
+      `${matches.length} match(es)`,
+    ),
   );
   const nameWidth = Math.min(
     30,
@@ -521,6 +575,12 @@ export async function runSearchCommand(
     if (globalSet.has(skill.name)) badges.push(badge("global", "cyan"));
     for (const g of skillGroups.get(skill.name) ?? []) {
       badges.push(badge(g, "magenta"));
+    }
+    const ownTags = Object.hasOwn(index.skills, skill.name)
+      ? index.skills[skill.name]?.tags ?? []
+      : [];
+    for (const t of ownTags) {
+      badges.push(badge(`#${t}`, "dim"));
     }
     console.log(
       formatSkillRow({
@@ -534,7 +594,10 @@ export async function runSearchCommand(
   console.log("");
 }
 
-export async function runInfoCommand(skillName?: string): Promise<void> {
+export async function runInfoCommand(
+  skillName?: string,
+  options: { json?: boolean } = {},
+): Promise<void> {
   const config = await loadConfig();
   const index = await loadLibraryIndex(config.libraryPath);
   const skills = await listLibrarySkills(
@@ -544,7 +607,7 @@ export async function runInfoCommand(skillName?: string): Promise<void> {
 
   let targetName = skillName?.trim();
   if (!targetName) {
-    if (!isInteractiveTty()) {
+    if (options.json || !isInteractiveTty()) {
       console.error(pc.red("Specify a skill name: `skillctl info <skill>`"));
       process.exitCode = 1;
       return;
@@ -580,7 +643,9 @@ export async function runInfoCommand(skillName?: string): Promise<void> {
     return;
   }
 
-  const entry = index.skills[targetName];
+  const entry = Object.hasOwn(index.skills, targetName)
+    ? index.skills[targetName]
+    : undefined;
   const isGlobal = index.global.includes(targetName);
   const isRaycastPinned = config.raycast.pinned.includes(targetName);
   const groups = Object.entries(index.groups ?? {})
@@ -607,6 +672,55 @@ export async function runInfoCommand(skillName?: string): Promise<void> {
         scope: `local:${existing.local.skills[targetName].mode}`,
       });
     }
+  }
+
+  const tags = entry?.tags ?? [];
+
+  if (options.json) {
+    console.log(
+      JSON.stringify(
+        {
+          name: skill.name,
+          dirPath: skill.dirPath,
+          skillMdPath: skill.skillMdPath,
+          private: Boolean(skill.isPrivate),
+          description: skill.description ?? null,
+          global: isGlobal,
+          raycastPinned: isRaycastPinned,
+          groups,
+          tags,
+          contextSize: {
+            estimatedTokens: skill.estimatedTokens ?? 0,
+            bodyLines: skill.bodyLines ?? 0,
+            descriptionChars: skill.descriptionChars ?? 0,
+            hasScripts: Boolean(skill.hasScripts),
+            hasReferences: Boolean(skill.hasReferences),
+            hasAssets: Boolean(skill.hasAssets),
+            hasEvals: Boolean(skill.hasEvals),
+          },
+          license: skill.license ?? null,
+          compatibility: skill.compatibility ?? null,
+          allowedTools: skill.allowedTools ?? null,
+          source: entry?.source ?? null,
+          commit: entry?.commit ?? null,
+          pinned: Boolean(entry?.pinned),
+          ref: entry?.ref ?? null,
+          match: entry?.match ?? null,
+          auditIgnore: entry?.auditIgnore ?? [],
+          doctorIgnore: entry?.doctorIgnore ?? [],
+          usedIn,
+          issues: skill.issues.map((i) => ({
+            code: i.code,
+            severity: VALIDATION_WARN_CODES.has(i.code) ? "warn" : "error",
+            message: i.message,
+            ...(i.relPath ? { relPath: i.relPath } : {}),
+          })),
+        },
+        null,
+        2,
+      ),
+    );
+    return;
   }
 
   const rows: Array<[string, string]> = [
@@ -656,6 +770,9 @@ export async function runInfoCommand(skillName?: string): Promise<void> {
   }
   if (groups.length > 0) {
     rows.push(["Groups", groups.map((g) => badge(g, "magenta")).join(" ")]);
+  }
+  if (tags.length > 0) {
+    rows.push(["Tags", tags.map((t) => badge(`#${sanitizeTerminalText(t)}`, "dim")).join(" ")]);
   }
   if (entry?.source || entry?.pinned) {
     const commitSuffix = entry.commit
@@ -840,7 +957,17 @@ export async function runEditCommand(skillName?: string): Promise<void> {
 
 export async function runLibrarySyncCommand(options: {
   push?: boolean;
-}): Promise<void> {
+  offline?: boolean;
+} = {}): Promise<void> {
+  if (isOfflineMode(options.offline)) {
+    console.error(
+      pc.red(
+        "Cannot run `skillctl library sync` in --offline mode (git pull/push requires network). Re-run without --offline when online, or run `skillctl global sync` locally.",
+      ),
+    );
+    process.exitCode = 1;
+    return;
+  }
   const config = await loadConfig();
   const gitInfo = await resolveGitInfo(config.libraryPath);
 

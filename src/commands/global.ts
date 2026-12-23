@@ -36,7 +36,9 @@ import {
   sectionHeader,
 } from "../ui.js";
 
-export async function runGlobalListCommand(): Promise<void> {
+export async function runGlobalListCommand(
+  options: { json?: boolean } = {},
+): Promise<void> {
   const config = await loadConfig();
   const index = await loadLibraryIndex(config.libraryPath);
 
@@ -45,6 +47,21 @@ export async function runGlobalListCommand(): Promise<void> {
   if (config.agents.antigravity) targets.push("~/.gemini/config/skills");
   for (const extra of config.extraTargets?.global ?? []) {
     targets.push(extra);
+  }
+
+  if (options.json) {
+    console.log(
+      JSON.stringify(
+        {
+          targets,
+          count: index.global.length,
+          skills: index.global,
+        },
+        null,
+        2,
+      ),
+    );
+    return;
   }
 
   console.log(

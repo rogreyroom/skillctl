@@ -211,6 +211,7 @@ export async function runUninstallSkillCommand(
         skillMeta?.pinned ||
         skillMeta?.commit ||
         skillMeta?.defaultMode ||
+        (skillMeta?.tags && skillMeta.tags.length > 0) ||
         (skillMeta?.auditIgnore && skillMeta.auditIgnore.length > 0) ||
         (skillMeta?.doctorIgnore && skillMeta.doctorIgnore.length > 0) ||
         index.global.includes(name) ||
@@ -828,6 +829,7 @@ export async function runRenameSkillCommand(
         existingNewMeta.pinned ||
         existingNewMeta.commit ||
         existingNewMeta.defaultMode ||
+        (existingNewMeta.tags && existingNewMeta.tags.length > 0) ||
         (existingNewMeta.auditIgnore && existingNewMeta.auditIgnore.length > 0) ||
         (existingNewMeta.doctorIgnore && existingNewMeta.doctorIgnore.length > 0)),
   );

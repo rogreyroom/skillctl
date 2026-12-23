@@ -146,6 +146,7 @@ program
   .option("--compatibility <text>", "Optional compatibility note in frontmatter")
   .option("--deps <list>", "Comma-separated dependency match rules (e.g. nuxt,vitest)")
   .option("--files <list>", "Comma-separated file match rules (e.g. nuxt.config.*)")
+  .option("--tags <list>", "Comma-separated kebab-case tags for organizing skills (e.g. frontend,testing)")
   .option("-g, --global", "Also enable the new skill globally")
   .option("-y, --yes", "Skip interactive prompts and use defaults")
   .action(lazy(() => import("./commands/library.js").then((m) => m.runNewSkillCommand)));
@@ -211,6 +212,7 @@ program
   .option("--include-untrusted", "With --remote, also display untrusted non-GitHub hosts (e.g. surge.sh, tunnels)")
   .option("--trusted-only", "With --remote, show only skills from trusted GitHub owners")
   .option("--offline", "Strict no-network mode (blocks --remote queries; local search still works)")
+  .option("--tag <tag>", "Filter local library results by a kebab-case tag in index.yaml")
   .option("--dir <path>", "Target project directory (with --remote --try or --install)")
   .option("--json", "Output machine-readable JSON")
   .action(lazy(() => import("./commands/library.js").then((m) => m.runSearchCommand)));
@@ -248,14 +250,33 @@ program
   .option("--allow-unsafe", "Allow trying or keeping a skill even if security audit reports critical findings")
   .option("--strict", "Also block warning-level audit findings (in addition to critical)")
   .option("--save-ignore", "With --keep --allow-unsafe, save overridden audit rule codes into auditIgnore in index.yaml")
+  .option("--offline", "Strict no-network mode (refuses remote sources; local folders, --list, --keep, and --clean still work)")
   .option("--dir <path>", "Target project directory")
   .option("--json", "Output machine-readable JSON")
   .action(lazy(() => import("./commands/try.js").then((m) => m.runTryCommand)));
 
 program
   .command("info [skill]")
-  .description("Show details, rules, and tracked project usage for a skill (interactive picker in TTY when omitted)")
+  .description("Show details, rules, tags, and tracked project usage for a skill (interactive picker in TTY when omitted)")
+  .option("--json", "Output machine-readable JSON")
   .action(lazy(() => import("./commands/library.js").then((m) => m.runInfoCommand)));
+
+program
+  .command("budget")
+  .description("Visualize always-on description and full-body token budgets with split and global-demotion recommendations")
+  .option("-g, --global", "Inspect only global always-on skills")
+  .option("-p, --project", "Inspect only project-specific skills (excluding global)")
+  .option("--dir <path>", "Target project directory")
+  .option("--json", "Output machine-readable JSON")
+  .action(lazy(() => import("./commands/budget.js").then((m) => m.runBudgetCommand)));
+
+program
+  .command("route <prompt...>")
+  .description("Simulate prompt routing against active global + project skills (or --all library skills)")
+  .option("-a, --all", "Evaluate all skills in the central library instead of only active skills")
+  .option("--dir <path>", "Target project directory")
+  .option("--json", "Output machine-readable JSON")
+  .action(lazy(() => import("./commands/route.js").then((m) => m.runRouteCommand)));
 
 program
   .command("stats")
@@ -278,12 +299,26 @@ groupCmd
   .command("list")
   .alias("ls")
   .description("List all skill groups")
+  .option("--json", "Output machine-readable JSON")
   .action(lazy(() => import("./commands/group.js").then((m) => m.runGroupListCommand)));
 
 groupCmd
   .command("add <group> [skills...]")
-  .description("Create or add skills to a @group bundle")
+  .description("Create or add skills to a @group bundle (with optional auto-detection match rules)")
+  .option("--deps <list>", "Comma-separated dependency match rules for auto-detecting this @group")
+  .option("--files <list>", "Comma-separated file/glob match rules for auto-detecting this @group")
+  .option("--clear-match", "Remove auto-detection match rules from this @group")
   .action(lazy(() => import("./commands/group.js").then((m) => m.runGroupAddCommand)));
+
+groupCmd
+  .command("match <group>")
+  .description("View, set, or clear auto-detection match rules (deps/files) for a @group in index.yaml")
+  .option("--deps <list>", "Comma-separated dependency match rules")
+  .option("--files <list>", "Comma-separated file/glob match rules")
+  .option("--clear", "Remove auto-detection match rules from this @group")
+  .option("--clear-match", "Alias for --clear")
+  .option("--json", "Output machine-readable JSON")
+  .action(lazy(() => import("./commands/group.js").then((m) => m.runGroupMatchCommand)));
 
 groupCmd
   .command("rm <group> [skills...]")
@@ -296,6 +331,7 @@ program
   .description("List library skills or only skills active in the current project (-p)")
   .option("-p, --project", "Show only skills active in the current project (plus unmanaged & global)")
   .option("--private", "Show only private skills")
+  .option("--tag <tag>", "Filter skills by a kebab-case tag in index.yaml")
   .option("--dir <path>", "Target project directory")
   .option("--json", "Output machine-readable JSON")
   .action(lazy(() => import("./commands/project.js").then((m) => m.runListCommand)));
@@ -303,7 +339,9 @@ program
 program
   .command("diff [skill]")
   .description("Compare copied (--copy) project skill(s) against your central library")
+  .option("--exit-code", "Exit with code 1 when any copied skill is drifted or missing (useful for CI)")
   .option("--dir <path>", "Target project directory")
+  .option("--json", "Output machine-readable JSON")
   .action(lazy(() => import("./commands/sync-loop.js").then((m) => m.runDiffCommand)));
 
 program
@@ -322,6 +360,7 @@ globalCmd
   .command("list")
   .alias("ls")
   .description("List active global skills")
+  .option("--json", "Output machine-readable JSON")
   .action(lazy(() => import("./commands/global.js").then((m) => m.runGlobalListCommand)));
 
 globalCmd
@@ -370,6 +409,7 @@ raycastCmd
 raycastCmd
   .command("status")
   .description("Show active Raycast project and pinned skills")
+  .option("--json", "Output machine-readable JSON")
   .action(lazy(() => import("./commands/raycast.js").then((m) => m.runRaycastStatusCommand)));
 
 raycastCmd
@@ -422,6 +462,7 @@ program
   .option("-p, --project", "After installing, link installed skill(s) into the current project (.skillctl.local.json)")
   .option("-g, --global", "After installing, enable installed skill(s) globally (~/.agents/skills)")
   .option("-y, --yes", "Keep installed skill(s) in library only without post-install activation prompt")
+  .option("--offline", "Strict no-network mode (allows --bundled and local paths; refuses remote git/npm sources)")
   .option("--dir <path>", "Target project directory (with --project)")
   .option(
     "-s, --skill <name>",
@@ -487,6 +528,7 @@ libraryCmd
   .command("sync")
   .description("Pull latest library commits (git pull --rebase) and re-sync global & Raycast skills")
   .option("--push", "Also push local library commits to origin")
+  .option("--offline", "Strict no-network mode (refuses git pull/push)")
   .action(lazy(() => import("./commands/library.js").then((m) => m.runLibrarySyncCommand)));
 
 libraryCmd
@@ -517,6 +559,7 @@ program
   .option("--allow-unsafe", "Allow updating even if security audit reports critical findings")
   .option("--strict", "Also block warning-level audit findings (in addition to critical)")
   .option("--save-ignore", "With --allow-unsafe, save overridden audit rule codes into auditIgnore in index.yaml")
+  .option("--offline", "Strict no-network mode (skips remote git/npm updates; local folder sources still work)")
   .option("--json", "Output machine-readable JSON summary")
   .action(lazy(() => import("./commands/update.js").then((m) => m.runUpdateCommand)));
 
@@ -524,6 +567,7 @@ program
   .command("outdated")
   .description("Check tracked upstream skills for newer commits using lightweight git ls-remote (no full clones)")
   .option("--group <name>", "Only check skills belonging to a @group in index.yaml")
+  .option("--offline", "Strict no-network mode (skips remote git ls-remote queries)")
   .option("--json", "Output machine-readable JSON")
   .action(lazy(() => import("./commands/outdated.js").then((m) => m.runOutdatedCommand)));
 
@@ -560,7 +604,7 @@ program
   .option("--strict", "Exit with code 1 on warnings as well as critical findings")
   .option("--ci", "Alias for --strict (recommended for CI pipelines)")
   .option("--dir <path>", "Target project directory (with --project)")
-  .option("--format <text|json|sarif>", "Output format: text (default), json, or sarif (SARIF 2.1.0)")
+  .option("--format <text|json|sarif|github>", "Output format: text (default), json, sarif (SARIF 2.1.0), or github (workflow annotations)")
   .option("--json", "Output machine-readable JSON")
   .action(lazy(() => import("./commands/audit.js").then((m) => m.runAuditCommand)));
 
@@ -568,6 +612,8 @@ const evalCmd = program
   .command("eval [skills...]")
   .enablePositionalOptions()
   .description("Validate evals.yaml harnesses, score trigger heuristics, and optionally run live cases via claude, codex, gemini, or opencode")
+  .option("-p, --project", "Evaluate skills active in the current project (committed --copy, local, temp, and unmanaged)")
+  .option("--dir <path>", "Target project directory (with --project)")
   .option("--agent <claude|codex|gemini|opencode>", "Run eval task cases live using your local authenticated agent CLI")
   .option("--timeout <seconds>", "Per-case timeout in seconds (default: 60)", parseStrictPositiveFloat)
   .option("--concurrency <n>", "Bounded parallel case execution (1-16, default: 1)", parseStrictPositiveInt)
@@ -592,14 +638,17 @@ evalCmd
   });
 
 program
-  .command("doctor")
+  .command("doctor [skills...]")
   .description("Check for broken symlinks, duplicates, invalid SKILL.md files, and copy drift")
   .option("--fix", "Automatically repair fixable issues")
   .option("-a, --all", "Audit library, globals, Raycast, and every tracked project")
+  .option("--ignore [codes]", "Suppress verified doctor warning code(s) in index.yaml (omit value for interactive picker, or pass comma-separated codes)")
+  .option("--unignore [codes]", "Remove suppressed doctor warning code(s) from index.yaml (omit value for interactive picker, or pass comma-separated codes)")
   .option("--no-allowlist", "Bypass doctorIgnore suppressions in index.yaml and report all findings")
   .option("--offline", "Strict no-network mode (guarantees zero outbound network requests)")
   .option("--strict", "Exit with code 1 on warnings as well as errors (drift, missing links, etc.)")
   .option("--ci", "Alias for --strict (recommended for CI pipelines)")
+  .option("--format <text|json|github>", "Output format: text (default), json, or github (workflow annotations)")
   .option("--dir <path>", "Target project directory")
   .option("--json", "Output machine-readable JSON (useful for CI)")
   .action(lazy(() => import("./commands/doctor.js").then((m) => m.runDoctorCommand)));
@@ -613,6 +662,7 @@ program
   .option("--no-bundled", "Skip automatic refresh of already-installed built-in skills after upgrading")
   .option("--global", "Also enable refreshed built-in skills globally")
   .option("--manager <npm|pnpm|bun>", "Override auto-detected global package manager")
+  .option("--offline", "Strict no-network mode (refuses contacting registry.npmjs.org)")
   .option("--json", "Output machine-readable JSON (implies --check)")
   .action(lazy(() => import("./commands/upgrade.js").then((m) => m.runUpgradeCommand)));
 

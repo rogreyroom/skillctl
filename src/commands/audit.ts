@@ -31,18 +31,20 @@ import {
   getProjectTempSkillsDir,
   isPathInside,
   isSafeSkillSegment,
+  resolvePathThroughExistingAncestor,
   resolveProjectDir,
   resolveSafeChildPath,
 } from "../paths.js";
 import {
   badge,
+  formatGitHubAnnotation,
   icons,
   isInteractiveTty,
   sanitizeTerminalText,
   sectionHeader,
 } from "../ui.js";
 
-export type AuditOutputFormat = "text" | "json" | "sarif";
+export type AuditOutputFormat = "text" | "json" | "sarif" | "github";
 
 export interface AuditCommandOptions {
   project?: boolean;
@@ -102,10 +104,15 @@ export async function runAuditCommand(
   let outputFormat: AuditOutputFormat = options.json ? "json" : "text";
   if (options.format !== undefined) {
     const normalized = String(options.format).trim().toLowerCase();
-    if (normalized !== "text" && normalized !== "json" && normalized !== "sarif") {
+    if (
+      normalized !== "text" &&
+      normalized !== "json" &&
+      normalized !== "sarif" &&
+      normalized !== "github"
+    ) {
       console.error(
         pc.red(
-          `Invalid --format "${sanitizeTerminalText(String(options.format))}". Expected: text, json, sarif.`,
+          `Invalid --format "${sanitizeTerminalText(String(options.format))}". Expected: text, json, sarif, github.`,
         ),
       );
       process.exitCode = 1;
@@ -122,11 +129,11 @@ export async function runAuditCommand(
   }
 
   if (
-    outputFormat === "sarif" &&
+    (outputFormat === "sarif" || outputFormat === "github") &&
     (options.ignore !== undefined || options.unignore !== undefined)
   ) {
     console.error(
-      pc.red("Cannot combine --format sarif with --ignore or --unignore."),
+      pc.red(`Cannot combine --format ${outputFormat} with --ignore or --unignore.`),
     );
     process.exitCode = 1;
     return;
@@ -601,6 +608,62 @@ export async function runAuditCommand(
     missing.length > 0 ||
     totalCritical > 0 ||
     (isStrict && totalWarn > 0);
+
+  if (outputFormat === "github") {
+    let baseDir = config.libraryPath;
+    if (scope === "project" && resolvedProjectDir) {
+      const directGit = await resolveGitInfo(resolvedProjectDir);
+      if (directGit) {
+        baseDir = resolvedProjectDir;
+      } else {
+        const enclosing = await findEnclosingGitRepo(resolvedProjectDir);
+        baseDir = enclosing ? enclosing.repoRoot : resolvedProjectDir;
+      }
+    }
+
+    for (const m of missing) {
+      console.log(
+        formatGitHubAnnotation({
+          level: "error",
+          title: "skillctl audit [missing-skill]",
+          message: `Skill "${m}" not found in library.`,
+        }),
+      );
+    }
+
+    const canonicalBase = await resolvePathThroughExistingAncestor(
+      path.resolve(baseDir),
+    );
+    const showVerbose = Boolean(options.verbose);
+    for (const res of results) {
+      for (const f of res.findings) {
+        if (f.severity === "info" && !showVerbose) continue;
+        const absFile = await resolvePathThroughExistingAncestor(
+          path.resolve(res.dirPath, f.file),
+        );
+        const relFile = isPathInside(absFile, canonicalBase)
+          ? path.relative(canonicalBase, absFile).replace(/\\/g, "/")
+          : undefined;
+        console.log(
+          formatGitHubAnnotation({
+            level:
+              f.severity === "critical"
+                ? "error"
+                : f.severity === "warn"
+                  ? "warning"
+                  : "notice",
+            title: `skillctl audit [${f.code}]`,
+            file: relFile,
+            line: f.line,
+            message: `[${res.skill}] ${f.message}`,
+          }),
+        );
+      }
+    }
+
+    if (failed) process.exitCode = 1;
+    return;
+  }
 
   if (outputFormat === "sarif") {
     if (missing.length > 0) {

@@ -17,8 +17,10 @@ import {
   discoverProjectUnmanagedSkills,
   expandSkillTargets,
   inspectSkillDir,
+  isValidTag,
   listLibrarySkills,
   loadLibraryIndex,
+  MAX_SKILL_NAME_LENGTH,
   resolveSkillSourceDir,
 } from "../library.js";
 import {
@@ -850,8 +852,19 @@ export async function runListCommand(options: {
   dir?: string;
   project?: boolean;
   private?: boolean;
+  tag?: string;
   json?: boolean;
 }): Promise<void> {
+  const tagFilter = options.tag !== undefined ? options.tag.trim() : undefined;
+  if (tagFilter !== undefined && !isValidTag(tagFilter)) {
+    console.error(
+      pc.red(
+        `Invalid --tag "${sanitizeTerminalText(tagFilter)}". Tags must be kebab-case (<= ${MAX_SKILL_NAME_LENGTH} chars).`,
+      ),
+    );
+    process.exitCode = 1;
+    return;
+  }
   const projectDir = await resolveProjectDir(options.dir);
   const config = await loadConfig();
   const privateLibraryPath = getPrivateLibraryPath(config);
@@ -860,9 +873,13 @@ export async function runListCommand(options: {
     config.libraryPath,
     privateLibraryPath,
   );
-  const librarySkills = options.private
-    ? allLibrarySkills.filter((s) => s.isPrivate)
-    : allLibrarySkills;
+  const getOwnIndexEntry = (name: string) =>
+    Object.hasOwn(index.skills, name) ? index.skills[name] : undefined;
+  const hasTag = (name: string): boolean =>
+    !tagFilter || Boolean(getOwnIndexEntry(name)?.tags?.includes(tagFilter));
+  const librarySkills = allLibrarySkills.filter(
+    (s) => (!options.private || s.isPrivate) && hasTag(s.name),
+  );
   const existing = await loadMergedProjectManifest(projectDir);
   const unmanaged = await discoverProjectUnmanagedSkills(
     projectDir,
@@ -916,6 +933,10 @@ export async function runListCommand(options: {
       );
     }
 
+    if (tagFilter) {
+      names = names.filter((name) => hasTag(name));
+    }
+
     const skills = names.map((name) => {
       const meta = getSkillMeta(name);
       return {
@@ -933,6 +954,7 @@ export async function runListCommand(options: {
         local: localSkills[name]?.mode ?? null,
         temp: Boolean(localSkills[name]?.temp),
         raycastPinned: raycastPinned.has(name),
+        tags: getOwnIndexEntry(name)?.tags ?? [],
         issues: meta?.issues.length ?? 0,
       };
     });
@@ -943,12 +965,15 @@ export async function runListCommand(options: {
           libraryPath: config.libraryPath,
           privateLibraryPath,
           projectDir,
+          ...(tagFilter ? { tag: tagFilter } : {}),
           skills,
-          unmanaged: unmanaged.map((u) => ({
-            name: u.name,
-            path: u.relativeSource,
-            description: u.info.description ?? null,
-          })),
+          unmanaged: tagFilter
+            ? []
+            : unmanaged.map((u) => ({
+                name: u.name,
+                path: u.relativeSource,
+                description: u.info.description ?? null,
+              })),
         },
         null,
         2,
@@ -964,12 +989,13 @@ export async function runListCommand(options: {
       .sort()
       .filter(
         (name) =>
-          !options.private ||
-          Boolean(
-            libraryByName.get(name)?.isPrivate ||
-              sharedSkills[name]?.private ||
-              localSkills[name]?.private,
-          ),
+          hasTag(name) &&
+          (!options.private ||
+            Boolean(
+              libraryByName.get(name)?.isPrivate ||
+                sharedSkills[name]?.private ||
+                localSkills[name]?.private,
+            )),
       );
 
     console.log(
@@ -989,7 +1015,8 @@ export async function runListCommand(options: {
       ),
     );
 
-    if (projectSkillNames.length === 0 && unmanaged.length === 0) {
+    const visibleUnmanaged = tagFilter ? [] : unmanaged;
+    if (projectSkillNames.length === 0 && visibleUnmanaged.length === 0) {
       console.log(pc.dim("  (no project-specific skills)"));
     } else {
       for (const name of projectSkillNames) {
@@ -1047,7 +1074,7 @@ export async function runListCommand(options: {
         );
       }
 
-      for (const item of unmanaged) {
+      for (const item of visibleUnmanaged) {
         console.log(
           formatSkillRow({
             name: item.name,
@@ -1059,11 +1086,12 @@ export async function runListCommand(options: {
       }
     }
 
-    if (index.global.length > 0) {
+    const filteredGlobals = index.global.filter((name) => hasTag(name));
+    if (filteredGlobals.length > 0) {
       console.log(
         sectionHeader("Global skills", "also active in this project"),
       );
-      for (const name of index.global) {
+      for (const name of filteredGlobals) {
         const meta = libraryByName.get(name);
         const badges = [badge("global", "cyan")];
         if (meta?.isPrivate) badges.unshift(badge("private", "yellow"));
@@ -1130,6 +1158,9 @@ export async function runListCommand(options: {
       }
       if (raycastPinned.has(skill.name))
         badges.push(badge("raycast", "magenta"));
+      for (const t of getOwnIndexEntry(skill.name)?.tags ?? []) {
+        badges.push(badge(`#${t}`, "dim"));
+      }
       if (skill.issues.length > 0) {
         badges.push(badge(`${skill.issues.length} issue(s)`, "red"));
       }
@@ -1145,7 +1176,7 @@ export async function runListCommand(options: {
     }
   }
 
-  if (unmanaged.length > 0) {
+  if (!tagFilter && unmanaged.length > 0) {
     console.log(sectionHeader("Unmanaged skills in current project"));
     for (const item of unmanaged) {
       console.log(

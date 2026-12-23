@@ -32,6 +32,7 @@ import {
   computeDirHash,
   ensureLibraryScaffold,
   inspectSkillDir,
+  isOfflineMode,
   listLibrarySkills,
   loadLibraryIndex,
   saveLibraryIndex,
@@ -127,6 +128,7 @@ async function diffSkillDirs(
 export interface UpdateCommandOptions {
   dryRun?: boolean;
   group?: string;
+  offline?: boolean;
   json?: boolean;
   token?: string;
   force?: boolean;
@@ -140,6 +142,7 @@ export async function runUpdateCommand(
   skillNames: string[],
   options: UpdateCommandOptions = {},
 ): Promise<void> {
+  const isOffline = isOfflineMode(options.offline);
   const dryRun = Boolean(options.dryRun);
   const effectiveToken = options.token ?? process.env.SKILLCTL_INSTALL_TOKEN;
   const config = await loadConfig();
@@ -312,6 +315,25 @@ export async function runUpdateCommand(
       }
 
       if (!isLocal) {
+        if (isOffline) {
+          for (const name of wanted) {
+            details.push({
+              name,
+              source: safeSource,
+              status: "skipped",
+              previousCommit: index.skills[name]?.commit,
+              added: [],
+              modified: [],
+              removed: [],
+            });
+          }
+          if (!options.json) {
+            console.log(
+              `${badge("offline", "yellow")} ${pc.yellow(`Skipped remote update for ${wanted.map(sanitizeTerminalText).join(", ")} from ${sanitizeTerminalText(safeSource)} (--offline mode).`)}`,
+            );
+          }
+          continue;
+        }
         npmPkgSpec = parseNpmInstallSource(source);
         if (npmPkgSpec) {
           const anyPrivate = wanted.some((n) => index.skills[n]?.private);
@@ -613,6 +635,7 @@ export async function runUpdateCommand(
     console.log(
       JSON.stringify(
         {
+          ...(isOffline ? { offline: true } : {}),
           dryRun,
           updated: updated.sort(),
           unchanged: unchanged.sort(),
@@ -631,7 +654,7 @@ export async function runUpdateCommand(
   }
 
   for (const item of details) {
-    if (item.status === "unchanged") continue;
+    if (item.status === "unchanged" || item.status === "skipped") continue;
     if (item.status === "pinned") {
       const refNote = index.skills[item.name]?.ref
         ? ` @ ${sanitizeTerminalText(index.skills[item.name]!.ref!)}`

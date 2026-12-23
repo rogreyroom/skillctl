@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import pc from "picocolors";
 import { configExists, loadConfig } from "../config.js";
 import { getBundledSkillsDir } from "../install/sources.js";
-import { loadLibraryIndex } from "../library.js";
+import { isOfflineMode, loadLibraryIndex } from "../library.js";
 import { pathExists } from "../linker.js";
 import {
   getLibrarySkillsDir,
@@ -331,6 +331,7 @@ export interface UpgradeCommandOptions {
   bundled?: boolean;
   global?: boolean;
   manager?: string;
+  offline?: boolean;
   json?: boolean;
   // Injectable hooks for tests
   currentVersion?: string;
@@ -347,6 +348,30 @@ export async function runUpgradeCommand(
 ): Promise<void> {
   const currentVersion = options.currentVersion ?? PKG_VERSION;
   const pkgName = options.pkgName ?? PKG_NAME;
+  if (isOfflineMode(options.offline)) {
+    const msg =
+      "Cannot check or upgrade skillctl from registry.npmjs.org in --offline mode. Re-run without --offline when online (or run `skillctl install --bundled --overwrite` to refresh built-in skills offline).";
+    if (options.json) {
+      console.log(
+        JSON.stringify(
+          {
+            package: pkgName,
+            current: currentVersion,
+            latest: null,
+            updateAvailable: false,
+            offline: true,
+            error: msg,
+          },
+          null,
+          2,
+        ),
+      );
+    } else {
+      console.error(pc.red(msg));
+    }
+    process.exitCode = 1;
+    return;
+  }
   const detected = detectInstallMethod(options.pkgRoot, options.argv1);
 
   let manager: PackageManager = detected.manager;

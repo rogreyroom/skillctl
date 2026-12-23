@@ -64,13 +64,38 @@ async function diffDirs(libDir: string, projDir: string): Promise<string> {
 
 export async function runDiffCommand(
   skillName?: string,
-  options: { dir?: string } = {},
+  options: { dir?: string; json?: boolean; exitCode?: boolean } = {},
 ): Promise<void> {
   const projectDir = await resolveProjectDir(options.dir);
   const config = await loadConfig();
   const existing = await loadMergedProjectManifest(projectDir);
 
   if (!existing.merged) {
+    if (skillName) {
+      console.error(
+        pc.red(
+          `Skill "${sanitizeTerminalText(skillName)}" is not configured in this project (no project manifest found in ${projectDir}).`,
+        ),
+      );
+      process.exitCode = 1;
+      return;
+    }
+    if (options.json) {
+      console.log(
+        JSON.stringify(
+          {
+            projectDir,
+            driftedCount: 0,
+            inSyncCount: 0,
+            missingCount: 0,
+            skills: [],
+          },
+          null,
+          2,
+        ),
+      );
+      return;
+    }
     console.log(
       pc.yellow(`No project manifest found in ${projectDir}.`),
     );
@@ -89,7 +114,9 @@ export async function runDiffCommand(
       process.exitCode = 1;
       return;
     }
-    const entry = existing.merged.skills[skillName];
+    const entry = Object.hasOwn(existing.merged.skills, skillName)
+      ? existing.merged.skills[skillName]
+      : undefined;
     if (!entry) {
       console.error(
         pc.red(
@@ -112,6 +139,22 @@ export async function runDiffCommand(
 
   const targets = skillName ? [skillName] : copySkills;
   if (targets.length === 0) {
+    if (options.json) {
+      console.log(
+        JSON.stringify(
+          {
+            projectDir,
+            driftedCount: 0,
+            inSyncCount: 0,
+            missingCount: 0,
+            skills: [],
+          },
+          null,
+          2,
+        ),
+      );
+      return;
+    }
     console.log(pc.dim("No copied (--copy) skills in this project to diff."));
     return;
   }
@@ -119,8 +162,19 @@ export async function runDiffCommand(
   const librarySkillsDir = getLibrarySkillsDir(config.libraryPath);
   const projectSkillsDir = getProjectAgentsSkillsDir(projectDir);
   let driftedCount = 0;
+  let inSyncCount = 0;
+  let missingCount = 0;
+  const jsonEntries: Array<{
+    name: string;
+    status: "in-sync" | "drifted" | "missing-in-project" | "missing-in-library";
+    libraryHash: string | null;
+    projectHash: string | null;
+    diff: string | null;
+  }> = [];
 
-  console.log(sectionHeader("skillctl diff", projectDir));
+  if (!options.json) {
+    console.log(sectionHeader("skillctl diff", projectDir));
+  }
 
   for (const name of targets) {
     if (!isSafeSkillSegment(name)) {
@@ -132,11 +186,31 @@ export async function runDiffCommand(
     const projPath = resolveSafeChildPath(projectSkillsDir, name);
 
     if (!(await pathExists(projPath))) {
-      console.log(`  ${icons.warn} ${pc.bold(sanitizeTerminalText(name))} ${badge("missing in project", "yellow")}`);
+      missingCount++;
+      jsonEntries.push({
+        name,
+        status: "missing-in-project",
+        libraryHash: (await pathExists(libPath)) ? await computeDirHash(libPath) : null,
+        projectHash: null,
+        diff: null,
+      });
+      if (!options.json) {
+        console.log(`  ${icons.warn} ${pc.bold(sanitizeTerminalText(name))} ${badge("missing in project", "yellow")}`);
+      }
       continue;
     }
     if (!(await pathExists(libPath))) {
-      console.log(`  ${icons.warn} ${pc.bold(sanitizeTerminalText(name))} ${badge("missing in library", "yellow")}`);
+      missingCount++;
+      jsonEntries.push({
+        name,
+        status: "missing-in-library",
+        libraryHash: null,
+        projectHash: await computeDirHash(projPath),
+        diff: null,
+      });
+      if (!options.json) {
+        console.log(`  ${icons.warn} ${pc.bold(sanitizeTerminalText(name))} ${badge("missing in library", "yellow")}`);
+      }
       continue;
     }
 
@@ -146,27 +220,66 @@ export async function runDiffCommand(
     ]);
 
     if (libHash === projHash) {
-      console.log(`  ${icons.ok} ${pc.bold(sanitizeTerminalText(name))} ${pc.dim("(in sync)")}`);
+      inSyncCount++;
+      jsonEntries.push({
+        name,
+        status: "in-sync",
+        libraryHash: libHash,
+        projectHash: projHash,
+        diff: null,
+      });
+      if (!options.json) {
+        console.log(`  ${icons.ok} ${pc.bold(sanitizeTerminalText(name))} ${pc.dim("(in sync)")}`);
+      }
       continue;
     }
 
     driftedCount++;
-    console.log(
-      `  ${icons.warn} ${pc.bold(sanitizeTerminalText(name))} ${badge("drifted", "yellow")} ${pc.dim(`lib:${libHash} ≠ proj:${projHash}`)}`,
-    );
     const diffOut = await diffDirs(libPath, projPath);
-    if (diffOut.trim()) {
-      console.log(pc.dim(sanitizeTerminalMultiline(diffOut).trimEnd()));
+    jsonEntries.push({
+      name,
+      status: "drifted",
+      libraryHash: libHash,
+      projectHash: projHash,
+      diff: diffOut.trim() ? diffOut : "",
+    });
+    if (!options.json) {
+      console.log(
+        `  ${icons.warn} ${pc.bold(sanitizeTerminalText(name))} ${badge("drifted", "yellow")} ${pc.dim(`lib:${libHash} ≠ proj:${projHash}`)}`,
+      );
+      if (diffOut.trim()) {
+        console.log(pc.dim(sanitizeTerminalMultiline(diffOut).trimEnd()));
+      }
     }
   }
 
-  console.log("");
-  if (driftedCount > 0) {
+  if (options.json) {
     console.log(
-      pc.dim(
-        `  Tip: run \`skillctl promote <skill>\` to push project edits up to your library, or \`skillctl sync --force\` to overwrite from library.\n`,
+      JSON.stringify(
+        {
+          projectDir,
+          driftedCount,
+          inSyncCount,
+          missingCount,
+          skills: jsonEntries,
+        },
+        null,
+        2,
       ),
     );
+  } else {
+    console.log("");
+    if (driftedCount > 0) {
+      console.log(
+        pc.dim(
+          `  Tip: run \`skillctl promote <skill>\` to push project edits up to your library, or \`skillctl sync --force\` to overwrite from library.\n`,
+        ),
+      );
+    }
+  }
+
+  if (options.exitCode && (driftedCount > 0 || missingCount > 0)) {
+    process.exitCode = 1;
   }
 }
 

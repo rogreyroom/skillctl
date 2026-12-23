@@ -1,5 +1,5 @@
 name: "Setup skillctl & Audit Agent Skills"
-description: "Install @rogreyroom/skillctl and run doctor/audit CI checks on repository Agent Skills."
+description: "Install @rogreyroom/skillctl and run doctor/audit/eval CI checks on repository Agent Skills."
 author: "rogreyroom"
 branding:
   icon: "shield"
@@ -7,7 +7,7 @@ branding:
 
 inputs:
   version:
-    description: "npm version or dist-tag of @rogreyroom/skillctl to run (e.g. latest, 0.13.0)"
+    description: "npm version or dist-tag of @rogreyroom/skillctl to run (e.g. latest, 0.19.0)"
     required: false
     default: "latest"
   node-version:
@@ -30,12 +30,24 @@ inputs:
     description: "Pass `--ci` (fail on warnings as well as errors/critical findings)"
     required: false
     default: "true"
+  annotations:
+    description: "Emit sanitized GitHub workflow annotations (`--format github`) for doctor and audit findings"
+    required: false
+    default: "false"
   sarif:
     description: "Optional file path to write a SARIF 2.1.0 audit report (e.g. skillctl-audit.sarif)"
     required: false
     default: ""
   upload-sarif:
     description: "Upload the SARIF 2.1.0 report to GitHub Code Scanning (requires security-events: write)"
+    required: false
+    default: "false"
+  eval:
+    description: "Run `skillctl eval` heuristic checks on skills with evals.yaml"
+    required: false
+    default: "false"
+  eval-summary:
+    description: "Write `skillctl eval --format markdown` report to $GITHUB_STEP_SUMMARY (when eval is enabled)"
     required: false
     default: "false"
 
@@ -65,12 +77,16 @@ runs:
       working-directory: ${{ inputs.working-directory }}
       env:
         STRICT_MODE: ${{ inputs.strict }}
+        ANNOTATIONS: ${{ inputs.annotations }}
       run: |
+        DOCTOR_ARGS=(--no-allowlist)
         if [ "$STRICT_MODE" = "true" ]; then
-          skillctl doctor --ci --no-allowlist
-        else
-          skillctl doctor --no-allowlist
+          DOCTOR_ARGS+=(--ci)
         fi
+        if [ "$ANNOTATIONS" = "true" ]; then
+          DOCTOR_ARGS+=(--format github)
+        fi
+        skillctl doctor "${DOCTOR_ARGS[@]}"
 
     - name: Run skillctl audit
       id: audit
@@ -79,6 +95,7 @@ runs:
       working-directory: ${{ inputs.working-directory }}
       env:
         STRICT_MODE: ${{ inputs.strict }}
+        ANNOTATIONS: ${{ inputs.annotations }}
         SARIF_INPUT: ${{ inputs.sarif }}
         UPLOAD_SARIF: ${{ inputs.upload-sarif }}
       run: |
@@ -92,10 +109,13 @@ runs:
             exit 1
           fi
           SARIF_FILE="${SARIF_INPUT:-skillctl-audit.sarif}"
-          mkdir -p "$(dirname "$SARIF_FILE")"
+          mkdir -p -- "$(dirname -- "$SARIF_FILE")"
           set +e
           skillctl audit "${AUDIT_ARGS[@]}" --format sarif > "$SARIF_FILE"
           AUDIT_RC=$?
+          if [ "$ANNOTATIONS" = "true" ]; then
+            skillctl audit "${AUDIT_ARGS[@]}" --format github || true
+          fi
           set -e
           SARIF_RESOLVED="$(node -e 'console.log(require("node:path").resolve(process.argv[1]))' "$SARIF_FILE")"
           if [ -s "$SARIF_FILE" ]; then
@@ -106,6 +126,9 @@ runs:
             exit "$AUDIT_RC"
           fi
         else
+          if [ "$ANNOTATIONS" = "true" ]; then
+            AUDIT_ARGS+=(--format github)
+          fi
           skillctl audit "${AUDIT_ARGS[@]}"
         fi
 
@@ -121,3 +144,28 @@ runs:
       env:
         AUDIT_RC: ${{ steps.audit.outputs.exit_code }}
       run: exit "$AUDIT_RC"
+
+    - name: Run skillctl eval
+      if: ${{ inputs.eval == 'true' }}
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        STRICT_MODE: ${{ inputs.strict }}
+        EVAL_SUMMARY: ${{ inputs.eval-summary }}
+      run: |
+        EVAL_ARGS=(--project)
+        if [ "$STRICT_MODE" = "true" ]; then
+          EVAL_ARGS+=(--ci)
+        fi
+        if [ "$EVAL_SUMMARY" = "true" ] && [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+          set +e
+          EVAL_MD="$(skillctl eval "${EVAL_ARGS[@]}" --format markdown)"
+          EVAL_RC=$?
+          set -e
+          if [ -n "$EVAL_MD" ]; then
+            printf '%s\n' "$EVAL_MD" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$EVAL_RC"
+        else
+          skillctl eval "${EVAL_ARGS[@]}"
+        fi

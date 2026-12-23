@@ -22,11 +22,13 @@ Use `skillctl` to manage AI agent skills (`SKILL.md` directories) from one centr
 ```bash
 # Inspect setup, library, project skills, and metadata (prefer --json programmatically)
 skillctl status --json
-skillctl list --json
+skillctl list --json [--tag <tag>]
 skillctl list -p --json              # active project skills (including temp descriptions & globals)
 skillctl list --private --json
-skillctl info [skill]                # interactive picker in TTY when omitted
-skillctl search <query> [--remote] [--json]
+skillctl info [skill] [--json]       # interactive picker in TTY when omitted
+skillctl search <query> [--tag <tag>] [--remote] [--offline] [--json]
+skillctl budget [--global|--project] [--dir <path>] [--json]  # visual token budget & split/demote actions
+skillctl route "<prompt>" [--all] [--dir <path>] [--json]     # simulate prompt routing & detect collisions
 
 # First-time setup, migration, and target configuration
 skillctl setup                       # supports --yes, --library, --extra-global, --extra-project
@@ -44,8 +46,8 @@ skillctl add <private-skill> --private-ref  # opt-in reference for licensed team
 skillctl rm <skill|@group>
 
 # Manage globals, @groups, private skills, and git-backed library
-skillctl global list|add|rm|sync
-skillctl group list|add|rm
+skillctl global list [--json] | add | rm | sync
+skillctl group list [--json] | add <group> [skills...] [--deps <list>] [--files <list>] [--clear-match] | rm | match <group> [--deps <list>] [--files <list>] [--clear] [--json]
 skillctl private list|add|rm
 skillctl library sync [--push]
 skillctl library export-plugin
@@ -62,18 +64,19 @@ skillctl sync --force                       # overwrite locally modified copied 
 skillctl prune [--dry-run] [--json]         # remove deleted repos from trackedProjects
 
 # Compare and push local edits in --copy skills back to the central library
-skillctl diff [skill]
+skillctl diff [skill] [--exit-code] [--json]
 skillctl promote [skill] [--yes] [--allow-unsafe]
 
 # Health, quality lints, budgets, AGENTS/CLAUDE drift, evals.yaml & trigger collisions
-skillctl doctor --json
+skillctl doctor [skills...] --json
 skillctl doctor --all --fix                  # audit & repair links, scripts, unquoted YAML colons, duplicates
-skillctl doctor --strict|--ci --no-allowlist [--offline] # CI mode: fail on warnings, bypass doctorIgnore in index.yaml
+skillctl doctor <skill> --ignore <code>      # manage doctorIgnore warning allowlist in index.yaml (or --unignore)
+skillctl doctor --strict|--ci --no-allowlist [--offline] [--format text|json|github]
 
 # Local static security scan (39 rules, 100% offline; prints matched snippets on BLOCKED)
 skillctl audit --json
 skillctl audit --all                 # also scan unmanaged global skills in ~/.agents, ~/.claude, ~/.cursor, ~/.codex, ~/.gemini
-skillctl audit --project --ci [--format sarif]  # SARIF 2.1.0 output for GitHub Code Scanning
+skillctl audit --project --ci [--format sarif|github]  # SARIF 2.1.0 or GitHub workflow annotations
 skillctl audit --ignore              # interactively add exact rule codes to index.yaml auditIgnore
 skillctl audit <skill> --ignore <rule>
 skillctl audit <skill> --unignore <rule>
@@ -84,7 +87,7 @@ skillctl audit --no-allowlist        # bypass auditIgnore for a full raw scan (d
 skillctl suggest --json              # stack gaps, bloated docs, MCP recipes, match rules
 skillctl suggest --apply-rules
 skillctl suggest --prompt
-skillctl new [name] --template <basic|workflow|scripted|reference> --deps <pkgs> --files <globs> [--yes]
+skillctl new [name] --template <basic|workflow|scripted|reference> --deps <pkgs> --files <globs> --tags <tags> [--yes]
 skillctl edit [skill]
 skillctl extract CLAUDE.md --section "<heading>" --replace --link [--dry-run] [--json]
 skillctl split [skill] [--section "<heading>"] [--dry-run] [--json]  # move heavy ## sections into references/<slug>.md
@@ -117,9 +120,9 @@ skillctl eval <skill> --agent <claude|codex|gemini|opencode> [--concurrency <n>]
 
 # Automation hooks, Raycast bridge (macOS), TUI dashboard, and self-upgrade
 skillctl hook install|uninstall|status
-skillctl raycast use|clear|add|rm|status|hook <zsh|bash|fish>
+skillctl raycast use|clear|add|rm|status [--json]|hook <zsh|bash|fish>
 skillctl ui                          # interactive TUI dashboard (default bare `skillctl` in TTY)
-skillctl upgrade [--check] [--bundled|--no-bundled] [--global] [--manager <npm|pnpm|bun>]  # upgrades CLI & auto-refreshes installed bundled skills
+skillctl upgrade [--check] [--bundled|--no-bundled] [--global] [--offline] [--manager <npm|pnpm|bun>]  # upgrades CLI & auto-refreshes installed bundled skills
 ```
 
 ## Rules When Running `skillctl` as an Agent

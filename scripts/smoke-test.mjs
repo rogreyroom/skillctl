@@ -312,6 +312,58 @@ try {
     );
   }
 
+  // 6f2. v0.19.0 diagnostics, JSON contracts, and GitHub annotations
+  const infoJson = JSON.parse(runCli(["info", "smoke-beta", "--json"]));
+  if (infoJson.name !== "smoke-beta" || !Array.isArray(infoJson.tags)) {
+    throw new Error(
+      `Unexpected info --json output: ${JSON.stringify(infoJson)}`,
+    );
+  }
+  const budgetJson = JSON.parse(runCli(["budget", "--json"]));
+  if (
+    !budgetJson.summary ||
+    typeof budgetJson.summary.estimatedDescriptionTokens !== "number"
+  ) {
+    throw new Error(
+      `Unexpected budget --json output: ${JSON.stringify(budgetJson)}`,
+    );
+  }
+  const routeJson = JSON.parse(
+    runCli(["route", "smoke", "testing", "--all", "--json"]),
+  );
+  if (routeJson.scope !== "library" || !Array.isArray(routeJson.matches)) {
+    throw new Error(
+      `Unexpected route --all --json output: ${JSON.stringify(routeJson)}`,
+    );
+  }
+  const groupListJson = JSON.parse(runCli(["group", "list", "--json"]));
+  if (typeof groupListJson.count !== "number" || !Array.isArray(groupListJson.groups)) {
+    throw new Error(
+      `Unexpected group list --json output: ${JSON.stringify(groupListJson)}`,
+    );
+  }
+  const globalListJson = JSON.parse(runCli(["global", "list", "--json"]));
+  if (typeof globalListJson.count !== "number" || !Array.isArray(globalListJson.skills)) {
+    throw new Error(
+      `Unexpected global list --json output: ${JSON.stringify(globalListJson)}`,
+    );
+  }
+  const raycastStatusJson = JSON.parse(runCli(["raycast", "status", "--json"]));
+  if (!Array.isArray(raycastStatusJson.pinned)) {
+    throw new Error(
+      `Unexpected raycast status --json output: ${JSON.stringify(raycastStatusJson)}`,
+    );
+  }
+  const offlineUpgradeRes = runCliAllowFail(["upgrade", "--offline", "--json"]);
+  const offlineUpgradeJson = JSON.parse(offlineUpgradeRes.stdout);
+  if (offlineUpgradeRes.code !== 1 || offlineUpgradeJson.offline !== true) {
+    throw new Error(
+      `Expected exit code 1 and offline: true from upgrade --offline --json (code=${offlineUpgradeRes.code})`,
+    );
+  }
+  runCli(["doctor", "--format", "github"]);
+  runCli(["audit", "--format", "github"]);
+
   // 6g. `uninstall --yes --json` removes the skill cleanly from library
   const uninstallJson = JSON.parse(
     runCli(["uninstall", "smoke-beta", "--yes", "--json"]),

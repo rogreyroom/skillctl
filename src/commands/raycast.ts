@@ -159,9 +159,27 @@ export async function runRaycastRmCommand(skillNames: string[]): Promise<void> {
   );
 }
 
-export async function runRaycastStatusCommand(): Promise<void> {
+export async function runRaycastStatusCommand(
+  options: { json?: boolean } = {},
+): Promise<void> {
   const config = await loadConfig();
   const index = await loadLibraryIndex(config.libraryPath);
+
+  if (options.json) {
+    console.log(
+      JSON.stringify(
+        {
+          folder: getRaycastSkillsDir(),
+          activeProject: config.raycast.activeProject ?? null,
+          pinned: config.raycast.pinned,
+          global: index.global,
+        },
+        null,
+        2,
+      ),
+    );
+    return;
+  }
 
   const rows: Array<[string, string]> = [
     ["Folder", pc.dim(getRaycastSkillsDir())],

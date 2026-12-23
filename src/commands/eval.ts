@@ -2,7 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import * as p from "@clack/prompts";
 import pc from "picocolors";
-import { loadConfig } from "../config.js";
+import { loadConfig, loadMergedProjectManifest } from "../config.js";
 import {
   buildStarterEvalsYaml,
   EVAL_AGENTS,
@@ -18,8 +18,20 @@ import {
   type EvalAgentRunner,
   type SkillEvalReport,
 } from "../evals.js";
-import { listLibrarySkills } from "../library.js";
-import { getPrivateLibraryPath } from "../paths.js";
+import {
+  discoverProjectUnmanagedSkills,
+  inspectSkillDir,
+  listLibrarySkills,
+} from "../library.js";
+import { pathExists } from "../linker.js";
+import {
+  getPrivateLibraryPath,
+  getProjectAgentsSkillsDir,
+  getProjectTempSkillsDir,
+  isSafeSkillSegment,
+  resolveProjectDir,
+  resolveSafeChildPath,
+} from "../paths.js";
 import {
   badge,
   icons,
@@ -31,6 +43,8 @@ import {
 export type EvalOutputFormat = "text" | "json" | "junit" | "markdown";
 
 export interface EvalCommandOptions {
+  project?: boolean;
+  dir?: string;
   agent?: string;
   timeout?: number;
   concurrency?: number;
@@ -211,11 +225,71 @@ export async function runEvalCommand(
   const isStrict = Boolean(options.strict || options.ci);
 
   const config = await loadConfig();
+  const privateLibraryPath = getPrivateLibraryPath(config);
   const librarySkills = await listLibrarySkills(
     config.libraryPath,
-    getPrivateLibraryPath(config),
+    privateLibraryPath,
   );
   const byName = new Map(librarySkills.map((s) => [s.name, s]));
+
+  let candidateSkills = librarySkills;
+  if (options.project) {
+    if (skillNames.length > 0) {
+      console.error(
+        pc.red("Cannot combine explicit skill names with --project on `skillctl eval`."),
+      );
+      process.exitCode = 1;
+      return;
+    }
+    const projectDir = await resolveProjectDir(options.dir);
+    const existing = await loadMergedProjectManifest(projectDir);
+    const unmanaged = await discoverProjectUnmanagedSkills(
+      projectDir,
+      config.libraryPath,
+      privateLibraryPath,
+    );
+    const projectAgentsDir = getProjectAgentsSkillsDir(projectDir);
+    const projectTempDir = getProjectTempSkillsDir(projectDir);
+    const projectMap = new Map<string, (typeof librarySkills)[number]>();
+
+    for (const [name, entry] of Object.entries(existing.shared?.skills ?? {})) {
+      if (!isSafeSkillSegment(name)) continue;
+      const diskDir = resolveSafeChildPath(projectAgentsDir, name);
+      if (entry.mode === "copy" && (await pathExists(diskDir))) {
+        projectMap.set(name, await inspectSkillDir(diskDir));
+      } else {
+        const libSkill = byName.get(name);
+        if (libSkill) projectMap.set(name, libSkill);
+      }
+    }
+    for (const [name, entry] of Object.entries(existing.local?.skills ?? {})) {
+      if (projectMap.has(name) || !isSafeSkillSegment(name)) continue;
+      if (entry.temp) {
+        const tempDir = resolveSafeChildPath(projectTempDir, name);
+        if (await pathExists(tempDir)) {
+          projectMap.set(name, await inspectSkillDir(tempDir));
+          continue;
+        }
+      }
+      if (entry.mode === "copy") {
+        const diskDir = resolveSafeChildPath(projectAgentsDir, name);
+        if (await pathExists(diskDir)) {
+          projectMap.set(name, await inspectSkillDir(diskDir));
+          continue;
+        }
+      }
+      const libSkill = byName.get(name);
+      if (libSkill) projectMap.set(name, libSkill);
+    }
+    for (const u of unmanaged) {
+      if (!projectMap.has(u.name)) {
+        projectMap.set(u.name, u.info);
+      }
+    }
+    candidateSkills = [...projectMap.values()].sort((a, b) =>
+      a.name.localeCompare(b.name),
+    );
+  }
 
   const missing: string[] = [];
   const targets =
@@ -227,7 +301,7 @@ export async function runEvalCommand(
             return s;
           })
           .filter((s): s is NonNullable<typeof s> => Boolean(s))
-      : librarySkills.filter((s) => s.hasEvals);
+      : candidateSkills.filter((s) => s.hasEvals);
 
   if (targets.length === 0 && missing.length === 0) {
     if (outputFormat === "json") {
@@ -260,7 +334,9 @@ export async function runEvalCommand(
     }
     console.log(
       pc.yellow(
-        "No skills with evals.yaml found in your library. Create one with `skillctl eval init <skill>`.",
+        options.project
+          ? "No project skills with evals.yaml found."
+          : "No skills with evals.yaml found in your library. Create one with `skillctl eval init <skill>`.",
       ),
     );
     return;
