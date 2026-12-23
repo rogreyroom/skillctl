@@ -5,6 +5,24 @@ All notable changes to `skillctl` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.22.0] - 2026-12-23
+
+### Added
+- **Team Security Policy, Diff-Scoped Auditing & Supply-Chain Hardening (`src/audit.ts`, `src/audit-policy.ts`, `src/commands/audit.ts`)**:
+  - Added `skillctl audit --since <git-ref>` for PR/diff-scoped auditing: validates git refs safely (`isValidSinceGitRef`), resolves via `git rev-parse --verify`, collects tracked changes/renames (`git diff --name-only -z --find-renames`) and untracked files (`git ls-files --others --exclude-standard -z`), and audits only touched skills.
+  - Added the 40th static security rule `unpinned-remote-exec` (`warn`), flagging unpinned `npx`, `uvx`, `pip install`, and checksum-less `curl`/`wget` downloads in scripts and Markdown dynamic shell commands.
+  - Added `skillctl audit --domains` to inventory every external hostname referenced across audited skills (in text and `--json` output, flagging policy-blocked domains).
+  - Added **additive-only** organization audit policy support (`.skillctl-audit.yaml` / `.skillctl-audit.yml`, auto-discovered or passed via `--policy <path>`), supporting `blockedDomains` (exact + `*.wildcard`), `disallowedTools`, and ReDoS-validated `customRules` (`validateSafeRegexPattern`). Policy rules cannot be suppressed via `auditIgnore` and explicitly reject any attempt to disable or weaken built-in rules.
+- **Evaluation Harness 2.0 (`src/evals.ts`, `src/commands/eval.ts`)**:
+  - Added workspace file assertions (`expect_files` with optional `contains`/`not_contains`/`matches`/`not_matches`, plus `expect_not_files`) with strict workspace path containment and symlink rejection.
+  - Added opt-in command verification (`expect_command`) executing inside the isolated temp workspace with a secret-free minimal env allowlist, timeout, and process-group cleanup — strictly gated behind `--allow-commands` or `eval.allowCommands: true` in `config.json`.
+  - Added A/B & regression comparison (`skillctl eval --compare baseline|snapshot:<id>`) comparing current skill behavior against a no-skill baseline or rollback snapshot, with delta tables in text, JSON, and Markdown.
+  - Added live trigger evaluation (`--live-triggers --agent <agent>`) and optional LLM-as-a-Judge rubric grading (`expect_rubric` with `--judge-agent <agent>`).
+- **Static Offline HTML Reports (`skillctl report` & `action.yml`)**:
+  - Added `skillctl report [--html] [--out <path>] [--open] [--project] [--dir <path>] [--policy <path>] [--json]` generating a single self-contained, zero-CDN offline HTML dashboard (token budget bars, security audit findings, external domain inventory, trigger collision matrix, and eval summaries).
+  - Hardened against XSS with strict HTML escaping, ANSI/bidi sanitization, symlink-safe atomic writes, and `Content-Security-Policy` (`default-src 'none'; style-src 'unsafe-inline'; script-src 'none'`).
+  - Added optional `since`, `policy`, and `report-html` inputs to `action.yml`.
+
 ## [0.21.0] - 2026-12-23
 
 ### Added

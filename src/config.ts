@@ -202,6 +202,13 @@ export async function loadConfig(): Promise<AppConfig> {
     typeof parsed.audit.blockOnWarn === "boolean"
       ? { blockOnWarn: parsed.audit.blockOnWarn }
       : undefined;
+  const evalConfig =
+    parsed.eval &&
+    typeof parsed.eval === "object" &&
+    !Array.isArray(parsed.eval) &&
+    typeof parsed.eval.allowCommands === "boolean"
+      ? { allowCommands: parsed.eval.allowCommands }
+      : undefined;
   const libraryPath =
     typeof parsed.libraryPath === "string" && parsed.libraryPath.trim()
       ? expandHome(parsed.libraryPath)
@@ -236,6 +243,7 @@ export async function loadConfig(): Promise<AppConfig> {
     ...(extraTargets ? { extraTargets } : {}),
     ...(trustedOwners && trustedOwners.length > 0 ? { trustedOwners } : {}),
     ...(auditPolicy ? { audit: auditPolicy } : {}),
+    ...(evalConfig ? { eval: evalConfig } : {}),
     raycast: {
       activeProject:
         typeof parsed.raycast?.activeProject === "string"
@@ -267,6 +275,10 @@ export async function saveConfig(config: AppConfig): Promise<void> {
     config.audit && typeof config.audit.blockOnWarn === "boolean"
       ? { blockOnWarn: config.audit.blockOnWarn }
       : undefined;
+  const evalConfig =
+    config.eval && typeof config.eval.allowCommands === "boolean"
+      ? { allowCommands: config.eval.allowCommands }
+      : undefined;
   const libraryPath = expandHome(config.libraryPath);
   const privateLibraryPath = config.privateLibraryPath
     ? expandHome(config.privateLibraryPath)
@@ -297,6 +309,7 @@ export async function saveConfig(config: AppConfig): Promise<void> {
     ...(extraTargets ? { extraTargets } : {}),
     ...(trustedOwners && trustedOwners.length > 0 ? { trustedOwners } : {}),
     ...(auditPolicy ? { audit: auditPolicy } : {}),
+    ...(evalConfig ? { eval: evalConfig } : {}),
     raycast: {
       ...(config.raycast.activeProject
         ? { activeProject: path.resolve(config.raycast.activeProject) }

@@ -336,6 +336,28 @@ try {
   runCli(["doctor", "--format", "github"]);
   runCli(["audit", "--format", "github"]);
 
+  // 6f5. v0.22.0 audit --domains & static offline HTML report
+  const auditDomainsJson = JSON.parse(runCli(["audit", "--domains", "--json"]));
+  if (!Array.isArray(auditDomainsJson.domains)) {
+    throw new Error(
+      `Expected domains array from audit --domains --json: ${JSON.stringify(auditDomainsJson)}`,
+    );
+  }
+  const reportHtmlPath = path.join(tmpRoot, "smoke-report.html");
+  runCli(["report", "--html", "--out", reportHtmlPath]);
+  const reportHtml = fs.readFileSync(reportHtmlPath, "utf8");
+  if (
+    !reportHtml.includes("Content-Security-Policy") ||
+    !reportHtml.includes("script-src 'none'") ||
+    !reportHtml.includes("smoke-beta")
+  ) {
+    throw new Error(`Unexpected report --html output in ${reportHtmlPath}`);
+  }
+  const reportJson = JSON.parse(runCli(["report", "--json"]));
+  if (!reportJson.summary || typeof reportJson.summary.totalSkills !== "number") {
+    throw new Error(`Unexpected report --json output: ${JSON.stringify(reportJson)}`);
+  }
+
   // 6g. `uninstall --yes --json` removes the skill cleanly from library
   const uninstallJson = JSON.parse(runCli(["uninstall", "smoke-beta", "--yes", "--json"]));
   if (

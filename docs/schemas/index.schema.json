@@ -200,7 +200,8 @@
                   "ephemeral-tunnel-host",
                   "telemetry-beacon-pattern",
                   "supply-chain-loader-chain",
-                  "library-skill-tampered"
+                  "library-skill-tampered",
+                  "unpinned-remote-exec"
                 ]
               }
             },

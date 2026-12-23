@@ -8,7 +8,7 @@
   <title>skillctl — Manage, audit &amp; sync AI agent skills from one library</title>
   <meta
     name="description"
-    content="Open-source CLI &amp; TUI for SKILL.md libraries across Claude Code, Cursor, Codex, Copilot, Windsurf, Gemini CLI &amp; Raycast. 39-rule security audit, token budgets, CLAUDE.md extraction, evals, pinning &amp; rollback."
+    content="Open-source CLI &amp; TUI for SKILL.md libraries across Claude Code, Cursor, Codex, Copilot, Windsurf, Gemini CLI &amp; Raycast. 40-rule security audit, token budgets, CLAUDE.md extraction, evals, pinning &amp; rollback."
   />
   <meta property="og:title" content="skillctl — Manage, audit &amp; sync AI agent skills from one library" />
   <meta
@@ -2388,7 +2388,7 @@
             <span class="search-kbd" aria-hidden="true">/</span>
           </div>
           <!-- sync-docs:start cmd-count -->
-          <span class="section-kicker tnum" id="cmd-count">44 COMMANDS</span>
+          <span class="section-kicker tnum" id="cmd-count">45 COMMANDS</span>
           <!-- sync-docs:end cmd-count -->
         </div>
 
@@ -2416,7 +2416,7 @@
         <div class="section-head">
           <h2>Security &amp; audit transparency</h2>
           <!-- sync-docs:start sec-kicker -->
-          <span class="section-kicker">05 // 39 static rules · 100% local</span>
+          <span class="section-kicker">05 // 40 static rules · 100% local</span>
           <!-- sync-docs:end sec-kicker -->
         </div>
         <p class="section-lede">
@@ -2435,8 +2435,8 @@
           <div class="dl-stat">
             <div class="dl-stat-label">Audit rules</div>
             <!-- sync-docs:start sec-stats-rules -->
-            <div class="dl-stat-val" id="sec-total-rules">39</div>
-            <div class="dl-stat-sub">23 CRITICAL · 14 WARN · 2 INFO</div>
+            <div class="dl-stat-val" id="sec-total-rules">40</div>
+            <div class="dl-stat-sub">23 CRITICAL · 15 WARN · 2 INFO</div>
             <!-- sync-docs:end sec-stats-rules -->
           </div>
           <div class="dl-stat">
@@ -2537,13 +2537,13 @@
             />
             <span class="search-kbd" aria-hidden="true">/</span>
           </div>
-          <span class="section-kicker tnum" id="sec-rule-count">39 RULES</span>
+          <span class="section-kicker tnum" id="sec-rule-count">40 RULES</span>
         </div>
 
         <div class="cmd-cats" id="sec-sev-filters" role="group" aria-label="Filter audit rules by severity">
-          <button class="seg-btn" type="button" data-sev="all" aria-pressed="true">All rules (39)</button>
+          <button class="seg-btn" type="button" data-sev="all" aria-pressed="true">All rules (40)</button>
           <button class="seg-btn" type="button" data-sev="critical" aria-pressed="false">Critical (23)</button>
-          <button class="seg-btn" type="button" data-sev="warn" aria-pressed="false">Warn (14)</button>
+          <button class="seg-btn" type="button" data-sev="warn" aria-pressed="false">Warn (15)</button>
           <button class="seg-btn" type="button" data-sev="info" aria-pressed="false">Info (2)</button>
         </div>
 
@@ -2658,7 +2658,7 @@
               </div>
               <div class="mcp-tool-row">
                 <code>audit_skill</code>
-                <span>Run the 39-rule static security scanner on any library or project skill and return structured findings.</span>
+                <span>Run the 40-rule static security scanner on any library or project skill and return structured findings.</span>
               </div>
             </div>
             <div class="sec-gates" aria-label="MCP resource and isolation highlights">
@@ -4856,6 +4856,18 @@ jobs:
           { cmd: "skillctl profile use default --sync", note: "Switch back to default profile and re-sync global/Raycast links" },
           { cmd: "skillctl profile list --json", note: "List all configured profiles as JSON" }
         ]
+      },
+      {
+        base: "skillctl report",
+        args: ["--html", "--out", "--open", "--project", "--policy", "--json"],
+        copy: "skillctl report --html --out skillctl-report.html",
+        cat: "diagnostics",
+        desc: "Generate a self-contained, zero-CDN, XSS-hardened offline HTML dashboard (token budget, security audit findings, external domains, trigger collisions, and eval summaries).",
+        examples: [
+          { cmd: "skillctl report --html --out report.html", note: "Generate offline HTML report for library" },
+          { cmd: "skillctl report --html --project --open", note: "Generate & open project report in browser" },
+          { cmd: "skillctl report --project --json", note: "Output structured report JSON for CI" }
+        ]
       }
     ];
     // sync-docs:end commands
@@ -5143,7 +5155,7 @@ jobs:
         sev: "critical",
         desc: "Multi-signal supply-chain loader chain correlating auto-run bootstrap, encoded blobs, host beacons, tunnels, or <code>child_process</code>."
       },
-      // WARN (14)
+      // WARN (15)
       {
         code: "invisible-unicode",
         sev: "warn",
@@ -5213,6 +5225,11 @@ jobs:
         code: "library-skill-tampered",
         sev: "warn",
         desc: "Installed library skill's on-disk SHA-256 hash differs from its recorded <code>index.yaml</code> install hash (detects self-overwriting malware decoys)."
+      },
+      {
+        code: "unpinned-remote-exec",
+        sev: "warn",
+        desc: "Flags unpinned remote package runners and unverified downloads in scripts or dynamic commands (<code>npx</code> without exact version, <code>uvx</code>, <code>pip install</code> without <code>==</code>, or <code>curl</code>/<code>wget</code> downloads without checksum verification)."
       },
       // INFO (2)
       {

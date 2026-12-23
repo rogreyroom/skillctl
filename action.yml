@@ -50,6 +50,18 @@ inputs:
     description: "Write `skillctl eval --format markdown` report to $GITHUB_STEP_SUMMARY (when eval is enabled)"
     required: false
     default: "false"
+  since:
+    description: "Optional git ref for PR/diff-scoped auditing (`skillctl audit --since <ref>`)"
+    required: false
+    default: ""
+  policy:
+    description: "Optional path to an additive organization audit policy file (.skillctl-audit.yaml)"
+    required: false
+    default: ""
+  report-html:
+    description: "Optional file path to generate a self-contained offline HTML report (`skillctl report --html --project --out <path>`)"
+    required: false
+    default: ""
 
 runs:
   using: "composite"
@@ -98,10 +110,18 @@ runs:
         ANNOTATIONS: ${{ inputs.annotations }}
         SARIF_INPUT: ${{ inputs.sarif }}
         UPLOAD_SARIF: ${{ inputs.upload-sarif }}
+        SINCE_REF: ${{ inputs.since }}
+        POLICY_PATH: ${{ inputs.policy }}
       run: |
         AUDIT_ARGS=(--project --no-allowlist)
         if [ "$STRICT_MODE" = "true" ]; then
           AUDIT_ARGS+=(--ci)
+        fi
+        if [ -n "$SINCE_REF" ]; then
+          AUDIT_ARGS+=(--since "$SINCE_REF")
+        fi
+        if [ -n "$POLICY_PATH" ]; then
+          AUDIT_ARGS+=(--policy "$POLICY_PATH")
         fi
         if [ -n "$SARIF_INPUT" ] || [ "$UPLOAD_SARIF" = "true" ]; then
           if [[ "$SARIF_INPUT" == *$'\n'* || "$SARIF_INPUT" == *$'\r'* ]]; then
@@ -117,7 +137,7 @@ runs:
             skillctl audit "${AUDIT_ARGS[@]}" --format github || true
           fi
           set -e
-          SARIF_RESOLVED="$(node -e 'console.log(require("node:path").resolve(process.argv[1]))' "$SARIF_FILE")"
+          SARIF_RESOLVED="$(node -e 'console.log(require("node:path").resolve(process.argv[1]))' -- "$SARIF_FILE")"
           if [ -s "$SARIF_FILE" ]; then
             printf 'sarif_file=%s\n' "$SARIF_RESOLVED" >> "$GITHUB_OUTPUT"
           fi
@@ -169,3 +189,21 @@ runs:
         else
           skillctl eval "${EVAL_ARGS[@]}"
         fi
+
+    - name: Generate static offline HTML report
+      if: ${{ inputs.report-html != '' }}
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        REPORT_HTML: ${{ inputs.report-html }}
+        POLICY_PATH: ${{ inputs.policy }}
+      run: |
+        if [[ "$REPORT_HTML" == *$'\n'* || "$REPORT_HTML" == *$'\r'* ]]; then
+          echo "::error::Invalid report-html path input (newlines are not allowed)."
+          exit 1
+        fi
+        REPORT_ARGS=(--html --project --no-allowlist --out "$REPORT_HTML")
+        if [ -n "$POLICY_PATH" ]; then
+          REPORT_ARGS+=(--policy "$POLICY_PATH")
+        fi
+        skillctl report "${REPORT_ARGS[@]}"

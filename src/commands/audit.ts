@@ -1,4 +1,6 @@
+import { execFile } from "node:child_process";
 import path from "node:path";
+import { promisify } from "node:util";
 import * as p from "@clack/prompts";
 import pc from "picocolors";
 import {
@@ -10,7 +12,14 @@ import {
   type AuditSeverity,
   type SkillAuditResult,
 } from "../audit.js";
+import {
+  discoverAuditPolicy,
+  loadAuditPolicy,
+  matchesBlockedDomain,
+  type LoadedAuditPolicy,
+} from "../audit-policy.js";
 import { loadConfig, loadMergedProjectManifest, normalizeProjectTargetPath } from "../config.js";
+import { isValidGitRef } from "../install/sources.js";
 import {
   computeDirHash,
   discoverGlobalUnmanagedSkills,
@@ -27,6 +36,7 @@ import {
   getProjectTempSkillsDir,
   isPathInside,
   isSafeSkillSegment,
+  pathsEqual,
   resolvePathThroughExistingAncestor,
   resolveProjectDir,
   resolveSafeChildPath,
@@ -39,6 +49,8 @@ import {
   sanitizeTerminalText,
   sectionHeader,
 } from "../ui.js";
+
+const execFileAsync = promisify(execFile);
 
 export type AuditOutputFormat = "text" | "json" | "sarif" | "github";
 
@@ -54,6 +66,107 @@ export interface AuditCommandOptions {
   allowlist?: boolean;
   ignore?: boolean | string;
   unignore?: boolean | string;
+  since?: string;
+  domains?: boolean;
+  policy?: string;
+}
+
+export interface AggregatedDomainEntry {
+  domain: string;
+  skills: string[];
+  files: string[];
+  blocked: boolean;
+}
+
+const SINCE_REV_SUFFIX_RE = /^(?:~\d*|\^\d*)*$/;
+
+export function isValidSinceGitRef(ref: string): boolean {
+  const trimmed = ref.trim();
+  if (!trimmed || trimmed.length > 128) return false;
+  if (trimmed.startsWith("-") || trimmed.includes("..") || trimmed.includes("@{")) return false;
+  if (isValidGitRef(trimmed)) return true;
+  // Support standard git revision suffixes like HEAD~1, main~3, HEAD^, origin/main~2
+  const suffixIdx = trimmed.search(/[~^]/);
+  if (suffixIdx <= 0) return false;
+  const base = trimmed.slice(0, suffixIdx);
+  const suffix = trimmed.slice(suffixIdx);
+  return isValidGitRef(base) && SINCE_REV_SUFFIX_RE.test(suffix);
+}
+
+async function resolveGitChangedPathsSince(
+  repoRoot: string,
+  sinceRef: string,
+): Promise<{ commitSha: string; changedAbsPaths: string[] }> {
+  let commitSha: string;
+  try {
+    const { stdout } = await execFileAsync(
+      "git",
+      ["rev-parse", "--verify", "--quiet", `${sinceRef}^{commit}`],
+      { cwd: repoRoot, maxBuffer: 1024 * 1024 },
+    );
+    commitSha = stdout.trim();
+  } catch {
+    throw new Error(
+      `Git ref "${sanitizeTerminalText(sinceRef)}" could not be resolved in ${repoRoot}.`,
+    );
+  }
+  if (!/^[0-9a-f]{40}$/i.test(commitSha)) {
+    throw new Error(`Resolved git ref "${sanitizeTerminalText(sinceRef)}" is not a valid commit.`);
+  }
+
+  const changedRelSet = new Set<string>();
+  // 1. Tracked modifications, additions, renames (working tree + index vs commitSha)
+  const { stdout: diffOut } = await execFileAsync(
+    "git",
+    ["diff", "--name-only", "-z", "--find-renames", commitSha, "--"],
+    { cwd: repoRoot, maxBuffer: 16 * 1024 * 1024 },
+  );
+  for (const entry of diffOut.split("\0")) {
+    if (entry) changedRelSet.add(entry);
+  }
+
+  // 2. Untracked non-ignored files (newly added skills not yet staged/committed)
+  const { stdout: untrackedOut } = await execFileAsync(
+    "git",
+    ["ls-files", "--others", "--exclude-standard", "-z"],
+    { cwd: repoRoot, maxBuffer: 16 * 1024 * 1024 },
+  );
+  for (const entry of untrackedOut.split("\0")) {
+    if (entry) changedRelSet.add(entry);
+  }
+
+  const canonicalRoot = await resolvePathThroughExistingAncestor(path.resolve(repoRoot));
+  const changedAbsPaths: string[] = [];
+  for (const rel of changedRelSet) {
+    changedAbsPaths.push(path.resolve(canonicalRoot, rel));
+  }
+  return { commitSha, changedAbsPaths };
+}
+
+export function aggregateAuditDomains(
+  results: SkillAuditResult[],
+  policy?: LoadedAuditPolicy | null,
+): AggregatedDomainEntry[] {
+  const byDomain = new Map<string, { skills: Set<string>; files: Set<string> }>();
+  for (const res of results) {
+    for (const ref of res.domains) {
+      let bucket = byDomain.get(ref.domain);
+      if (!bucket) {
+        bucket = { skills: new Set(), files: new Set() };
+        byDomain.set(ref.domain, bucket);
+      }
+      bucket.skills.add(res.skill);
+      bucket.files.add(`${res.skill}/${ref.file}`);
+    }
+  }
+  return [...byDomain.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([domain, data]) => ({
+      domain,
+      skills: [...data.skills].sort(),
+      files: [...data.files].sort(),
+      blocked: Boolean(policy?.blockedDomains.some((pat) => matchesBlockedDomain(domain, pat))),
+    }));
 }
 
 const SEVERITY_RANK: Record<AuditSeverity, number> = {
@@ -127,6 +240,19 @@ export async function runAuditCommand(
     console.error(pc.red(`Cannot combine --format ${outputFormat} with --ignore or --unignore.`));
     process.exitCode = 1;
     return;
+  }
+
+  if (options.since !== undefined) {
+    const trimmedSince = options.since.trim();
+    if (!isValidSinceGitRef(trimmedSince)) {
+      console.error(
+        pc.red(
+          `Invalid --since git ref "${sanitizeTerminalText(options.since)}". Expected a valid branch, tag, commit SHA, or revision (e.g. origin/main, HEAD~1).`,
+        ),
+      );
+      process.exitCode = 1;
+      return;
+    }
   }
 
   const config = await loadConfig();
@@ -397,6 +523,7 @@ export async function runAuditCommand(
   const targets: Array<{
     name: string;
     dirPath: string;
+    projectPaths?: string[];
     allowIgnore: boolean;
     isLibrary?: boolean;
     isReadOnly?: boolean;
@@ -539,9 +666,17 @@ export async function runAuditCommand(
       }
       if (found) {
         seen.add(name);
+        const projPaths: string[] = [];
+        if (isSafeSkillSegment(name)) {
+          projPaths.push(resolveSafeChildPath(projectAgentsDir, name));
+          for (const secDir of secondaryCopyDirs) {
+            projPaths.push(resolveSafeChildPath(secDir, name));
+          }
+        }
         targets.push({
           name: found.name,
           dirPath: found.dirPath,
+          ...(projPaths.length > 0 ? { projectPaths: projPaths } : {}),
           allowIgnore: !found.isReadOnly,
           isLibrary: !found.isReadOnly,
           isReadOnly: Boolean(found.isReadOnly),
@@ -578,13 +713,83 @@ export async function runAuditCommand(
 
   targets.sort((a, b) => a.name.localeCompare(b.name));
 
+  // Load explicit or auto-discovered org audit policy (.skillctl-audit.yaml)
+  let auditPolicy: LoadedAuditPolicy | null = null;
+  try {
+    if (options.policy) {
+      auditPolicy = await loadAuditPolicy(options.policy);
+    } else {
+      const policySearchDirs: string[] = [];
+      if (scope === "project" && resolvedProjectDir) {
+        policySearchDirs.push(resolvedProjectDir);
+        const enclosing = await findEnclosingGitRepo(resolvedProjectDir);
+        if (enclosing) policySearchDirs.push(enclosing.repoRoot);
+      } else {
+        policySearchDirs.push(config.libraryPath);
+      }
+      auditPolicy = await discoverAuditPolicy(policySearchDirs);
+    }
+  } catch (err) {
+    console.error(pc.red(err instanceof Error ? err.message : String(err)));
+    process.exitCode = 1;
+    return;
+  }
+
+  // Filter targets when `--since <git-ref>` is specified
+  let resolvedSinceInfo: { ref: string; commitSha: string; repoRoot: string } | null = null;
+  let filteredTargets = targets;
+  if (options.since !== undefined) {
+    const sinceRef = options.since.trim();
+    const searchRoot =
+      scope === "project" && resolvedProjectDir ? resolvedProjectDir : config.libraryPath;
+    const directGit = await resolveGitInfo(searchRoot);
+    const repoRoot = directGit ? searchRoot : (await findEnclosingGitRepo(searchRoot))?.repoRoot;
+    if (!repoRoot) {
+      console.error(
+        pc.red(
+          `Cannot use --since "${sanitizeTerminalText(sinceRef)}": "${sanitizeTerminalText(searchRoot)}" is not inside a git repository.`,
+        ),
+      );
+      process.exitCode = 1;
+      return;
+    }
+    try {
+      const { commitSha, changedAbsPaths } = await resolveGitChangedPathsSince(repoRoot, sinceRef);
+      resolvedSinceInfo = { ref: sinceRef, commitSha, repoRoot };
+      const kept: typeof targets = [];
+      for (const target of targets) {
+        const canonicalTarget = await resolvePathThroughExistingAncestor(
+          path.resolve(target.dirPath),
+        );
+        const matchDirs = [canonicalTarget];
+        if (target.projectPaths) {
+          for (const pPath of target.projectPaths) {
+            const parentCanon = await resolvePathThroughExistingAncestor(path.dirname(pPath));
+            matchDirs.push(path.join(parentCanon, path.basename(pPath)));
+          }
+        }
+        const isTouched = changedAbsPaths.some((changedPath) =>
+          matchDirs.some((dir) => pathsEqual(changedPath, dir) || isPathInside(changedPath, dir)),
+        );
+        if (isTouched) {
+          kept.push(target);
+        }
+      }
+      filteredTargets = kept;
+    } catch (err) {
+      console.error(pc.red(err instanceof Error ? err.message : String(err)));
+      process.exitCode = 1;
+      return;
+    }
+  }
+
   const results: SkillAuditResult[] = [];
   const tamperedSkills: Array<{
     skill: string;
     expectedHash: string;
     actualHash: string;
   }> = [];
-  for (const target of targets) {
+  for (const target of filteredTargets) {
     let allowIgnore = target.allowIgnore;
     let tamperInfo: { expectedHash: string; actualHash: string } | null = null;
     if (target.isLibrary && !target.isReadOnly && Object.hasOwn(index.skills, target.name)) {
@@ -607,7 +812,7 @@ export async function runAuditCommand(
         }
       }
     }
-    const raw = await auditSkillDir(target.dirPath, target.name);
+    const raw = await auditSkillDir(target.dirPath, target.name, { policy: auditPolicy });
     if (tamperInfo) {
       raw.findings.push({
         severity: "warn",
@@ -703,6 +908,8 @@ export async function runAuditCommand(
     return;
   }
 
+  const aggregatedDomains = aggregateAuditDomains(results, auditPolicy);
+
   if (outputFormat === "json") {
     console.log(
       JSON.stringify(
@@ -711,6 +918,10 @@ export async function runAuditCommand(
           strict: isStrict,
           allowlistApplied: useAllowlist,
           scope,
+          ...(resolvedSinceInfo
+            ? { since: resolvedSinceInfo.ref, sinceCommit: resolvedSinceInfo.commitSha }
+            : {}),
+          ...(auditPolicy ? { policyFile: auditPolicy.filePath } : {}),
           skillsScanned: results.length,
           filesScanned: totalFiles,
           missing,
@@ -719,6 +930,7 @@ export async function runAuditCommand(
           infoCount: totalInfo,
           ignoredCount: totalIgnored,
           tamperedSkills,
+          ...(options.domains ? { domains: aggregatedDomains } : {}),
           findings: results.flatMap((r) => r.findings),
           ignored: results.flatMap((r) => r.ignoredFindings),
         },
@@ -734,11 +946,20 @@ export async function runAuditCommand(
     scope === "project" && resolvedProjectDir
       ? path.basename(resolvedProjectDir)
       : scope === "all"
-        ? `${targets.length} library + unmanaged global skill(s)`
+        ? `${filteredTargets.length} library + unmanaged global skill(s)`
         : scope === "selected"
-          ? `${targets.length} selected`
-          : `${targets.length} library skill(s)`;
-  console.log(sectionHeader("skillctl audit", `${scopeLabel} · ${totalFiles} file(s)`));
+          ? `${filteredTargets.length} selected`
+          : `${filteredTargets.length} library skill(s)`;
+  const sinceSuffix = resolvedSinceInfo
+    ? ` · since ${sanitizeTerminalText(resolvedSinceInfo.ref)}`
+    : "";
+  const policySuffix = auditPolicy ? ` · policy ${path.basename(auditPolicy.filePath)}` : "";
+  console.log(
+    sectionHeader(
+      "skillctl audit",
+      `${scopeLabel}${sinceSuffix}${policySuffix} · ${totalFiles} file(s)`,
+    ),
+  );
 
   for (const t of tamperedSkills) {
     console.log(
@@ -788,6 +1009,21 @@ export async function runAuditCommand(
         const loc = f.line ? `${f.file}:${f.line}` : f.file;
         console.log(
           `    ${badge("IGNORED", "dim")} ${pc.dim(`[${f.code}] ${sanitizeTerminalText(loc)} — ${sanitizeTerminalText(f.message)}`)}`,
+        );
+      }
+    }
+  }
+
+  if (options.domains) {
+    console.log("");
+    if (aggregatedDomains.length === 0) {
+      console.log(`  ${pc.dim("External domains: none detected.")}`);
+    } else {
+      console.log(`  ${pc.bold(`External domains (${aggregatedDomains.length})`)}`);
+      for (const dom of aggregatedDomains) {
+        const blockedTag = dom.blocked ? ` ${badge("BLOCKED", "red")}` : "";
+        console.log(
+          `    ${pc.cyan(sanitizeTerminalText(dom.domain))}${blockedTag} ${pc.dim(`(${dom.skills.length} skill(s): ${dom.skills.map(sanitizeTerminalText).join(", ")})`)}`,
         );
       }
     }

@@ -791,6 +791,15 @@ export function createProgram(): Command {
     )
     .option("--strict", "Exit with code 1 on warnings as well as critical findings")
     .option("--ci", "Alias for --strict (recommended for CI pipelines)")
+    .option(
+      "--since <git-ref>",
+      "Audit only skills added or modified since <git-ref> (e.g. origin/main, HEAD~1)",
+    )
+    .option("--domains", "List every external hostname referenced across audited skills")
+    .option(
+      "--policy <path>",
+      "Path to an additive organization audit policy file (.skillctl-audit.yaml)",
+    )
     .option("--dir <path>", "Target project directory (with --project)")
     .option(
       "--format <text|json|sarif|github>",
@@ -813,6 +822,22 @@ export function createProgram(): Command {
     .option(
       "--agent <claude|codex|gemini|opencode>",
       "Run eval task cases live using your local authenticated agent CLI",
+    )
+    .option(
+      "--judge-agent <claude|codex|gemini|opencode>",
+      "Grade expect_rubric assertions using an LLM-as-a-Judge agent CLI",
+    )
+    .option(
+      "--allow-commands",
+      "Opt in to executing expect_command verification commands inside isolated eval workspaces",
+    )
+    .option(
+      "--compare <baseline|snapshot:id>",
+      "Compare current skill against no-skill baseline or a rollback snapshot (e.g. baseline, snapshot:latest)",
+    )
+    .option(
+      "--live-triggers",
+      "Evaluate real agent trigger activation against should_trigger / should_not_trigger prompts (requires --agent)",
     )
     .option(
       "--timeout <seconds>",
@@ -854,6 +879,28 @@ export function createProgram(): Command {
         });
       },
     );
+
+  program
+    .command("report")
+    .description(
+      "Generate a self-contained offline HTML dashboard (token budget, security audit, domains, collisions, and evals)",
+    )
+    .option("--html", "Generate static offline HTML report (default)")
+    .option("-o, --out <path>", "Output HTML file path (default: skillctl-report.html)")
+    .option("--open", "Open the generated HTML report in your default browser")
+    .option(
+      "-p, --project",
+      "Report on skills active in the current project instead of full library",
+    )
+    .option("--dir <path>", "Target project directory (with --project)")
+    .option(
+      "--policy <path>",
+      "Path to an additive organization audit policy file (.skillctl-audit.yaml)",
+    )
+    .option("--no-allowlist", "Bypass auditIgnore suppressions in index.yaml")
+    .option("--no-private", "Exclude private skills from the generated report")
+    .option("--json", "Output structured report data as JSON instead of HTML")
+    .action(lazy(() => import("./commands/report.js").then((m) => m.runReportCommand)));
 
   program
     .command("doctor [skills...]")

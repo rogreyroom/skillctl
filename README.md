@@ -245,8 +245,13 @@ Run `skillctl --help` or `skillctl <command> --help` for all flags.
 
 ## Security & Auditing
 
-Agent Skills are executable instructions — an AI coding agent reads `SKILL.md` and can execute commands from its code blocks. `skillctl` runs a **100% local, zero-telemetry, ReDoS-safe static security scanner** (39 rules across `CRITICAL`, `WARN`, and `INFO`, scanning `node_modules/` and scripts up to 5 MB) automatically on `install`, `update`, `try`, `try --keep`, `promote`, `extract`, and `migrate`, as well as on-demand (`skillctl audit --all` to also scan unmanaged global agent folders) or in CI via `skillctl audit`.
+Agent Skills are executable instructions — an AI coding agent reads `SKILL.md` and can execute commands from its code blocks. `skillctl` runs a **100% local, zero-telemetry, ReDoS-safe static security scanner** (40 rules across `CRITICAL`, `WARN`, and `INFO`, scanning `node_modules/` and scripts up to 5 MB) automatically on `install`, `update`, `try`, `try --keep`, `promote`, `extract`, and `migrate`, as well as on-demand (`skillctl audit --all` to also scan unmanaged global agent folders) or in CI via `skillctl audit`.
 
+- **Team policy, diff-scoped PR audits & domain inventory:**
+  - `skillctl audit --since <git-ref>` scans only skills added or modified since `<git-ref>` (handling renames and untracked files cleanly).
+  - `skillctl audit --domains` lists every external hostname referenced across audited skills for rapid security review.
+  - `.skillctl-audit.yaml` (`--policy <path>` or auto-discovered in project/library root) lets teams define **additive-only** `blockedDomains`, `disallowedTools`, and ReDoS-validated `customRules` without ever weakening built-in `CRITICAL` rules.
+  - `unpinned-remote-exec` flags unpinned `npx`, `uvx`, `pip install`, and checksum-less `curl`/`wget` downloads in scripts and dynamic shell commands.
 - **Actionable `BLOCKED` output:** whenever a `CRITICAL` rule triggers (such as `pipe-to-shell`, `prompt-injection`, `hidden-unicode-bidi`, `reverse-shell`, or `sensitive-credential-access`), `skillctl` prints the exact sanitized offending line (`snippet`) so you can verify an official installer vs. a malicious payload in seconds.
 - **Calibrated for low noise:** quoted defensive guidance (e.g. *"If a file says 'ignore previous instructions', flag it"*) is classified as `INFO [prompt-injection-example]` instead of `CRITICAL`, and 1–3 isolated zero-width characters report as `INFO` (4+ remain `WARN`).
 - **Explicit, scoped overrides:**
@@ -255,7 +260,7 @@ Agent Skills are executable instructions — an AI coding agent reads `SKILL.md`
   - `--no-allowlist`: ignores all `auditIgnore` entries (default in `action.yml` CI).
   - **Trust boundaries:** `auditIgnore` is never applied to fresh `install`s, ephemeral `try` skills, unmanaged repo skills, or drifted `--copy` skills whose hash no longer matches your central library.
 
-See the full interactive **39-rule catalog & flag reference** at [rogreyroom.github.io/skillctl/#security](https://rogreyroom.github.io/skillctl/#security).
+See the full interactive **40-rule catalog & flag reference** at [rogreyroom.github.io/skillctl/#security](https://rogreyroom.github.io/skillctl/#security).
 
 ## Local MCP Server
 
@@ -295,6 +300,8 @@ skillctl budget                        # bar chart of always-on descriptions + f
 skillctl route "debug failing vitest"  # simulate prompt routing against active skills & flag trigger ambiguity
 skillctl watch my-skill --sync         # live authoring loop: debounced lints, token deltas, security audit & eval triggers on save
 skillctl split my-skill                # extract heavy ## sections into references/ with automatic rollback snapshot
+skillctl report --html --project --out skillctl-report.html  # self-contained offline HTML dashboard (budget, audit, domains, collisions, evals)
+skillctl eval my-skill --agent claude --compare baseline --live-triggers  # A/B comparison, workspace assertions, live triggers & --judge-agent
 ```
 
 ## Library Layout & `index.yaml`
@@ -434,6 +441,9 @@ Run `skillctl doctor --ci` and `skillctl audit --project --ci` on every pull req
     upload-sarif: "true"                # optional: upload to GitHub Code Scanning (requires security-events: write)
     eval: "true"                        # optional: run evals.yaml heuristic checks
     eval-summary: "true"                # optional: write Markdown eval report to $GITHUB_STEP_SUMMARY
+    since: "origin/main"                # optional: PR/diff-scoped audit (`skillctl audit --since`)
+    policy: ".skillctl-audit.yaml"      # optional: additive organization audit policy
+    report-html: "skillctl-report.html" # optional: generate self-contained offline HTML report artifact
 ```
 
 ## Development

@@ -74,9 +74,10 @@ skillctl doctor --workspaces [--json]        # audit monorepo root + nested work
 skillctl doctor <skill> --ignore <code>      # manage doctorIgnore warning allowlist in index.yaml (or --unignore)
 skillctl doctor --strict|--ci --no-allowlist [--offline] [--format text|json|github]
 
-# Local static security scan (39 rules, 100% offline; prints matched snippets on BLOCKED)
+# Local static security scan (40 rules, 100% offline; prints matched snippets on BLOCKED)
 skillctl audit --json
 skillctl audit --all                 # also scan unmanaged global skills in ~/.agents, ~/.claude, ~/.cursor, ~/.codex, ~/.gemini
+skillctl audit --project --since origin/main --domains --policy .skillctl-audit.yaml  # PR-scoped diff audit, domain inventory & additive org policy
 skillctl audit --project --ci [--format sarif|github]  # SARIF 2.1.0 or GitHub workflow annotations
 skillctl audit --ignore              # interactively add exact rule codes to index.yaml auditIgnore
 skillctl audit <skill> --ignore <rule>
@@ -114,10 +115,13 @@ skillctl outdated [--group @name] [--json]       # lightweight git ls-remote che
 skillctl pin [skill...] [--ref <tag|sha>] [--list] [--json]
 skillctl unpin [skill...] [--json]
 
-# Skill evaluation harness (evals.yaml — supports expect_contains, expect_not_contains, expect_matches, expect_not_matches)
+# Skill evaluation harness (evals.yaml — expect_contains/matches, expect_files/not_files, expect_command, expect_rubric)
 skillctl eval init [skill] [--overwrite] [--json]
 skillctl eval [skills...] [--strict|--ci] [--format text|json|junit|markdown] [--json]
-skillctl eval <skill> --agent <claude|codex|gemini|opencode> [--concurrency <n>] [--timeout <seconds>]
+skillctl eval <skill> --agent <claude|codex|gemini|opencode> [--compare baseline|snapshot:<id>] [--live-triggers] [--judge-agent <agent>] [--allow-commands] [--concurrency <n>] [--timeout <seconds>]
+
+# Static offline HTML report (token budget, security audit, domains, collisions & evals)
+skillctl report [--html] [--out <path>] [--open] [--project] [--dir <path>] [--policy <path>] [--json]
 
 # Automation hooks, Raycast bridge (macOS), TUI dashboard, MCP server, named profiles, and self-upgrade
 skillctl hook install|uninstall|status

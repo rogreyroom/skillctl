@@ -2,8 +2,10 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import * as p from "@clack/prompts";
 import pc from "picocolors";
+import { listSkillBackups } from "../backups.js";
 import { loadConfig, loadMergedProjectManifest } from "../config.js";
 import {
+  buildEvalComparison,
   buildStarterEvalsYaml,
   EVAL_AGENTS,
   evaluateTriggersHeuristic,
@@ -14,8 +16,11 @@ import {
   loadSkillEvals,
   MAX_EVAL_CONCURRENCY,
   runLiveEvalCases,
+  runLiveTriggerChecks,
   type EvalAgent,
   type EvalAgentRunner,
+  type EvalComparisonReport,
+  type LiveTriggerCheck,
   type SkillEvalReport,
 } from "../evals.js";
 import { discoverProjectUnmanagedSkills, inspectSkillDir, listLibrarySkills } from "../library.js";
@@ -36,6 +41,10 @@ export interface EvalCommandOptions {
   project?: boolean;
   dir?: string;
   agent?: string;
+  judgeAgent?: string;
+  allowCommands?: boolean;
+  compare?: string;
+  liveTriggers?: boolean;
   timeout?: number;
   concurrency?: number;
   format?: EvalOutputFormat | (string & {});
@@ -43,6 +52,7 @@ export interface EvalCommandOptions {
   ci?: boolean;
   json?: boolean;
   agentRunner?: EvalAgentRunner;
+  judgeRunner?: EvalAgentRunner;
 }
 
 export async function runEvalInitCommand(
@@ -137,6 +147,69 @@ export async function runEvalCommand(
     agent = norm;
   }
 
+  let judgeAgent: EvalAgent | undefined;
+  if (options.judgeAgent) {
+    const normJudge = options.judgeAgent.trim().toLowerCase();
+    if (!isValidEvalAgent(normJudge)) {
+      console.error(
+        pc.red(
+          `Unsupported --judge-agent "${sanitizeTerminalText(options.judgeAgent)}". Supported agents: ${EVAL_AGENTS.join(", ")}.`,
+        ),
+      );
+      process.exitCode = 1;
+      return;
+    }
+    if (!agent) {
+      console.error(
+        pc.red("--judge-agent requires --agent <claude|codex|gemini|opencode> to run live cases."),
+      );
+      process.exitCode = 1;
+      return;
+    }
+    judgeAgent = normJudge;
+  }
+
+  let compareSpec: { mode: "baseline" } | { mode: "snapshot"; snapshotId: string } | undefined;
+  if (options.compare !== undefined) {
+    const rawCompare = options.compare.trim();
+    if (!agent) {
+      console.error(
+        pc.red("--compare requires --agent <claude|codex|gemini|opencode> to run live cases."),
+      );
+      process.exitCode = 1;
+      return;
+    }
+    if (rawCompare.toLowerCase() === "baseline") {
+      compareSpec = { mode: "baseline" };
+    } else if (rawCompare.toLowerCase().startsWith("snapshot:")) {
+      const snapshotId = rawCompare.slice("snapshot:".length).trim();
+      if (!snapshotId || (snapshotId !== "latest" && !isSafeSkillSegment(snapshotId))) {
+        console.error(
+          pc.red(
+            `Invalid --compare snapshot specifier "${sanitizeTerminalText(rawCompare)}". Expected "baseline", "snapshot:latest", or "snapshot:<id>".`,
+          ),
+        );
+        process.exitCode = 1;
+        return;
+      }
+      compareSpec = { mode: "snapshot", snapshotId };
+    } else {
+      console.error(
+        pc.red(
+          `Invalid --compare value "${sanitizeTerminalText(rawCompare)}". Expected "baseline" or "snapshot:<id>".`,
+        ),
+      );
+      process.exitCode = 1;
+      return;
+    }
+  }
+
+  if (options.liveTriggers && !agent) {
+    console.error(pc.red("--live-triggers requires --agent <claude|codex|gemini|opencode>."));
+    process.exitCode = 1;
+    return;
+  }
+
   let outputFormat: EvalOutputFormat = options.json ? "json" : "text";
   if (options.format !== undefined) {
     const normFmt = String(options.format).trim().toLowerCase();
@@ -192,6 +265,7 @@ export async function runEvalCommand(
   const isStrict = Boolean(options.strict || options.ci);
 
   const config = await loadConfig();
+  const allowCommands = Boolean(options.allowCommands || config.eval?.allowCommands);
   const privateLibraryPath = getPrivateLibraryPath(config);
   const librarySkills = await listLibrarySkills(
     config.libraryPath,
@@ -322,6 +396,16 @@ export async function runEvalCommand(
     }
 
     const triggerChecks = loaded.evals ? evaluateTriggersHeuristic(skill, loaded.evals) : [];
+    const liveTriggerChecks: LiveTriggerCheck[] | undefined =
+      loaded.evals && loaded.errors.length === 0 && agent && options.liveTriggers
+        ? await runLiveTriggerChecks(skill, loaded.evals, {
+            agent,
+            timeoutMs,
+            concurrency,
+            agentRunner: options.agentRunner,
+          })
+        : undefined;
+
     const caseResults =
       loaded.evals && loaded.errors.length === 0 && agent
         ? await runLiveEvalCases(skill, loaded.evals, {
@@ -329,20 +413,92 @@ export async function runEvalCommand(
             timeoutMs,
             concurrency,
             agentRunner: options.agentRunner,
+            allowCommands,
+            judgeAgent,
+            judgeRunner: options.judgeRunner,
           })
         : [];
 
+    let comparison: EvalComparisonReport | undefined;
+    const compareErrors: string[] = [];
+    if (loaded.evals && loaded.errors.length === 0 && agent && compareSpec) {
+      if (loaded.evals.cases.length === 0) {
+        compareErrors.push(
+          `Cannot run --compare on "${skill.name}": evals.yaml defines no task cases.`,
+        );
+      } else if (compareSpec.mode === "baseline") {
+        const baselineResults = await runLiveEvalCases(skill, loaded.evals, {
+          agent,
+          timeoutMs,
+          concurrency,
+          agentRunner: options.agentRunner,
+          allowCommands,
+          judgeAgent,
+          judgeRunner: options.judgeRunner,
+          emptyWorkspace: true,
+        });
+        comparison = buildEvalComparison({
+          mode: "baseline",
+          targetLabel: "no-skill baseline",
+          currentCases: caseResults,
+          baselineCases: baselineResults,
+        });
+      } else {
+        const backups = await listSkillBackups(skill.name);
+        const snap =
+          compareSpec.snapshotId === "latest"
+            ? backups[0]
+            : backups.find((b) => b.id === compareSpec.snapshotId);
+        if (!snap) {
+          compareErrors.push(
+            `Snapshot "${compareSpec.snapshotId}" not found for skill "${skill.name}". Run \`skillctl rollback ${skill.name} --list\` to view available snapshots.`,
+          );
+        } else {
+          try {
+            const snapshotResults = await runLiveEvalCases(skill, loaded.evals, {
+              agent,
+              timeoutMs,
+              concurrency,
+              agentRunner: options.agentRunner,
+              allowCommands,
+              judgeAgent,
+              judgeRunner: options.judgeRunner,
+              skillDirOverride: snap.skillDir,
+            });
+            comparison = buildEvalComparison({
+              mode: "snapshot",
+              targetLabel: `snapshot:${snap.id}`,
+              currentCases: caseResults,
+              baselineCases: snapshotResults,
+            });
+          } catch (err) {
+            compareErrors.push(
+              `Failed to evaluate snapshot "${snap.id}": ${err instanceof Error ? err.message : String(err)}`,
+            );
+          }
+        }
+      }
+    }
+
     const triggerFails = triggerChecks.filter((t) => !t.passed).length;
+    const liveTriggerFails = (liveTriggerChecks ?? []).filter((t) => !t.passed).length;
     const caseFails = caseResults.filter((c) => !c.passed).length;
     const passed =
-      loaded.errors.length === 0 && caseFails === 0 && (!isStrict || triggerFails === 0);
+      loaded.errors.length === 0 &&
+      compareErrors.length === 0 &&
+      caseFails === 0 &&
+      liveTriggerFails === 0 &&
+      (!isStrict || triggerFails === 0);
 
     results.push({
       skill: skill.name,
       filePath: loaded.filePath,
       schemaErrors: loaded.errors,
+      ...(compareErrors.length > 0 ? { compareErrors } : {}),
       triggerChecks,
+      ...(liveTriggerChecks ? { liveTriggerChecks } : {}),
       caseResults,
+      ...(comparison ? { comparison } : {}),
       passed,
     });
   }
@@ -407,6 +563,9 @@ export async function runEvalCommand(
     for (const err of r.schemaErrors) {
       console.log(`    ${icons.err} ${pc.red(sanitizeTerminalText(err))}`);
     }
+    for (const err of r.compareErrors ?? []) {
+      console.log(`    ${icons.err} ${pc.red(sanitizeTerminalText(err))}`);
+    }
     if (r.triggerChecks.length > 0) {
       const trigPassed = r.triggerChecks.filter((t) => t.passed).length;
       console.log(
@@ -423,11 +582,51 @@ export async function runEvalCommand(
         );
       }
     }
+    if (r.liveTriggerChecks && r.liveTriggerChecks.length > 0) {
+      const livePassed = r.liveTriggerChecks.filter((t) => t.passed).length;
+      console.log(
+        `    ${pc.dim(`Live triggers (${agent}): ${livePassed}/${r.liveTriggerChecks.length} passed`)}`,
+      );
+      for (const lt of r.liveTriggerChecks) {
+        if (lt.passed) continue;
+        const msg =
+          lt.error ??
+          `Expected ${lt.expected}, agent returned triggered=${String(lt.triggered)}${lt.reason ? ` (${lt.reason})` : ""}`;
+        console.log(
+          `      ${icons.err} ${pc.red(sanitizeTerminalText(msg))}: ${pc.dim(`"${sanitizeTerminalText(lt.prompt)}"`)}`,
+        );
+      }
+    }
     for (const c of r.caseResults) {
       const cIcon = c.passed ? icons.ok : icons.err;
       console.log(`    ${cIcon} case ${pc.bold(sanitizeTerminalText(c.name))}`);
+      if (c.rubricEvaluation) {
+        const rTag = c.rubricEvaluation.skipped
+          ? pc.dim("rubric skipped")
+          : c.rubricEvaluation.passed
+            ? pc.green("rubric pass")
+            : pc.red("rubric fail");
+        console.log(`      ${rTag}: ${pc.dim(sanitizeTerminalText(c.rubricEvaluation.rationale))}`);
+      }
       for (const fail of c.failures) {
         console.log(`      ${pc.red("•")} ${sanitizeTerminalText(fail)}`);
+      }
+    }
+    if (r.comparison) {
+      const cmp = r.comparison;
+      console.log(
+        `    ${pc.bold("Compare")} vs ${pc.cyan(sanitizeTerminalText(cmp.targetLabel))}: ${cmp.currentPassed}/${cmp.totalCases} vs ${cmp.baselinePassed}/${cmp.totalCases} ${pc.green(`+${cmp.improved} improved`)} · ${cmp.regressed > 0 ? pc.red(`-${cmp.regressed} regressed`) : pc.dim("0 regressed")}`,
+      );
+      for (const item of cmp.cases) {
+        const deltaColor =
+          item.status === "improved"
+            ? pc.green("+improved")
+            : item.status === "regressed"
+              ? pc.red("-regressed")
+              : pc.dim(item.status);
+        console.log(
+          `      ${pc.dim("•")} ${sanitizeTerminalText(item.name)}: ${item.currentPassed ? "PASS" : "FAIL"} vs ${item.baselinePassed ? "PASS" : "FAIL"} (${deltaColor})`,
+        );
       }
     }
   }

@@ -10,6 +10,10 @@ export interface AuditPolicyConfig {
   blockOnWarn?: boolean;
 }
 
+export interface EvalConfig {
+  allowCommands?: boolean;
+}
+
 export interface ProfileConfig {
   libraryPath: string;
   privateLibraryPath?: string;
@@ -34,6 +38,7 @@ export interface AppConfig {
   extraTargets?: ExtraTargetsConfig;
   trustedOwners?: string[];
   audit?: AuditPolicyConfig;
+  eval?: EvalConfig;
   raycast: {
     activeProject?: string;
     pinned: string[];
