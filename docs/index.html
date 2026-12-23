@@ -1555,6 +1555,80 @@
       background: var(--surface-2);
       color: var(--ink-2);
     }
+
+    /* Local MCP section */
+    .mcp-controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin: 12px 0 10px;
+    }
+    .mcp-flags {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .mcp-cmd-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 8px 10px;
+      border: 1px solid var(--line);
+      background: var(--surface-2);
+      margin-bottom: 10px;
+      font-family: var(--mono);
+      font-size: 12px;
+      color: var(--ink);
+      overflow-x: auto;
+    }
+    .mcp-cmd-bar code {
+      background: none;
+      padding: 0;
+      color: inherit;
+      white-space: nowrap;
+    }
+    .mcp-snippet-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 6px;
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--ink-3);
+    }
+    .mcp-tool-list {
+      display: grid;
+      gap: 6px;
+      margin: 12px 0 14px;
+    }
+    .mcp-tool-row {
+      display: grid;
+      grid-template-columns: 160px 1fr;
+      gap: 10px;
+      align-items: baseline;
+      padding: 7px 10px;
+      border: 1px solid var(--line);
+      background: var(--surface-2);
+      font-size: 12.5px;
+    }
+    .mcp-tool-row code {
+      font-family: var(--mono);
+      font-size: 11.5px;
+      color: var(--accent);
+      background: none;
+      padding: 0;
+    }
+    .mcp-tool-row span {
+      color: var(--ink-2);
+      line-height: 1.45;
+    }
+    @media (max-width: 640px) {
+      .mcp-tool-row { grid-template-columns: 1fr; gap: 3px; }
+    }
     .sec-flag-list {
       display: grid;
       gap: 10px;
@@ -2000,6 +2074,7 @@
         <a href="#config">Config</a>
         <a href="#commands">Commands</a>
         <a href="#security">Security</a>
+        <a href="#mcp">MCP</a>
         <a href="#platforms">Environments</a>
         <a href="#downloads">Downloads</a>
         <span class="status-pill">CLI <b>v0.21.0</b> · MIT</span>
@@ -2483,11 +2558,124 @@
         </div>
       </section>
 
-      <!-- 06 // Cross-Platform Environments -->
+      <!-- 06 // Local MCP Server -->
+      <section id="mcp" class="section">
+        <div class="section-head">
+          <h2>Local MCP server</h2>
+          <span class="section-kicker">06 // Read-only stdio · JSON-RPC 2.0</span>
+        </div>
+        <p class="section-lede">
+          Serve your skill library directly to <strong>Claude Code</strong>, <strong>Cursor</strong>,
+          <strong>Codex</strong>, <strong>Windsurf</strong>, and <strong>Gemini CLI</strong> over local
+          stdio with progressive disclosure — list metadata first, then read full <code>SKILL.md</code>
+          and <code>references/</code> only when needed. Zero extra dependencies, strictly read-only.
+        </p>
+
+        <div class="dl-stats sec-stats" aria-label="Local MCP server properties">
+          <div class="dl-stat">
+            <div class="dl-stat-label">Transport</div>
+            <div class="dl-stat-val">Stdio</div>
+            <div class="dl-stat-sub">JSON-RPC 2.0 · ZERO DEPS</div>
+          </div>
+          <div class="dl-stat">
+            <div class="dl-stat-label">Exposed tools</div>
+            <div class="dl-stat-val">7 Read-Only</div>
+            <div class="dl-stat-sub">LIST · SEARCH · READ · ROUTE · AUDIT</div>
+          </div>
+          <div class="dl-stat">
+            <div class="dl-stat-label">Resources</div>
+            <div class="dl-stat-val">skill://</div>
+            <div class="dl-stat-sub">SKILL://&lt;NAME&gt;/SKILL.MD</div>
+          </div>
+          <div class="dl-stat">
+            <div class="dl-stat-label">Isolation</div>
+            <div class="dl-stat-val">Scoped</div>
+            <div class="dl-stat-sub">--DIR · --OFFLINE · --NO-PRIVATE</div>
+          </div>
+        </div>
+
+        <div class="sec-split">
+          <div class="sec-pane">
+            <h3>Client configuration generator</h3>
+            <p>
+              Pick your MCP client and optional isolation flags, or run
+              <code>skillctl mcp config</code> directly from your terminal:
+            </p>
+            <div class="mcp-controls">
+              <div class="cmd-cats" id="mcp-client-tabs" role="tablist" aria-label="MCP client">
+                <button class="cmd-cat" type="button" role="tab" data-client="claude" data-active aria-selected="true">Claude Code</button>
+                <button class="cmd-cat" type="button" role="tab" data-client="cursor" aria-selected="false">Cursor</button>
+                <button class="cmd-cat" type="button" role="tab" data-client="codex" aria-selected="false">Codex</button>
+                <button class="cmd-cat" type="button" role="tab" data-client="windsurf" aria-selected="false">Windsurf</button>
+                <button class="cmd-cat" type="button" role="tab" data-client="gemini" aria-selected="false">Gemini CLI</button>
+              </div>
+              <div class="mcp-flags" role="group" aria-label="MCP server flags">
+                <button class="chip-toggle" type="button" id="mcp-flag-offline" aria-pressed="false"><span class="chip-dot"></span>--offline</button>
+                <button class="chip-toggle" type="button" id="mcp-flag-noprivate" aria-pressed="false"><span class="chip-dot"></span>--no-private</button>
+              </div>
+            </div>
+            <div class="mcp-cmd-bar">
+              <code id="mcp-cli-cmd">skillctl mcp config --client claude</code>
+              <button class="copy-sm" type="button" id="mcp-cli-copy" data-copy="skillctl mcp config --client claude">Copy</button>
+            </div>
+            <div class="mcp-snippet-head">
+              <span id="mcp-target-hint">~/.claude.json (or .mcp.json)</span>
+              <button class="copy-sm" type="button" id="mcp-snippet-copy" data-copy="">Copy config</button>
+            </div>
+            <div class="sec-console" id="mcp-snippet-code" aria-label="Generated MCP client configuration"></div>
+          </div>
+
+          <div class="sec-pane">
+            <h3>7 read-only tools &amp; progressive disclosure</h3>
+            <p>
+              The MCP server never mutates files, installs packages, or runs shell commands. Every
+              read is path-contained and respects <code>--no-private</code> and <code>--offline</code>:
+            </p>
+            <div class="mcp-tool-list">
+              <div class="mcp-tool-row">
+                <code>list_skills</code>
+                <span>Lightweight metadata catalog (name, description, tags, source, token cost) — no bodies loaded.</span>
+              </div>
+              <div class="mcp-tool-row">
+                <code>search_skills</code>
+                <span>Filter library + read-only <code>extraLibraries</code> overlays by keyword, <code>@group</code>, or <code>#tag</code>.</span>
+              </div>
+              <div class="mcp-tool-row">
+                <code>read_skill</code>
+                <span>Fetch full <code>SKILL.md</code> on demand (plus optional <code>references/</code> files) with safe path checks.</span>
+              </div>
+              <div class="mcp-tool-row">
+                <code>get_project_status</code>
+                <span>Inspect active global, project, and monorepo workspace skills plus context token budgets.</span>
+              </div>
+              <div class="mcp-tool-row">
+                <code>suggest_skills</code>
+                <span>Detect uncovered stack deps, bloated <code>CLAUDE.md</code>/<code>AGENTS.md</code> sections, and missing rules.</span>
+              </div>
+              <div class="mcp-tool-row">
+                <code>route_prompt</code>
+                <span>Simulate which skills match a user prompt and surface trigger collisions before execution.</span>
+              </div>
+              <div class="mcp-tool-row">
+                <code>audit_skill</code>
+                <span>Run the 39-rule static security scanner on any library or project skill and return structured findings.</span>
+              </div>
+            </div>
+            <div class="sec-gates" aria-label="MCP resource and isolation highlights">
+              <span class="sec-gate-pill">skill://&lt;name&gt;/SKILL.md</span>
+              <span class="sec-gate-pill">--dir &lt;project&gt;</span>
+              <span class="sec-gate-pill">--offline</span>
+              <span class="sec-gate-pill">--no-private</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 07 // Cross-Platform Environments -->
       <section id="platforms" class="section">
         <div class="section-head">
           <h2>Cross-platform environments</h2>
-          <span class="section-kicker">06 // Node 20+</span>
+          <span class="section-kicker">07 // Node 20+</span>
         </div>
         <p class="section-lede">
           POSIX symlinks on macOS, Linux, and WSL; NTFS directory junctions on native Windows
@@ -2585,11 +2773,11 @@
         </div>
       </section>
 
-      <!-- 07 // Live npm Download Telemetry -->
+      <!-- 08 // Live npm Download Telemetry -->
       <section id="downloads" class="section">
         <div class="section-head">
           <h2>npm download telemetry</h2>
-          <span class="section-kicker">07 // Live npm registry</span>
+          <span class="section-kicker">08 // Live npm registry</span>
         </div>
         <p class="section-lede">
           Queried directly from <code>api.npmjs.org</code> in your browser and cached per UTC day in session storage.
@@ -3294,69 +3482,68 @@ eval "$(skillctl raycast hook zsh)"`,
       {
         id: "author-hygiene",
         idx: "Recipe 06",
-        title: "Authoring & library hygiene",
-        tag: "suggest · new · stats · export",
+        title: "Authoring, budgets & live watch",
+        tag: "new · watch · route · budget · split",
         summary:
-          "Spot bloated CLAUDE.md/AGENTS.md sections worth extracting, scaffold spec-valid skills with scripts or references, prune unused skills, and export your library as a Claude Code / Cursor plugin.",
+          "Scaffold spec-valid skills, iterate with a live watch loop (lints, token deltas, security audit, and eval triggers on save), verify prompt routing, trim bloated bodies with split, and prune unused skills.",
         steps: [
           {
-            cmd: "skillctl suggest --apply-rules",
-            note: "Finds uncovered stack deps, MCP servers without recipe skills, bloated agent docs, and writes missing index.yaml rules."
+            cmd: "skillctl new release-ops --template workflow --with-scripts --tags ops,release",
+            note: "Scaffolds kebab-case SKILL.md with valid YAML frontmatter, tags in index.yaml, and an executable scripts/ directory."
           },
           {
-            cmd: "skillctl new release-ops --template workflow --with-scripts",
-            note: "Scaffolds kebab-case SKILL.md with valid YAML frontmatter and an executable scripts/ directory."
+            cmd: "skillctl watch release-ops --sync --dir .",
+            note: "Watches SKILL.md, references/, scripts/, and evals.yaml on save with live token deltas, audit checks, and scoped --copy sync."
           },
           {
-            cmd: "skillctl stats && skillctl unused",
-            note: "Surfaces unused skills across tracked repos and suggests promoting hot skills to global (or demoting noisy globals)."
+            cmd: 'skillctl route "cut a new npm release" && skillctl budget',
+            note: "Simulates prompt trigger routing to catch collisions and visualizes always-on vs. full-body token budgets."
           },
           {
-            cmd: "skillctl library export-plugin",
-            note: "Generates .claude-plugin/marketplace.json & plugin.json from your public library and @groups (excluding private skills)."
+            cmd: "skillctl split release-ops && skillctl stats",
+            note: "Moves heavy ## sections into references/ (with rollback snapshot) and surfaces unused or over-globalized skills."
           }
         ],
-        artifactTitle: "skillctl stats output",
-        artifactCopy: `skillctl stats`,
-        artifactHtml: `<span class="tok-accent">◆ skillctl stats</span> <span class="tok-muted">— 23 public skills across 9 tracked projects</span>
-  <span class="tok-key">Most used</span>    vitest (7 repos), drizzle-migration (5 repos)
-  <span class="tok-warn">Promote?</span>     vitest is linked in 78% of projects → <span class="tok-key">skillctl global add vitest</span>
-  <span class="tok-warn">Demote?</span>      laravel-api is global but has stack match rules
-  <span class="tok-muted">Unused (2)</span>   legacy-webpack, old-graphql-v1 → <span class="tok-key">skillctl unused</span>`
+        artifactTitle: "skillctl budget & route output",
+        artifactCopy: `skillctl budget`,
+        artifactHtml: `<span class="tok-accent">◆ skillctl budget</span> <span class="tok-muted">— active context (3 global + 4 project skills)</span>
+  <span class="tok-key">Always-on descriptions</span>  420 tokens  <span class="tok-ok">██████░░░░</span> <span class="tok-muted">(healthy)</span>
+  <span class="tok-key">Full bodies + refs</span>    6,840 tokens  <span class="tok-warn">████████░░</span>
+  <span class="tok-warn">Split candidate</span>       release-ops (610 lines) → <span class="tok-key">skillctl split release-ops</span>
+  <span class="tok-ok">Route check</span>           "cut a new npm release" → <span class="tok-key">release-ops</span> <span class="tok-muted">(top match, 0 collisions)</span>`
       },
       {
         id: "github-plugins",
         idx: "Recipe 07",
-        title: "Install & update from GitHub",
-        tag: "install --list · --plugin · update",
+        title: "Install, compare & rollback updates",
+        tag: "install · outdated · update -i · rollback",
         summary:
-          "Inspect remote GitHub repos or Claude/Cursor plugin collections before installing, group imported skills under @group, and review upstream file diffs through the security audit gate before updating.",
+          "Inspect remote GitHub repos or plugin bundles before installing, check upstream commits without full clones via outdated, review GitHub/GitLab compare links interactively with update -i, and restore any prior snapshot with rollback.",
         steps: [
           {
-            cmd: "skillctl install owner/repo --list",
-            note: "Lists every skill and plugin bundle in the repo (skipping deprecated/template folders) without writing anything."
-          },
-          {
             cmd: "skillctl install owner/repo --plugin backend --group backend",
-            note: "Installs the backend plugin collection, runs security audit, and registers @backend in index.yaml."
+            note: "Installs the backend plugin collection, runs provenance & security gates, and registers @backend in index.yaml."
           },
           {
-            cmd: "skillctl update --dry-run",
-            note: "Fetches upstream commits and previews file-level diffs (+added, ~modified, -removed) without touching your library."
+            cmd: "skillctl outdated --group @backend",
+            note: "Runs lightweight git ls-remote checks across tracked upstream skills without cloning full repositories."
           },
           {
-            cmd: "skillctl update && skillctl sync --all",
-            note: "Applies audited upstream updates, records new commit SHAs, and refreshes every tracked project."
+            cmd: "skillctl update -i",
+            note: "Interactive updater: shows GitHub/GitLab compare links, isolated diff & audit previews, and lets you update, pin, or skip each skill."
+          },
+          {
+            cmd: "skillctl rollback python-fastapi-service --list",
+            note: "Lists the last 5 automatic pre-mutation snapshots so you can restore a previous version in one command."
           }
         ],
-        artifactTitle: "skillctl update --dry-run output",
-        artifactCopy: `skillctl update --dry-run`,
-        artifactHtml: `<span class="tok-accent">◆ skillctl update --dry-run</span> <span class="tok-muted">— checking 6 upstream skills</span>
-  <span class="tok-ok">UPDATE</span>   <span class="tok-key">python-fastapi-service</span>  <span class="tok-muted">a94c1d2 → f3b80e9 · ~1 modified, +1 added</span>
-  <span class="tok-muted">UNCHANGED</span> <span class="tok-key">docker-best-practices</span>  <span class="tok-muted">hash matches upstream</span>
-  <span class="tok-ok">AUDIT</span>    <span class="tok-muted">0 critical · 0 warn across changed files</span>
-
-<span class="tok-muted">Dry run complete — run</span> <span class="tok-key">skillctl update</span> <span class="tok-muted">to apply 1 update.</span>`
+        artifactTitle: "skillctl outdated & update -i output",
+        artifactCopy: `skillctl outdated && skillctl update -i`,
+        artifactHtml: `<span class="tok-accent">◆ skillctl outdated</span> <span class="tok-muted">— checked 6 upstream skills via git ls-remote</span>
+  <span class="tok-warn">OUTDATED</span>  <span class="tok-key">python-fastapi-service</span>  <span class="tok-muted">a94c1d2 → f3b80e9</span>
+            <span class="tok-muted">Compare: https://github.com/owner/repo/compare/a94c1d2...f3b80e9</span>
+  <span class="tok-ok">CURRENT</span>   <span class="tok-key">docker-best-practices</span>   <span class="tok-muted">pinned @ v2.1.0</span>
+  <span class="tok-ok">BACKUP</span>    <span class="tok-muted">Pre-update snapshot saved → restore anytime via</span> <span class="tok-key">skillctl rollback</span>`
       },
       {
         id: "discover-tryout",
@@ -3480,6 +3667,71 @@ jobs:
   1. Checks <span class="tok-key">skillctl list --json</span> &amp; <span class="tok-key">suggest --json</span> for overlap
   2. Runs <span class="tok-key">skillctl new db-migration-debug --template workflow</span>
   3. Writes triggers, steps, gotchas &amp; verifies with <span class="tok-key">doctor</span> + <span class="tok-key">audit</span>`
+      },
+      {
+        id: "profiles-overlays",
+        idx: "Recipe 11",
+        title: "Work & personal profiles + overlays",
+        tag: "profile · extraLibraries · read-only",
+        summary:
+          "Layer a shared company or team skill repo over your personal dotfiles without merging git histories. Precedence is private-skills > primary library > read-only extraLibraries, and named profiles let you switch contexts cleanly.",
+        steps: [
+          {
+            cmd: "skillctl profile create work --library ~/dotfiles/agent-skills --extra-library ~/work/team-skills --use",
+            note: "Creates and activates a 'work' profile with ~/work/team-skills mounted as a strictly read-only overlay."
+          },
+          {
+            cmd: "skillctl list && skillctl status",
+            note: "Shows active profile, primary + overlay library counts, and badges skills coming from read-only overlays."
+          },
+          {
+            cmd: "skillctl add acme-deploy-runbook --link",
+            note: "Links an overlay skill into your project — mutating commands (edit, update, rename, rm) never write into overlays."
+          },
+          {
+            cmd: "skillctl profile use default --sync",
+            note: "Switches back to your personal profile and immediately re-syncs global agent targets."
+          }
+        ],
+        artifactTitle: "Profile precedence & overlay status",
+        artifactCopy: `skillctl profile list && skillctl status`,
+        artifactHtml: `<span class="tok-accent">◆ skillctl status</span> <span class="tok-muted">— profile:</span> <span class="tok-key">work</span>
+  <span class="tok-key">Precedence</span>   private-skills &gt; ~/dotfiles/agent-skills &gt; ~/work/team-skills <span class="tok-muted">(read-only)</span>
+  <span class="tok-ok">Libraries</span>    23 primary · 14 overlay · 2 private
+  <span class="tok-muted">Safety</span>       Overlay skills can be linked, copied, audited &amp; served via MCP — never mutated`
+      },
+      {
+        id: "monorepo-workspaces",
+        idx: "Recipe 12",
+        title: "Monorepo per-workspace skills",
+        tag: "--workspace · --workspaces · budgets",
+        summary:
+          "Manage isolated .skillctl.json / .skillctl.local.json manifests per monorepo app (pnpm-workspace.yaml or package.json#workspaces) so frontend and backend skills never cross-pollute sibling packages.",
+        steps: [
+          {
+            cmd: "skillctl init --workspace apps/web",
+            note: "Scans only apps/web dependencies and writes apps/web/.skillctl*.json without polluting apps/api."
+          },
+          {
+            cmd: "skillctl add nextjs-app-router --workspace apps/web --copy",
+            note: "Commits a team-shared copy scoped strictly inside apps/web/.agents/skills/."
+          },
+          {
+            cmd: "skillctl sync --workspaces && skillctl status --workspaces",
+            note: "Rebuilds links/copies across root and every nested workspace and prints per-workspace token budgets."
+          },
+          {
+            cmd: "skillctl doctor --workspaces --strict",
+            note: "Detects root ↔ workspace duplicate skills, drift, and combined context budget overages across the entire monorepo."
+          }
+        ],
+        artifactTitle: "skillctl status --workspaces output",
+        artifactCopy: `skillctl status --workspaces`,
+        artifactHtml: `<span class="tok-accent">◆ skillctl status --workspaces</span> <span class="tok-muted">— 2 nested workspaces detected</span>
+  <span class="tok-key">root</span>      2 skills <span class="tok-muted">(git-workflow, docker-best-practices)</span> · 140 desc tokens
+  <span class="tok-key">apps/web</span>  3 skills <span class="tok-muted">(nextjs-app-router, vitest, tailwind)</span>  · 210 desc tokens
+  <span class="tok-key">apps/api</span>  2 skills <span class="tok-muted">(python-fastapi-service, drizzle)</span>      · 165 desc tokens
+  <span class="tok-ok">doctor</span>    0 root ↔ workspace duplicates · all budgets within threshold`
       }
     ];
 
@@ -5463,6 +5715,95 @@ jobs:
           readoutEl.textContent = "LIVE API UNAVAILABLE";
           stageEl.innerHTML = `<div class="dl-status-msg">Could not reach <code>api.npmjs.org</code> from this browser.<br /><a href="${NPM_URL}" target="_blank" rel="noreferrer">View live download stats for ${PKG_NAME} on npmjs.com ↗</a></div>`;
         });
+    })();
+
+    // =========================================================================
+    // 06 // LOCAL MCP SERVER CONFIG GENERATOR
+    // =========================================================================
+    (() => {
+      const tabsEl = document.getElementById("mcp-client-tabs");
+      const offlineBtn = document.getElementById("mcp-flag-offline");
+      const noPrivateBtn = document.getElementById("mcp-flag-noprivate");
+      const cliCmdEl = document.getElementById("mcp-cli-cmd");
+      const cliCopyEl = document.getElementById("mcp-cli-copy");
+      const hintEl = document.getElementById("mcp-target-hint");
+      const snippetCopyEl = document.getElementById("mcp-snippet-copy");
+      const snippetCodeEl = document.getElementById("mcp-snippet-code");
+      if (!tabsEl || !snippetCodeEl) return;
+
+      const TARGET_HINTS = {
+        claude: "~/.claude.json (or .mcp.json)",
+        cursor: "~/.cursor/mcp.json (or .cursor/mcp.json)",
+        codex: "~/.codex/config.toml",
+        windsurf: "~/.codeium/windsurf/mcp_config.json",
+        gemini: "~/.gemini/settings.json"
+      };
+
+      let activeClient = "claude";
+      let flagOffline = false;
+      let flagNoPrivate = false;
+
+      function renderMcpConfig() {
+        const args = ["mcp"];
+        const cliParts = ["skillctl", "mcp", "config", "--client", activeClient];
+        if (flagOffline) {
+          args.push("--offline");
+          cliParts.push("--offline");
+        }
+        if (flagNoPrivate) {
+          args.push("--no-private");
+          cliParts.push("--no-private");
+        }
+        const cliCmd = cliParts.join(" ");
+        cliCmdEl.textContent = cliCmd;
+        cliCopyEl.setAttribute("data-copy", cliCmd);
+        hintEl.textContent = TARGET_HINTS[activeClient] || TARGET_HINTS.claude;
+
+        let raw = "";
+        if (activeClient === "codex") {
+          const escapedArgs = args.map((a) => JSON.stringify(a)).join(", ");
+          raw = `[mcp_servers.skillctl]\ncommand = "skillctl"\nargs = [${escapedArgs}]`;
+          snippetCodeEl.innerHTML = `<span class="tok-accent">[mcp_servers.skillctl]</span>\n<span class="tok-key">command</span> = <span class="tok-ok">"skillctl"</span>\n<span class="tok-key">args</span> = <span class="tok-ok">[${esc(escapedArgs)}]</span>`;
+        } else {
+          raw = JSON.stringify(
+            {
+              mcpServers: {
+                skillctl: {
+                  command: "skillctl",
+                  args
+                }
+              }
+            },
+            null,
+            2
+          );
+          const argsHtml = args.map((a) => `<span class="tok-ok">${esc(JSON.stringify(a))}</span>`).join(", ");
+          snippetCodeEl.innerHTML = `{\n  <span class="tok-key">"mcpServers"</span>: {\n    <span class="tok-key">"skillctl"</span>: {\n      <span class="tok-key">"command"</span>: <span class="tok-ok">"skillctl"</span>,\n      <span class="tok-key">"args"</span>: [${argsHtml}]\n    }\n  }\n}`;
+        }
+        snippetCopyEl.setAttribute("data-copy", raw);
+      }
+
+      initTablist(tabsEl, (tab) => {
+        activeClient = tab.dataset.client || "claude";
+        renderMcpConfig();
+      });
+
+      if (offlineBtn) {
+        offlineBtn.addEventListener("click", () => {
+          flagOffline = !flagOffline;
+          offlineBtn.setAttribute("aria-pressed", String(flagOffline));
+          renderMcpConfig();
+        });
+      }
+      if (noPrivateBtn) {
+        noPrivateBtn.addEventListener("click", () => {
+          flagNoPrivate = !flagNoPrivate;
+          noPrivateBtn.setAttribute("aria-pressed", String(flagNoPrivate));
+          renderMcpConfig();
+        });
+      }
+
+      renderMcpConfig();
     })();
   </script>
 </body>

@@ -175,6 +175,21 @@ You can mix personal and team-shared skills in the same repository:
 - `skillctl add <skill> --copy` adds a committed copy to `.skillctl.json`.
 - **Private / licensed skills** (e.g. `skillctl install @aiforui/install@latest --token=...` or `--private`): stored in sibling `~/dotfiles/private-skills/` (automatically added to `~/dotfiles/.gitignore`), never store your token, can never be `--copy`ed into repos or exported to plugins, and show a **`PRIVATE`** badge in `skillctl list`. To let teammates who have their own token opt in on a shared repo, run `skillctl add <skill> --private-ref` — `.skillctl.json` stores only a reference (no files, no token), auto-linking for teammates who installed it locally and skipping cleanly with an install hint for everyone else.
 
+### Monorepo Per-Workspace Manifests
+
+In a monorepo (`pnpm-workspace.yaml`, `package.json#workspaces`, or nested apps), keep each package's skills isolated so backend skills don't pollute frontend apps and vice versa:
+
+```bash
+# Detect and configure skills for a single workspace (writes apps/web/.skillctl*.json)
+skillctl init --workspace apps/web
+skillctl add nextjs-app-router --workspace apps/web --copy
+
+# Sync, inspect budgets, and lint root + all nested workspaces in one pass
+skillctl sync --workspaces
+skillctl status --workspaces
+skillctl doctor --workspaces   # catches root ↔ workspace duplicates & combined context budgets
+```
+
 ## Command Reference
 
 Run `skillctl --help` or `skillctl <command> --help` for all flags.
@@ -242,6 +257,46 @@ Agent Skills are executable instructions — an AI coding agent reads `SKILL.md`
 
 See the full interactive **39-rule catalog & flag reference** at [rogreyroom.github.io/skillctl/#security](https://rogreyroom.github.io/skillctl/#security).
 
+## Local MCP Server
+
+Instead of (or alongside) symlinking skills into every editor folder, expose your library directly to any MCP-compatible AI client over **zero-dependency JSON-RPC 2.0 stdio** with progressive disclosure:
+
+```bash
+# Print a ready-to-paste client snippet (claude | cursor | codex | windsurf | gemini)
+skillctl mcp config --client cursor
+skillctl mcp config --client claude --offline --no-private
+skillctl mcp config --client codex
+```
+
+Example JSON snippet (`~/.cursor/mcp.json`, `~/.claude.json`, `.mcp.json`, Windsurf, or Gemini CLI):
+
+```json
+{
+  "mcpServers": {
+    "skillctl": {
+      "command": "skillctl",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+**Strictly read-only surface:**
+- **7 tools:** `list_skills` (metadata only — keeps context tiny), `search_skills`, `read_skill` (full `SKILL.md` + optional `references/` on demand), `get_project_status`, `suggest_skills`, `route_prompt`, and `audit_skill`.
+- **Resources:** `skill://<name>/SKILL.md` (with `resources/list` and `resources/read`).
+- **Isolation flags:** `--dir <path>` pins project-scoped tools to a specific repo, `--offline` guarantees zero network calls, and `--no-private` hides `private-skills/` completely from the client.
+
+## Context Budgets, Trigger Routing & Live Authoring
+
+Keep your agents' context windows lean and catch trigger collisions before committing:
+
+```bash
+skillctl budget                        # bar chart of always-on descriptions + full-body token costs & split candidates
+skillctl route "debug failing vitest"  # simulate prompt routing against active skills & flag trigger ambiguity
+skillctl watch my-skill --sync         # live authoring loop: debounced lints, token deltas, security audit & eval triggers on save
+skillctl split my-skill                # extract heavy ## sections into references/ with automatic rollback snapshot
+```
+
 ## Library Layout & `index.yaml`
 
 ```text
@@ -304,6 +359,25 @@ skills:
 ```
 
 Use groups anywhere skills are accepted (e.g. `skillctl add @backend`, `skillctl rm @web`, `skillctl raycast add @web`). You can also generate a tailored `index.yaml`, `.skillctl.json`, `.skillctl.local.json`, and `SKILL.md` in the [interactive config builder](https://rogreyroom.github.io/skillctl/#config).
+
+### Multi-Library Overlays & Named Profiles
+
+Layer a shared team or company skill library alongside your personal dotfiles without merging git repos, and switch cleanly between setups with named profiles:
+
+- **Precedence:** `private-skills` > primary `library` > `extraLibraries` (in order).
+- **Strictly read-only overlays:** `extraLibraries` can be linked, copied, audited, searched, and served via MCP, while mutating commands (`new`, `edit`, `install`, `update`, `uninstall`, `rename`, `promote`, `split`, `rollback`) never write into overlays.
+
+```bash
+# Create a work profile layering a read-only team library over your personal dotfiles
+skillctl profile create work \
+  --library ~/dotfiles/agent-skills \
+  --extra-library ~/work/team-skills \
+  --use
+
+# Switch profiles at any time (pass --sync to re-sync global targets immediately)
+skillctl profile list
+skillctl profile use default --sync
+```
 
 ### Editor Autocomplete (JSON Schemas)
 
