@@ -21,7 +21,7 @@ Use `skillctl` to manage AI agent skills (`SKILL.md` directories) from one centr
 
 ```bash
 # Inspect setup, library, project skills, and metadata (prefer --json programmatically)
-skillctl status --json
+skillctl status [--workspaces] --json
 skillctl list --json [--tag <tag>]
 skillctl list -p --json              # active project skills (including temp descriptions & globals)
 skillctl list --private --json
@@ -36,14 +36,14 @@ skillctl migrate [--overwrite] [--allow-unsafe]
 skillctl completion <zsh|bash|fish|powershell>
 
 # Detect stack (including monorepo workspaces), capture unmanaged skills, and sync
-skillctl init
+skillctl init [--workspace <relPath>]
 
-# Add/remove project skills or @group bundles
-skillctl add <skill|@group>                 # personal symlink (.skillctl.local.json)
-skillctl add <skill|@group> --copy          # committed team copy (.skillctl.json)
-skillctl add <skill> --temp                 # temporary project-only link
-skillctl add <private-skill> --private-ref  # opt-in reference for licensed teammates
-skillctl rm <skill|@group>
+# Add/remove project skills or @group bundles (supports --workspace <relPath> in monorepos)
+skillctl add <skill|@group> [--workspace <relPath>]  # personal symlink (.skillctl.local.json)
+skillctl add <skill|@group> --copy                   # committed team copy (.skillctl.json)
+skillctl add <skill> --temp                          # temporary project-only link
+skillctl add <private-skill> --private-ref           # opt-in reference for licensed teammates
+skillctl rm <skill|@group> [--workspace <relPath>]
 
 # Manage globals, @groups, private skills, and git-backed library
 skillctl global list [--json] | add | rm | sync
@@ -59,7 +59,7 @@ skillctl rollback [skill] [--list] [--to <id>] [--json]  # list or restore pre-m
 skillctl sync
 skillctl sync --install-missing [--strict] [--offline]  # restore locked commit SHAs & verify lock hashes
 skillctl sync --from-packages               # link skills bundled in node_modules
-skillctl sync --all
+skillctl sync [--all|--workspaces|--workspace <relPath>]
 skillctl sync --force                       # overwrite locally modified copied skills
 skillctl prune [--dry-run] [--json]         # remove deleted repos from trackedProjects
 
@@ -118,11 +118,14 @@ skillctl eval init [skill] [--overwrite] [--json]
 skillctl eval [skills...] [--strict|--ci] [--format text|json|junit|markdown] [--json]
 skillctl eval <skill> --agent <claude|codex|gemini|opencode> [--concurrency <n>] [--timeout <seconds>]
 
-# Automation hooks, Raycast bridge (macOS), TUI dashboard, and self-upgrade
+# Automation hooks, Raycast bridge (macOS), TUI dashboard, MCP server, named profiles, and self-upgrade
 skillctl hook install|uninstall|status
 skillctl raycast use|clear|add|rm|status [--json]|hook <zsh|bash|fish>
 skillctl ui                          # scalable interactive TUI dashboard (default bare `skillctl` in TTY)
 skillctl watch [skill] [--sync --dir <project>] [--no-eval]  # live authoring loop (lints, token deltas, audit, evals)
+skillctl mcp [--dir <path>] [--offline]                      # local read-only stdio MCP server
+skillctl mcp config [--client claude|cursor|codex|windsurf|gemini]  # print MCP client config (read-only)
+skillctl profile list|create|use|rm [--json]                 # switch personal/work libraries, extraLibraries & targets
 skillctl upgrade [--check] [--bundled|--no-bundled] [--global] [--offline] [--manager <npm|pnpm|bun>]  # upgrades CLI & auto-refreshes installed bundled skills
 ```
 

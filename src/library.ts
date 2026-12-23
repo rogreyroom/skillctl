@@ -998,9 +998,14 @@ export async function inspectSkillDir(
 }
 
 export async function resolveSkillSourceDir(
-  config: Pick<AppConfig, "libraryPath" | "privateLibraryPath">,
+  config: Pick<AppConfig, "libraryPath" | "privateLibraryPath" | "extraLibraries">,
   skillName: string,
-): Promise<{ dir: string; isPrivate: boolean } | null> {
+): Promise<{
+  dir: string;
+  isPrivate: boolean;
+  isReadOnly?: boolean;
+  sourceLibrary?: string;
+} | null> {
   if (!isSafeSkillSegment(skillName)) return null;
   const privateDir = resolveSafeChildPath(
     getPrivateLibraryPath(config),
@@ -1009,7 +1014,7 @@ export async function resolveSkillSourceDir(
   try {
     const stat = await fs.stat(privateDir);
     if (stat.isDirectory()) {
-      return { dir: privateDir, isPrivate: true };
+      return { dir: privateDir, isPrivate: true, isReadOnly: false };
     }
   } catch {
     // not in private library
@@ -1022,10 +1027,31 @@ export async function resolveSkillSourceDir(
   try {
     const stat = await fs.stat(publicDir);
     if (stat.isDirectory()) {
-      return { dir: publicDir, isPrivate: false };
+      return { dir: publicDir, isPrivate: false, isReadOnly: false };
     }
   } catch {
     // not in public library
+  }
+
+  // Deterministic ordered secondary/team read-only overlay libraries
+  for (const extraLib of config.extraLibraries ?? []) {
+    const extraDir = resolveSafeChildPath(
+      getLibrarySkillsDir(extraLib),
+      skillName,
+    );
+    try {
+      const stat = await fs.stat(extraDir);
+      if (stat.isDirectory()) {
+        return {
+          dir: extraDir,
+          isPrivate: false,
+          isReadOnly: true,
+          sourceLibrary: extraLib,
+        };
+      }
+    } catch {
+      // not in this overlay library
+    }
   }
 
   return null;
@@ -1034,6 +1060,7 @@ export async function resolveSkillSourceDir(
 export async function listLibrarySkills(
   libraryPath: string,
   privateLibraryPath?: string,
+  extraLibraries?: string[],
 ): Promise<SkillInfo[]> {
   const skillsDir = getLibrarySkillsDir(libraryPath);
   const privateDir = privateLibraryPath
@@ -1042,7 +1069,12 @@ export async function listLibrarySkills(
 
   const byName = new Map<string, SkillInfo>();
 
-  const scanRoot = async (root: string, isPrivate: boolean): Promise<void> => {
+  const realPrivateDir = await fs.realpath(privateDir).catch(() => null);
+
+  const scanRoot = async (
+    root: string,
+    opts: { isPrivate: boolean; isReadOnly?: boolean; sourceLibrary?: string },
+  ): Promise<void> => {
     let entries;
     try {
       entries = await fs.readdir(root, { withFileTypes: true });
@@ -1066,8 +1098,26 @@ export async function listLibrarySkills(
           return null;
         }
         const info = await inspectSkillDir(fullPath);
-        if (isPrivate) {
+        if (opts.isPrivate) {
           info.isPrivate = true;
+        } else if (realPrivateDir && entry.isSymbolicLink()) {
+          try {
+            const realEntry = await fs.realpath(fullPath);
+            if (
+              pathsEqual(realEntry, realPrivateDir) ||
+              isPathInside(realEntry, realPrivateDir)
+            ) {
+              info.isPrivate = true;
+            }
+          } catch {
+            // ignore broken symlink
+          }
+        }
+        if (opts.isReadOnly) {
+          info.isReadOnly = true;
+        }
+        if (opts.sourceLibrary) {
+          info.sourceLibrary = opts.sourceLibrary;
         }
         return info;
       }),
@@ -1075,20 +1125,28 @@ export async function listLibrarySkills(
 
     for (const info of inspected) {
       if (!info) continue;
-      // Private directory takes precedence if a skill exists in both
-      if (isPrivate || !byName.has(info.name)) {
+      // Strict precedence: private > primary > extraLibraries (in configured order)
+      if (!byName.has(info.name)) {
         byName.set(info.name, info);
       }
     }
   };
 
-  await scanRoot(skillsDir, false);
-  await scanRoot(privateDir, true);
+  // Scan in strict precedence order: private -> primary -> extraLibraries
+  await scanRoot(privateDir, { isPrivate: true, isReadOnly: false });
+  await scanRoot(skillsDir, { isPrivate: false, isReadOnly: false });
+  for (const extraLib of extraLibraries ?? []) {
+    await scanRoot(getLibrarySkillsDir(extraLib), {
+      isPrivate: false,
+      isReadOnly: true,
+      sourceLibrary: extraLib,
+    });
+  }
 
-  // Also honor `private: true` metadata from index.yaml
+  // Also honor `private: true` metadata from primary index.yaml (never downgrades read-only overlays into private)
   const index = await loadLibraryIndex(libraryPath);
   for (const [name, info] of byName) {
-    if (index.skills[name]?.private) {
+    if (!info.isReadOnly && index.skills[name]?.private) {
       info.isPrivate = true;
     }
   }
@@ -1288,6 +1346,7 @@ export interface UnmanagedProjectSkill {
 async function listLibrarySkillNamesFast(
   libraryPath: string,
   privateLibraryPath?: string,
+  extraLibraries?: string[],
 ): Promise<Set<string>> {
   const names = new Set<string>();
   const roots = [
@@ -1295,6 +1354,7 @@ async function listLibrarySkillNamesFast(
     privateLibraryPath
       ? path.resolve(privateLibraryPath)
       : getDefaultPrivateLibraryPath(libraryPath),
+    ...(extraLibraries ?? []).map((lib) => getLibrarySkillsDir(lib)),
   ];
   for (const root of roots) {
     let entries;
@@ -1316,15 +1376,20 @@ export async function discoverProjectUnmanagedSkills(
   projectDir: string,
   libraryPath: string,
   privateLibraryPath?: string,
+  extraLibraries?: string[],
 ): Promise<UnmanagedProjectSkill[]> {
   const libraryNames = await listLibrarySkillNamesFast(
     libraryPath,
     privateLibraryPath,
+    extraLibraries,
   );
   const managedRoots = [
     path.resolve(getLibrarySkillsDir(libraryPath)),
     path.resolve(
       privateLibraryPath ?? getDefaultPrivateLibraryPath(libraryPath),
+    ),
+    ...(extraLibraries ?? []).map((lib) =>
+      path.resolve(getLibrarySkillsDir(lib)),
     ),
     path.resolve(getProjectTempSkillsDir(projectDir)),
     path.resolve(path.join(projectDir, "node_modules")),

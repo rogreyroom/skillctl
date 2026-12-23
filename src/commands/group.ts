@@ -212,6 +212,7 @@ export async function runGroupAddCommand(
   const librarySkills = await listLibrarySkills(
     config.libraryPath,
     getPrivateLibraryPath(config),
+    config.extraLibraries,
   );
   const available = new Set(librarySkills.map((s) => s.name));
   const existingMembers = getGroupMembers(index.groups, groupName);

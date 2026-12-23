@@ -243,12 +243,14 @@ export async function runDashboardCommand(options: {
     const librarySkills = await listLibrarySkills(
       config.libraryPath,
       privateLibraryPath,
+      config.extraLibraries,
     );
     const existing = await loadMergedProjectManifest(projectDir);
     const unmanaged = await discoverProjectUnmanagedSkills(
       projectDir,
       config.libraryPath,
       privateLibraryPath,
+      config.extraLibraries,
     );
 
     const skillMap = new Map(librarySkills.map((s) => [s.name, s]));

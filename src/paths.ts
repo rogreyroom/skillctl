@@ -97,7 +97,7 @@ export async function resolvePathThroughExistingAncestor(
   }
 }
 
-function resolvePathThroughExistingAncestorSync(targetPath: string): string {
+export function resolvePathThroughExistingAncestorSync(targetPath: string): string {
   let current = path.resolve(targetPath);
   const missingParts: string[] = [];
   while (true) {
@@ -410,4 +410,99 @@ export async function resolveProjectDir(
   }
 
   return nearestGitRoot ?? startDir;
+}
+
+/**
+ * Resolve a monorepo workspace directory safely inside the enclosing project root.
+ * Rejects absolute paths, path traversal (`..`), `.git`, NUL bytes, non-existent
+ * directories, and symlinked directories escaping the project root.
+ */
+export async function resolveWorkspaceProjectDir(
+  explicitDir: string | undefined,
+  workspaceRelPath: string,
+  cwd: string = process.cwd(),
+): Promise<{ rootDir: string; workspaceDir: string; workspaceRel: string }> {
+  const rootDir = await resolveProjectDir(explicitDir, cwd);
+  const cleaned = workspaceRelPath
+    .trim()
+    .replace(/\\/g, "/")
+    .replace(/^\.\//, "")
+    .replace(/\/+$/, "");
+
+  if (
+    !cleaned ||
+    path.isAbsolute(cleaned) ||
+    cleaned.startsWith("/") ||
+    /^[a-zA-Z]:/.test(cleaned)
+  ) {
+    throw new Error(
+      `Invalid --workspace path "${workspaceRelPath}": must be a relative path inside the repository.`,
+    );
+  }
+  const RESERVED_WORKSPACE_SEGMENTS = new Set([
+    ".",
+    "..",
+    ".git",
+    ".agents",
+    ".claude",
+    ".cursor",
+  ]);
+  const segments = cleaned.split("/").filter(Boolean);
+  if (
+    segments.length === 0 ||
+    segments.some((seg) => {
+      const lowerTrimmed = seg.toLowerCase().replace(/[. ]+$/, "");
+      return (
+        RESERVED_WORKSPACE_SEGMENTS.has(seg.toLowerCase()) ||
+        RESERVED_WORKSPACE_SEGMENTS.has(lowerTrimmed) ||
+        seg.endsWith(".") ||
+        seg.endsWith(" ") ||
+        // eslint-disable-next-line no-control-regex
+        /[\x00-\x1f\x7f]/.test(seg)
+      );
+    })
+  ) {
+    throw new Error(
+      `Invalid --workspace path "${workspaceRelPath}": traversal segments, control characters, and reserved agent/git directories are not allowed.`,
+    );
+  }
+
+  const normalizedRel = segments.join("/");
+  const candidate = path.resolve(rootDir, normalizedRel);
+  if (!isPathInside(candidate, rootDir)) {
+    throw new Error(
+      `Invalid --workspace path "${workspaceRelPath}": resolves outside project root.`,
+    );
+  }
+
+  // Verify no intermediate segment or leaf is a symlink escaping rootDir
+  let current = rootDir;
+  for (const seg of segments) {
+    current = path.join(current, seg);
+    let st;
+    try {
+      st = await fs.lstat(current);
+    } catch {
+      throw new Error(
+        `Workspace directory "${normalizedRel}" does not exist under "${rootDir}".`,
+      );
+    }
+    if (st.isSymbolicLink() || !st.isDirectory()) {
+      throw new Error(
+        `Workspace path "${normalizedRel}" must be a real directory (symlinks and files are not allowed).`,
+      );
+    }
+  }
+
+  const [realRoot, realWs] = await Promise.all([
+    fs.realpath(rootDir),
+    fs.realpath(candidate),
+  ]);
+  if (!isPathInside(realWs, realRoot)) {
+    throw new Error(
+      `Workspace path "${normalizedRel}" resolves outside project root.`,
+    );
+  }
+
+  return { rootDir, workspaceDir: candidate, workspaceRel: normalizedRel };
 }

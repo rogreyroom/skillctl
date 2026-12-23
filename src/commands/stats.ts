@@ -50,6 +50,7 @@ export async function collectLibraryStats(): Promise<LibraryStatsReport> {
   const librarySkills = await listLibrarySkills(
     config.libraryPath,
     privateLibraryPath,
+    config.extraLibraries,
   );
 
   const globalSet = new Set(index.global);

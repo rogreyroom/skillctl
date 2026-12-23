@@ -2313,7 +2313,7 @@
             <span class="search-kbd" aria-hidden="true">/</span>
           </div>
           <!-- sync-docs:start cmd-count -->
-          <span class="section-kicker tnum" id="cmd-count">42 COMMANDS</span>
+          <span class="section-kicker tnum" id="cmd-count">44 COMMANDS</span>
           <!-- sync-docs:end cmd-count -->
         </div>
 
@@ -4569,6 +4569,26 @@ jobs:
         desc: "Watch a library skill live on save (lints, token deltas, security audit, eval triggers, optional --copy sync)",
         examples: [
           { cmd: "skillctl watch", note: "Watch a library skill live on save (lints, token deltas, security audit, eval triggers, optional --copy sync)" }
+        ]
+      },
+      {
+        base: "skillctl mcp",
+        args: ["--dir <path>", "--offline"],
+        copy: "skillctl mcp",
+        cat: "library",
+        desc: "Run local read-only stdio MCP server (or print client config via `skillctl mcp config`)",
+        examples: [
+          { cmd: "skillctl mcp", note: "Run local read-only stdio MCP server (or print client config via `skillctl mcp config`)" }
+        ]
+      },
+      {
+        base: "skillctl profile",
+        args: [],
+        copy: "skillctl profile",
+        cat: "library",
+        desc: "Manage named profiles (personal/work library sets, extraLibraries overlays, and agent targets)",
+        examples: [
+          { cmd: "skillctl profile", note: "Manage named profiles (personal/work library sets, extraLibraries overlays, and agent targets)" }
         ]
       }
     ];

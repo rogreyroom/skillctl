@@ -11,6 +11,7 @@ import {
   saveProjectManifest,
   trackProject,
 } from "../config.js";
+import { discoverWorkspaceDirs } from "../detect.js";
 import { findGlobalDuplicates } from "../duplicates.js";
 import {
   computeDirHash,
@@ -48,6 +49,7 @@ import {
   redactUrlCredentials,
   resolveProjectDir,
   resolveSafeChildPath,
+  resolveWorkspaceProjectDir,
 } from "../paths.js";
 import type { InstallMode, ProjectManifest, SkillInfo } from "../types.js";
 import {
@@ -87,6 +89,7 @@ export interface AddOptions {
   force?: boolean;
   quiet?: boolean;
   dir?: string;
+  workspace?: string;
 }
 
 export async function runProjectAddCommand(
@@ -98,7 +101,28 @@ export async function runProjectAddCommand(
     process.exitCode = 1;
     return;
   }
-  const projectDir = await resolveProjectDir(options.dir);
+  let projectDir: string;
+  if (options.workspace) {
+    try {
+      const resolved = await resolveWorkspaceProjectDir(
+        options.dir,
+        options.workspace,
+      );
+      projectDir = resolved.workspaceDir;
+    } catch (err) {
+      console.error(
+        pc.red(
+          sanitizeTerminalText(
+            err instanceof Error ? err.message : String(err),
+          ),
+        ),
+      );
+      process.exitCode = 1;
+      return;
+    }
+  } else {
+    projectDir = await resolveProjectDir(options.dir);
+  }
   if (isHomeDirectory(projectDir)) {
     console.error(
       pc.red(
@@ -118,6 +142,7 @@ export async function runProjectAddCommand(
   const librarySkills = await listLibrarySkills(
     config.libraryPath,
     getPrivateLibraryPath(config),
+    config.extraLibraries,
   );
   const availableNames = new Set(librarySkills.map((s) => s.name));
   const globalSet = new Set(index.global);
@@ -342,9 +367,30 @@ export async function runProjectAddCommand(
 
 export async function runProjectRmCommand(
   skillNames: string[],
-  options: { dir?: string },
+  options: { dir?: string; workspace?: string },
 ): Promise<void> {
-  const projectDir = await resolveProjectDir(options.dir);
+  let projectDir: string;
+  if (options.workspace) {
+    try {
+      const resolved = await resolveWorkspaceProjectDir(
+        options.dir,
+        options.workspace,
+      );
+      projectDir = resolved.workspaceDir;
+    } catch (err) {
+      console.error(
+        pc.red(
+          sanitizeTerminalText(
+            err instanceof Error ? err.message : String(err),
+          ),
+        ),
+      );
+      process.exitCode = 1;
+      return;
+    }
+  } else {
+    projectDir = await resolveProjectDir(options.dir);
+  }
   const config = await loadConfig();
   const existing = await loadMergedProjectManifest(projectDir);
 
@@ -598,7 +644,19 @@ export async function runProjectSyncCommand(options: {
   strict?: boolean;
   force?: boolean;
   offline?: boolean;
+  workspace?: string;
+  workspaces?: boolean;
 }): Promise<void> {
+  if (options.workspace && options.workspaces) {
+    console.error(pc.red("Cannot combine --workspace with --workspaces on `skillctl sync`."));
+    process.exitCode = 1;
+    return;
+  }
+  if (options.all && (options.workspace || options.workspaces)) {
+    console.error(pc.red("Cannot combine --all with --workspace or --workspaces on `skillctl sync`."));
+    process.exitCode = 1;
+    return;
+  }
   const isOffline = Boolean(options.offline || process.env.SKILLCTL_OFFLINE === "1");
   const config = await loadConfig();
   const syncOpts = {
@@ -606,6 +664,109 @@ export async function runProjectSyncCommand(options: {
     ...(options.fromPackages ? { fromPackages: true } : {}),
     ...(options.force ? { force: true } : {}),
   };
+
+  if (options.workspaces) {
+    const rootDir = await resolveProjectDir(options.dir);
+    const wsDirs = await discoverWorkspaceDirs(rootDir);
+    const targets: Array<{ label: string; dir: string; hasManifest: boolean }> = [];
+    let hadManifestError = false;
+    try {
+      const rootManifest = await loadMergedProjectManifest(rootDir);
+      if (rootManifest.merged || options.fromPackages) {
+        targets.push({
+          label: path.basename(rootDir) + " (root)",
+          dir: rootDir,
+          hasManifest: Boolean(rootManifest.merged),
+        });
+      }
+    } catch (err) {
+      hadManifestError = true;
+      console.error(
+        pc.red(
+          `Invalid manifest in ${sanitizeTerminalText(rootDir)}: ${sanitizeTerminalText(err instanceof Error ? err.message : String(err))}`,
+        ),
+      );
+      process.exitCode = 1;
+    }
+    for (const wsDir of wsDirs) {
+      const label = path.relative(rootDir, wsDir).split(path.sep).join("/");
+      try {
+        const wsManifest = await loadMergedProjectManifest(wsDir);
+        if (wsManifest.merged || options.fromPackages) {
+          targets.push({
+            label,
+            dir: wsDir,
+            hasManifest: Boolean(wsManifest.merged),
+          });
+        }
+      } catch (err) {
+        hadManifestError = true;
+        console.error(
+          pc.red(
+            `Invalid manifest in ${sanitizeTerminalText(label)}: ${sanitizeTerminalText(err instanceof Error ? err.message : String(err))}`,
+          ),
+        );
+        process.exitCode = 1;
+      }
+    }
+    if (targets.length === 0) {
+      if (!hadManifestError) {
+        console.log(
+          pc.yellow(
+            `No root or workspace skill manifests found under ${sanitizeTerminalText(rootDir)}.`,
+          ),
+        );
+      }
+      return;
+    }
+    for (const t of targets) {
+      try {
+        if (options.installMissing) {
+          const res = await installMissingProjectSkills(
+            t.dir,
+            config,
+            Boolean(options.strict),
+            isOffline,
+          );
+          if (options.strict && (res.integrityFailed || res.skippedOffline.length > 0)) {
+            console.error(
+              pc.red(
+                res.integrityFailed
+                  ? `Aborted syncing ${sanitizeTerminalText(t.label)} due to lockfile integrity failure (--strict).`
+                  : `Aborted syncing ${sanitizeTerminalText(t.label)} because missing remote skill(s) could not be installed in --offline mode (--strict).`,
+              ),
+            );
+            continue;
+          }
+        }
+        if (t.hasManifest) {
+          await trackProject(config, t.dir);
+        }
+        const result = await syncProject(t.dir, config, undefined, syncOpts);
+        const pkgPart = result.fromPackages?.length
+          ? `, ${result.fromPackages.length} from packages`
+          : "";
+        console.log(
+          `${pc.green("✓")} ${pc.bold(sanitizeTerminalText(t.label))}: ${result.linked.length} linked, ${result.copied.length} copied${pkgPart}, ${result.removed.length} removed`,
+        );
+        if (result.skippedDrifted?.length) {
+          console.log(
+            pc.yellow(
+              `  Skipped locally modified copied skill(s): ${result.skippedDrifted.map(sanitizeTerminalText).join(", ")}`,
+            ),
+          );
+        }
+      } catch (err) {
+        console.error(
+          pc.red(
+            `Failed to sync ${sanitizeTerminalText(t.label)}: ${sanitizeTerminalText(err instanceof Error ? err.message : String(err))}`,
+          ),
+        );
+        process.exitCode = 1;
+      }
+    }
+    return;
+  }
 
   if (options.all) {
     if (config.trackedProjects.length === 0) {
@@ -669,7 +830,28 @@ export async function runProjectSyncCommand(options: {
     return;
   }
 
-  const projectDir = await resolveProjectDir(options.dir);
+  let projectDir: string;
+  if (options.workspace) {
+    try {
+      const resolved = await resolveWorkspaceProjectDir(
+        options.dir,
+        options.workspace,
+      );
+      projectDir = resolved.workspaceDir;
+    } catch (err) {
+      console.error(
+        pc.red(
+          sanitizeTerminalText(
+            err instanceof Error ? err.message : String(err),
+          ),
+        ),
+      );
+      process.exitCode = 1;
+      return;
+    }
+  } else {
+    projectDir = await resolveProjectDir(options.dir);
+  }
   let existing = await loadMergedProjectManifest(projectDir);
 
   // If running in a linked git worktree without .skillctl.local.json, inherit it from the main worktree
@@ -877,11 +1059,16 @@ export async function runListCommand(options: {
   const allLibrarySkills = await listLibrarySkills(
     config.libraryPath,
     privateLibraryPath,
+    config.extraLibraries,
   );
   const getOwnIndexEntry = (name: string) =>
     Object.hasOwn(index.skills, name) ? index.skills[name] : undefined;
-  const hasTag = (name: string): boolean =>
-    !tagFilter || Boolean(getOwnIndexEntry(name)?.tags?.includes(tagFilter));
+  const libraryByName = new Map(allLibrarySkills.map((s) => [s.name, s]));
+  const hasTag = (name: string): boolean => {
+    if (!tagFilter) return true;
+    if (libraryByName.get(name)?.isReadOnly) return false;
+    return Boolean(getOwnIndexEntry(name)?.tags?.includes(tagFilter));
+  };
   const librarySkills = allLibrarySkills.filter(
     (s) => (!options.private || s.isPrivate) && hasTag(s.name),
   );
@@ -890,9 +1077,9 @@ export async function runListCommand(options: {
     projectDir,
     config.libraryPath,
     privateLibraryPath,
+    config.extraLibraries,
   );
 
-  const libraryByName = new Map(allLibrarySkills.map((s) => [s.name, s]));
   const globalSet = new Set(index.global);
   const sharedSkills = existing.shared?.skills ?? {};
   const localSkills = existing.local?.skills ?? {};
@@ -927,15 +1114,15 @@ export async function runListCommand(options: {
       : librarySkills.map((s) => s.name);
 
     if (options.private) {
-      names = names.filter(
-        (name) =>
-          Boolean(
-            libraryByName.get(name)?.isPrivate ||
-              sharedSkills[name]?.private ||
-              localSkills[name]?.private ||
-              index.skills[name]?.private,
-          ),
-      );
+      names = names.filter((name) => {
+        const libMeta = libraryByName.get(name);
+        return Boolean(
+          libMeta?.isPrivate ||
+            sharedSkills[name]?.private ||
+            localSkills[name]?.private ||
+            (!libMeta?.isReadOnly && getOwnIndexEntry(name)?.private),
+        );
+      });
     }
 
     if (tagFilter) {
@@ -952,14 +1139,16 @@ export async function runListCommand(options: {
             meta?.isPrivate ||
             sharedSkills[name]?.private ||
             localSkills[name]?.private ||
-            index.skills[name]?.private,
+            (!meta?.isReadOnly && getOwnIndexEntry(name)?.private),
         ),
+        readOnly: Boolean(meta?.isReadOnly),
+        ...(meta?.sourceLibrary ? { sourceLibrary: meta.sourceLibrary } : {}),
         global: globalSet.has(name),
         repo: sharedSkills[name]?.mode ?? null,
         local: localSkills[name]?.mode ?? null,
         temp: Boolean(localSkills[name]?.temp),
         raycastPinned: raycastPinned.has(name),
-        tags: getOwnIndexEntry(name)?.tags ?? [],
+        tags: meta?.isReadOnly ? [] : getOwnIndexEntry(name)?.tags ?? [],
         issues: meta?.issues.length ?? 0,
       };
     });
@@ -1143,6 +1332,7 @@ export async function runListCommand(options: {
     for (const skill of librarySkills) {
       const badges: string[] = [];
       if (skill.isPrivate) badges.push(badge("private", "yellow"));
+      if (skill.isReadOnly) badges.push(badge("overlay", "blue"));
       if (globalSet.has(skill.name)) badges.push(badge("global", "cyan"));
       if (sharedSkills[skill.name]) {
         badges.push(
@@ -1163,8 +1353,10 @@ export async function runListCommand(options: {
       }
       if (raycastPinned.has(skill.name))
         badges.push(badge("raycast", "magenta"));
-      for (const t of getOwnIndexEntry(skill.name)?.tags ?? []) {
-        badges.push(badge(`#${t}`, "dim"));
+      if (!skill.isReadOnly) {
+        for (const t of getOwnIndexEntry(skill.name)?.tags ?? []) {
+          badges.push(badge(`#${t}`, "dim"));
+        }
       }
       if (skill.issues.length > 0) {
         badges.push(badge(`${skill.issues.length} issue(s)`, "red"));

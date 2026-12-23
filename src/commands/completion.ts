@@ -56,6 +56,8 @@ export const TOP_LEVEL_COMMANDS = [
   "audit",
   "eval",
   "doctor",
+  "mcp",
+  "profile",
   "upgrade",
   "completion",
   "help",
@@ -74,6 +76,7 @@ export async function runInternalCompleteCommand(
     const skills = await listLibrarySkills(
       config.libraryPath,
       getPrivateLibraryPath(config),
+      config.extraLibraries,
     );
     const skillNames = skills
       .map((s) => s.name)
@@ -156,6 +159,8 @@ _skillctl() {
     'audit:Scan skills for prompt injection, hidden Unicode, and unsafe shell patterns'
     'eval:Validate evals.yaml harnesses and run trigger/agent evaluations'
     'doctor:Check and fix broken links, duplicates, collisions, and drift'
+    'mcp:Run local read-only stdio MCP server or print client config'
+    'profile:Manage named profiles (library sets, overlays, and agent targets)'
     'upgrade:Check for and install the latest version of skillctl'
     'completion:Output shell completion script (zsh, bash, fish, powershell)'
     'help:Display help for command'
@@ -274,6 +279,16 @@ _skillctl() {
       ;;
     completion)
       _values 'shell' zsh bash fish powershell
+      ;;
+    mcp)
+      if (( CURRENT == 3 )); then
+        _values 'subcommand' config
+      fi
+      ;;
+    profile)
+      if (( CURRENT == 3 )); then
+        _values 'subcommand' list ls create use rm
+      fi
       ;;
   esac
 }
@@ -397,6 +412,16 @@ _skillctl_completions() {
     completion)
       _skillctl_set_compreply "zsh bash fish powershell"
       ;;
+    mcp)
+      if [[ \${COMP_CWORD} -eq 2 ]]; then
+        _skillctl_set_compreply "config"
+      fi
+      ;;
+    profile)
+      if [[ \${COMP_CWORD} -eq 2 ]]; then
+        _skillctl_set_compreply "list ls create use rm"
+      fi
+      ;;
   esac
 }
 
@@ -428,6 +453,8 @@ complete -c skillctl -n "__fish_seen_subcommand_from library; and __fish_seen_su
 complete -c skillctl -n "__fish_seen_subcommand_from group; and not __fish_seen_subcommand_from list ls add rm match" -a "list ls add rm match"
 complete -c skillctl -n "__fish_seen_subcommand_from group; and __fish_seen_subcommand_from match" -a "(skillctl __complete groups 2>/dev/null)"
 complete -c skillctl -n "__fish_seen_subcommand_from group; and __fish_seen_subcommand_from add rm" -a "(skillctl __complete groups 2>/dev/null) (skillctl __complete skills 2>/dev/null)"
+complete -c skillctl -n "__fish_seen_subcommand_from mcp; and not __fish_seen_subcommand_from config" -a "config"
+complete -c skillctl -n "__fish_seen_subcommand_from profile; and not __fish_seen_subcommand_from list ls create use rm" -a "list ls create use rm"
 complete -c skillctl -n "__fish_seen_subcommand_from completion" -a "zsh bash fish powershell"
 `;
   }
@@ -472,6 +499,8 @@ Register-ArgumentCompleter -Native -CommandName skillctl -ScriptBlock {
       'group'      { $candidates = if ($tokens.Count -le 3 -and $wordToComplete -ne '' -or $tokens.Count -eq 2) { @('list','ls','add','rm','match') } elseif ($sub2 -eq 'match') { @(skillctl __complete groups 2>$null) } elseif ($sub2 -in @('add','rm')) { @(skillctl __complete groups 2>$null) + @(skillctl __complete skills 2>$null) } else { @() } }
       'private'    { $candidates = if ($tokens.Count -le 3 -and $wordToComplete -ne '' -or $tokens.Count -eq 2) { @('list','ls','add','rm') } elseif ($sub2 -in @('add','rm')) { @(skillctl __complete skills 2>$null) } else { @() } }
       'library'    { $candidates = if ($tokens.Count -le 3 -and $wordToComplete -ne '' -or $tokens.Count -eq 2) { @('sync','export-plugin','rm') } elseif ($sub2 -eq 'rm') { @(skillctl __complete skills 2>$null) } else { @() } }
+      'mcp'        { $candidates = if ($tokens.Count -le 3 -and $wordToComplete -ne '' -or $tokens.Count -eq 2) { @('config') } else { @() } }
+      'profile'    { $candidates = if ($tokens.Count -le 3 -and $wordToComplete -ne '' -or $tokens.Count -eq 2) { @('list','ls','create','use','rm') } else { @() } }
       'completion' { $candidates = @('zsh','bash','fish','powershell') }
       default      { $candidates = @() }
     }

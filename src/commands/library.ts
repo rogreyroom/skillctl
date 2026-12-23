@@ -489,6 +489,7 @@ export async function runSearchCommand(
   const skills = await listLibrarySkills(
     config.libraryPath,
     getPrivateLibraryPath(config),
+    config.extraLibraries,
   );
   const needle = query.toLowerCase();
   const globalSet = new Set(index.global);
@@ -503,14 +504,15 @@ export async function runSearchCommand(
   }
 
   const matches = skills.filter((skill) => {
-    const entry = Object.hasOwn(index.skills, skill.name)
-      ? index.skills[skill.name]
-      : undefined;
+    const entry =
+      !skill.isReadOnly && Object.hasOwn(index.skills, skill.name)
+        ? index.skills[skill.name]
+        : undefined;
     const tags = entry?.tags ?? [];
     if (tagFilter && !tags.includes(tagFilter)) {
       return false;
     }
-    const groups = skillGroups.get(skill.name) ?? [];
+    const groups = skill.isReadOnly ? [] : skillGroups.get(skill.name) ?? [];
     const haystack = [
       skill.name,
       skill.description ?? "",
@@ -603,6 +605,7 @@ export async function runInfoCommand(
   const skills = await listLibrarySkills(
     config.libraryPath,
     getPrivateLibraryPath(config),
+    config.extraLibraries,
   );
 
   let targetName = skillName?.trim();
@@ -684,6 +687,8 @@ export async function runInfoCommand(
           dirPath: skill.dirPath,
           skillMdPath: skill.skillMdPath,
           private: Boolean(skill.isPrivate),
+          readOnly: Boolean(skill.isReadOnly),
+          sourceLibrary: skill.sourceLibrary ?? null,
           description: skill.description ?? null,
           global: isGlobal,
           raycastPinned: isRaycastPinned,
@@ -725,6 +730,14 @@ export async function runInfoCommand(
 
   const rows: Array<[string, string]> = [
     ["Path", pc.dim(skill.skillMdPath)],
+    ...(skill.isReadOnly && skill.sourceLibrary
+      ? [
+          [
+            "Overlay",
+            `${badge("read-only", "blue")} ${pc.dim(sanitizeTerminalText(skill.sourceLibrary))}`,
+          ] as [string, string],
+        ]
+      : []),
     ...(skill.isPrivate
       ? [
           [
@@ -857,6 +870,7 @@ export async function runEditCommand(skillName?: string): Promise<void> {
   const skills = await listLibrarySkills(
     config.libraryPath,
     getPrivateLibraryPath(config),
+    config.extraLibraries,
   );
 
   if (skills.length === 0) {
@@ -895,6 +909,15 @@ export async function runEditCommand(skillName?: string): Promise<void> {
     console.error(
       pc.red(
         `Skill "${sanitizeTerminalText(targetName)}" not found in library.`,
+      ),
+    );
+    process.exitCode = 1;
+    return;
+  }
+  if (skill.isReadOnly) {
+    console.error(
+      pc.red(
+        `Skill "${sanitizeTerminalText(targetName)}" comes from read-only extra library (${sanitizeTerminalText(skill.sourceLibrary ?? "")}) and cannot be edited.`,
       ),
     );
     process.exitCode = 1;

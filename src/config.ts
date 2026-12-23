@@ -5,13 +5,17 @@ import {
   getConfigDir,
   getConfigPath,
   getDefaultLibraryPath,
+  getPrivateLibraryPath,
   getProjectLocalManifestPath,
   getProjectManifestPath,
+  normalizePathForCompare,
+  resolvePathThroughExistingAncestorSync,
   writeFileAtomic,
 } from "./paths.js";
 import type {
   AppConfig,
   ExtraTargetsConfig,
+  ProfileConfig,
   ProjectManifest,
 } from "./types.js";
 
@@ -74,6 +78,76 @@ function normalizeExtraTargets(
     ...(globalTargets.length > 0 ? { global: globalTargets } : {}),
     ...(projectTargets.length > 0 ? { project: projectTargets } : {}),
   };
+}
+
+const VALID_PROFILE_NAME_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
+const FORBIDDEN_PROFILE_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+export function isValidProfileName(name: string): boolean {
+  return VALID_PROFILE_NAME_RE.test(name) && !FORBIDDEN_PROFILE_KEYS.has(name);
+}
+
+export function normalizeExtraLibraries(
+  raw: unknown,
+  primaryLibraryPath: string,
+  privateLibraryPath?: string,
+): string[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const canonicalKey = (p: string): string =>
+    normalizePathForCompare(resolvePathThroughExistingAncestorSync(p));
+  const primaryNorm = canonicalKey(expandHome(primaryLibraryPath));
+  const privateNorm = canonicalKey(
+    getPrivateLibraryPath({
+      libraryPath: primaryLibraryPath,
+      privateLibraryPath,
+    }),
+  );
+  const seen = new Set<string>([primaryNorm, privateNorm]);
+  const result: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== "string" || !item.trim()) continue;
+    const expanded = expandHome(item.trim());
+    const norm = canonicalKey(expanded);
+    if (seen.has(norm)) continue;
+    seen.add(norm);
+    result.push(expanded);
+  }
+  return result.length > 0 ? result : undefined;
+}
+
+function normalizeProfiles(
+  raw: unknown,
+): Record<string, ProfileConfig> | undefined {
+  if (!isPlainObject(raw)) return undefined;
+  const out: Record<string, ProfileConfig> = {};
+  const defaults = createDefaultConfig();
+  for (const [name, val] of Object.entries(raw)) {
+    if (!isValidProfileName(name) || !isPlainObject(val)) continue;
+    const libPath =
+      typeof val.libraryPath === "string" && val.libraryPath.trim()
+        ? expandHome(val.libraryPath.trim())
+        : defaults.libraryPath;
+    const privPath =
+      typeof val.privateLibraryPath === "string" && val.privateLibraryPath.trim()
+        ? expandHome(val.privateLibraryPath.trim())
+        : undefined;
+    const extraLibs = normalizeExtraLibraries(val.extraLibraries, libPath, privPath);
+    const extraTargets = normalizeExtraTargets(
+      val.extraTargets as ExtraTargetsConfig | undefined,
+    );
+    const agentsObj = isPlainObject(val.agents) ? val.agents : {};
+    out[name] = {
+      libraryPath: libPath,
+      ...(privPath ? { privateLibraryPath: privPath } : {}),
+      ...(extraLibs ? { extraLibraries: extraLibs } : {}),
+      agents: {
+        claude: Boolean(agentsObj.claude),
+        antigravity: Boolean(agentsObj.antigravity),
+      },
+      ...(extraTargets ? { extraTargets } : {}),
+    };
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
 }
 
 export function createDefaultConfig(): AppConfig {
@@ -140,15 +214,34 @@ export async function loadConfig(): Promise<AppConfig> {
     parsed.audit && typeof parsed.audit === "object" && !Array.isArray(parsed.audit) && typeof parsed.audit.blockOnWarn === "boolean"
       ? { blockOnWarn: parsed.audit.blockOnWarn }
       : undefined;
-  return {
-    libraryPath:
-      typeof parsed.libraryPath === "string" && parsed.libraryPath.trim()
-        ? expandHome(parsed.libraryPath)
-        : defaults.libraryPath,
-    ...(typeof parsed.privateLibraryPath === "string" &&
+  const libraryPath =
+    typeof parsed.libraryPath === "string" && parsed.libraryPath.trim()
+      ? expandHome(parsed.libraryPath)
+      : defaults.libraryPath;
+  const privateLibraryPath =
+    typeof parsed.privateLibraryPath === "string" &&
     parsed.privateLibraryPath.trim()
-      ? { privateLibraryPath: expandHome(parsed.privateLibraryPath) }
-      : {}),
+      ? expandHome(parsed.privateLibraryPath)
+      : undefined;
+  const extraLibraries = normalizeExtraLibraries(
+    parsed.extraLibraries,
+    libraryPath,
+    privateLibraryPath,
+  );
+  const profiles = normalizeProfiles(parsed.profiles);
+  const activeProfile =
+    typeof parsed.activeProfile === "string" &&
+    isValidProfileName(parsed.activeProfile) &&
+    profiles &&
+    Object.hasOwn(profiles, parsed.activeProfile)
+      ? parsed.activeProfile
+      : undefined;
+  return {
+    libraryPath,
+    ...(privateLibraryPath ? { privateLibraryPath } : {}),
+    ...(extraLibraries ? { extraLibraries } : {}),
+    ...(activeProfile ? { activeProfile } : {}),
+    ...(profiles ? { profiles } : {}),
     agents: {
       claude: parsed.agents?.claude ?? defaults.agents.claude,
       antigravity: parsed.agents?.antigravity ?? defaults.agents.antigravity,
@@ -187,11 +280,29 @@ export async function saveConfig(config: AppConfig): Promise<void> {
     config.audit && typeof config.audit.blockOnWarn === "boolean"
       ? { blockOnWarn: config.audit.blockOnWarn }
       : undefined;
+  const libraryPath = expandHome(config.libraryPath);
+  const privateLibraryPath = config.privateLibraryPath
+    ? expandHome(config.privateLibraryPath)
+    : undefined;
+  const extraLibraries = normalizeExtraLibraries(
+    config.extraLibraries,
+    libraryPath,
+    privateLibraryPath,
+  );
+  const profiles = normalizeProfiles(config.profiles);
+  const activeProfile =
+    typeof config.activeProfile === "string" &&
+    isValidProfileName(config.activeProfile) &&
+    profiles &&
+    Object.hasOwn(profiles, config.activeProfile)
+      ? config.activeProfile
+      : undefined;
   const normalized: AppConfig = {
-    libraryPath: expandHome(config.libraryPath),
-    ...(config.privateLibraryPath
-      ? { privateLibraryPath: expandHome(config.privateLibraryPath) }
-      : {}),
+    libraryPath,
+    ...(privateLibraryPath ? { privateLibraryPath } : {}),
+    ...(extraLibraries ? { extraLibraries } : {}),
+    ...(activeProfile ? { activeProfile } : {}),
+    ...(profiles ? { profiles } : {}),
     agents: {
       claude: Boolean(config.agents.claude),
       antigravity: Boolean(config.agents.antigravity),

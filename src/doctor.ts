@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { HARDCODED_SECRET_PATTERNS } from "./audit.js";
 import { detectTriggerCollisions } from "./collisions.js";
+import { discoverWorkspaceDirs } from "./detect.js";
 import {
   loadMergedProjectManifest,
   normalizeProjectTargetPath,
@@ -299,6 +300,7 @@ async function checkProjectDoctorIssues(
     projectDir,
     config.libraryPath,
     getPrivateLibraryPath(config),
+    config.extraLibraries,
   );
   // Check unmanaged skill directories for accidentally copied private skills
   for (const u of unmanaged) {
@@ -724,6 +726,7 @@ async function runCoreDoctor(
   const librarySkills = await listLibrarySkills(
     config.libraryPath,
     getPrivateLibraryPath(config),
+    config.extraLibraries,
   );
   const availableNames = new Set(librarySkills.map((s) => s.name));
   const privateNames = new Set(
@@ -790,11 +793,10 @@ async function runCoreDoctor(
   );
 
   for (const skill of librarySkills) {
-    const ignoredCodes = getEffectiveDoctorIgnoreSet(
-      index,
-      skill.name,
-      noAllowlist,
-    );
+    // Never apply primary index.yaml allowlists or hashes to read-only overlay skills
+    const ignoredCodes = skill.isReadOnly
+      ? new Set<string>()
+      : getEffectiveDoctorIgnoreSet(index, skill.name, noAllowlist);
     let skillDirIsReal = false;
     let realSkillDir: string | null = null;
     try {
@@ -807,9 +809,12 @@ async function runCoreDoctor(
       skillDirIsReal = false;
     }
 
-    // Detect unexpected on-disk mutations vs recorded install/update hash (e.g. self-overwriting malware decoy)
+    // Detect unexpected on-disk mutations vs recorded install/update hash (primary/private only)
     let isTampered = false;
-    const recordedHash = index.skills[skill.name]?.hash;
+    const recordedHash =
+      !skill.isReadOnly && Object.hasOwn(index.skills, skill.name)
+        ? index.skills[skill.name]?.hash
+        : undefined;
     if (recordedHash && skillDirIsReal) {
       try {
         const actualHash = await computeDirHash(skill.dirPath);
@@ -850,6 +855,7 @@ async function runCoreDoctor(
       let fix: (() => Promise<void>) | undefined;
 
       if (
+        !skill.isReadOnly &&
         skillDirIsReal &&
         realSkillDir &&
         valIssue.code === "script-not-executable" &&
@@ -903,7 +909,11 @@ async function runCoreDoctor(
             // unreadable or symlinked script
           }
         }
-      } else if (skillDirIsReal && valIssue.code === "invalid-frontmatter") {
+      } else if (
+        !skill.isReadOnly &&
+        skillDirIsReal &&
+        valIssue.code === "invalid-frontmatter"
+      ) {
         try {
           const st = await fs.lstat(skill.skillMdPath);
           if (st.isFile() && !st.isSymbolicLink()) {
@@ -1222,4 +1232,126 @@ export async function runDoctorAll(
   options: DoctorOptions = {},
 ): Promise<DoctorIssue[]> {
   return runCoreDoctor(config, config.trackedProjects, true, true, options);
+}
+
+export async function runDoctorWorkspaces(
+  config: AppConfig,
+  rootDir: string,
+  options: DoctorOptions = {},
+): Promise<DoctorIssue[]> {
+  const wsDirs = await discoverWorkspaceDirs(rootDir);
+  const manifestWorkspaces: string[] = [];
+  for (const wsDir of wsDirs) {
+    try {
+      const loaded = await loadMergedProjectManifest(wsDir);
+      if (loaded.merged) {
+        manifestWorkspaces.push(wsDir);
+      }
+    } catch {
+      // Invalid workspace manifest will be reported by runCoreDoctor
+      manifestWorkspaces.push(wsDir);
+    }
+  }
+
+  const issues = await runCoreDoctor(
+    config,
+    [rootDir, ...manifestWorkspaces],
+    true,
+    false,
+    options,
+  );
+
+  // Check root<->workspace duplicate skills and combined workspace context budgets
+  let rootSkillNames = new Set<string>();
+  try {
+    const rootLoaded = await loadMergedProjectManifest(rootDir);
+    if (rootLoaded.merged) {
+      rootSkillNames = new Set(Object.keys(rootLoaded.merged.skills));
+    }
+  } catch {
+    // already reported
+  }
+
+  const index = await loadLibraryIndex(config.libraryPath);
+  const librarySkills = await listLibrarySkills(
+    config.libraryPath,
+    getPrivateLibraryPath(config),
+    config.extraLibraries,
+  );
+  const skillByName = new Map(librarySkills.map((s) => [s.name, s]));
+
+  const rootUnmanaged = await discoverProjectUnmanagedSkills(
+    rootDir,
+    config.libraryPath,
+    getPrivateLibraryPath(config),
+    config.extraLibraries,
+  );
+
+  for (const wsDir of manifestWorkspaces) {
+    let wsLoaded;
+    try {
+      wsLoaded = await loadMergedProjectManifest(wsDir);
+    } catch {
+      continue;
+    }
+    if (!wsLoaded.merged) continue;
+    const wsRel = path.relative(rootDir, wsDir).split(path.sep).join("/");
+    const wsSkillNames = Object.keys(wsLoaded.merged.skills);
+
+    // 1. Root <-> workspace duplicate skill detection
+    for (const skillName of wsSkillNames) {
+      if (rootSkillNames.has(skillName)) {
+        issues.push({
+          severity: "warn",
+          scope: "project",
+          code: "workspace-root-duplicate",
+          skill: skillName,
+          projectDir: wsDir,
+          message: `Skill "${skillName}" is enabled in both monorepo root and workspace "${wsRel}". Remove it from one manifest to avoid duplicate context.`,
+          fixable: false,
+        });
+      }
+    }
+
+    // 2. Combined global + root + workspace context budget (including root & workspace unmanaged skills)
+    const wsUnmanaged = await discoverProjectUnmanagedSkills(
+      wsDir,
+      config.libraryPath,
+      getPrivateLibraryPath(config),
+      config.extraLibraries,
+    );
+    const combinedCharsByName = new Map<string, number>();
+    for (const name of [...index.global, ...rootSkillNames, ...wsSkillNames]) {
+      if (!combinedCharsByName.has(name)) {
+        combinedCharsByName.set(
+          name,
+          skillByName.get(name)?.descriptionChars ?? 0,
+        );
+      }
+    }
+    for (const u of [...rootUnmanaged, ...wsUnmanaged]) {
+      if (!combinedCharsByName.has(u.name)) {
+        combinedCharsByName.set(u.name, u.info.descriptionChars ?? 0);
+      }
+    }
+    const combinedChars = [...combinedCharsByName.values()].reduce(
+      (sum, n) => sum + n,
+      0,
+    );
+    if (
+      combinedCharsByName.size > RECOMMENDED_MAX_PROJECT_SKILLS ||
+      combinedChars > RECOMMENDED_MAX_PROJECT_DESC_CHARS
+    ) {
+      issues.push({
+        severity: "warn",
+        scope: "project",
+        code: "workspace-context-budget",
+        projectDir: wsDir,
+        message: `Workspace "${wsRel}" combined context budget (global + root + workspace) is heavy: ${combinedCharsByName.size} active skills (~${estimateTokens(combinedChars)} desc tokens; recommended <= ${RECOMMENDED_MAX_PROJECT_SKILLS} skills / <= ${estimateTokens(RECOMMENDED_MAX_PROJECT_DESC_CHARS)} tokens).`,
+        fixable: false,
+      });
+    }
+  }
+
+  return issues;
 }

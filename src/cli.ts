@@ -80,6 +80,7 @@ program
   .command("status")
   .description("Show library path, enabled targets, global/project counts, and Raycast state")
   .option("--dir <path>", "Target project directory")
+  .option("--workspaces", "Also report per-workspace monorepo manifests and combined budgets")
   .option("--json", "Output machine-readable JSON")
   .action(lazy(() => import("./commands/status.js").then((m) => m.runStatusCommand)));
 
@@ -92,6 +93,7 @@ program
   .option("--no-claude", "Do not sync into .claude/skills/")
   .option("-y, --yes", "Accept detected matches non-interactively")
   .option("--dir <path>", "Target project directory")
+  .option("--workspace <relPath>", "Initialize a nested monorepo workspace manifest (e.g. apps/web)")
   .action(lazy(() => import("./commands/init.js").then((m) => m.runInitCommand)));
 
 program
@@ -106,18 +108,22 @@ program
   )
   .option("-f, --force", "Add even if the skill is already active globally")
   .option("--dir <path>", "Target project directory")
+  .option("--workspace <relPath>", "Target a nested monorepo workspace (e.g. apps/web)")
   .action(lazy(() => import("./commands/project.js").then((m) => m.runProjectAddCommand)));
 
 program
   .command("rm [skills...]")
   .description("Remove one or more skills from the current project")
   .option("--dir <path>", "Target project directory")
+  .option("--workspace <relPath>", "Target a nested monorepo workspace (e.g. apps/web)")
   .action(lazy(() => import("./commands/project.js").then((m) => m.runProjectRmCommand)));
 
 program
   .command("sync")
   .description("Rebuild project skill symlinks/copies from .skillctl.json, .skillctl.local.json, or node_modules")
   .option("-a, --all", "Sync all tracked projects")
+  .option("--workspaces", "Sync monorepo root and all nested workspace skill manifests")
+  .option("--workspace <relPath>", "Sync a specific nested monorepo workspace (e.g. apps/web)")
   .option("--from-packages", "Also link skills bundled inside installed node_modules packages")
   .option("--install-missing", "Auto-install missing public skills that have a recorded source (honoring pinned commit & verifying lock hashes)")
   .option("--strict", "Exit with code 1 on lockfile hash mismatch during --install-missing")
@@ -651,6 +657,7 @@ program
   .description("Check for broken symlinks, duplicates, invalid SKILL.md files, and copy drift")
   .option("--fix", "Automatically repair fixable issues")
   .option("-a, --all", "Audit library, globals, Raycast, and every tracked project")
+  .option("--workspaces", "Audit monorepo root and all nested workspace manifests (detects root↔workspace duplicates and combined budgets)")
   .option("--ignore [codes]", "Suppress verified doctor warning code(s) in index.yaml (omit value for interactive picker, or pass comma-separated codes)")
   .option("--unignore [codes]", "Remove suppressed doctor warning code(s) from index.yaml (omit value for interactive picker, or pass comma-separated codes)")
   .option("--no-allowlist", "Bypass doctorIgnore suppressions in index.yaml and report all findings")
@@ -674,6 +681,86 @@ program
   .option("--offline", "Strict no-network mode (refuses contacting registry.npmjs.org)")
   .option("--json", "Output machine-readable JSON (implies --check)")
   .action(lazy(() => import("./commands/upgrade.js").then((m) => m.runUpgradeCommand)));
+
+const mcpCmd = program
+  .command("mcp")
+  .enablePositionalOptions()
+  .description("Run local read-only stdio MCP server (or print client config via `skillctl mcp config`)")
+  .option("--dir <path>", "Default project directory for project-scoped MCP tools/resources")
+  .option("--offline", "Strict no-network mode (MCP server is already 100% local/offline)")
+  .option("--no-private", "Hide private skills across all MCP tools and resources")
+  .action(lazy(() => import("./commands/mcp.js").then((m) => m.runMcpCommand)));
+
+mcpCmd
+  .command("config")
+  .description("Print ready-to-paste MCP client configuration (read-only; never mutates editor config)")
+  .option("--client <claude|cursor|codex|windsurf|gemini>", "Target MCP client format")
+  .option("--dir <path>", "Pin default project directory in generated args")
+  .option("--offline", "Include --offline flag in generated args")
+  .option("--no-private", "Include --no-private flag in generated args")
+  .action(
+    async (
+      opts: { client?: string; dir?: string; offline?: boolean; private?: boolean },
+      cmd: Command,
+    ) => {
+      const parentOpts = (cmd.parent?.opts?.() ?? {}) as {
+        dir?: string;
+        offline?: boolean;
+        private?: boolean;
+      };
+      const { runMcpConfigCommand } = await import("./commands/mcp.js");
+      await runMcpConfigCommand({
+        client: opts.client,
+        dir: opts.dir ?? parentOpts.dir,
+        offline: Boolean(opts.offline || parentOpts.offline),
+        private: opts.private === false || parentOpts.private === false ? false : undefined,
+      });
+    },
+  );
+
+const profileCmd = program
+  .command("profile")
+  .description("Manage named profiles (personal/work library sets, extraLibraries overlays, and agent targets)");
+
+profileCmd
+  .command("list")
+  .alias("ls")
+  .description("List all named profiles")
+  .option("--json", "Output machine-readable JSON")
+  .action(lazy(() => import("./commands/profile.js").then((m) => m.runProfileListCommand)));
+
+profileCmd
+  .command("create <name>")
+  .description("Create a named profile (defaults to cloning current library and agent targets)")
+  .option("--library <path>", "Primary library path for this profile")
+  .option("--private-library <path>", "Custom private skills directory path")
+  .option(
+    "--extra-library <path>",
+    "Read-only secondary/team overlay library path (repeatable, ordered)",
+    (val: string, prev: string[]) => [...prev, val],
+    [] as string[],
+  )
+  .option("--claude", "Enable Claude Code sync in this profile")
+  .option("--no-claude", "Disable Claude Code sync in this profile")
+  .option("--antigravity", "Enable Antigravity global sync in this profile")
+  .option("--no-antigravity", "Disable Antigravity global sync in this profile")
+  .option("--use", "Activate this profile immediately")
+  .option("--overwrite", "Overwrite an existing profile of the same name")
+  .option("--json", "Output machine-readable JSON")
+  .action(lazy(() => import("./commands/profile.js").then((m) => m.runProfileCreateCommand)));
+
+profileCmd
+  .command("use <name>")
+  .description("Switch active profile (updates libraryPath, extraLibraries, and agent targets)")
+  .option("--sync", "Also re-sync global and Raycast skill symlinks after switching")
+  .option("--json", "Output machine-readable JSON")
+  .action(lazy(() => import("./commands/profile.js").then((m) => m.runProfileUseCommand)));
+
+profileCmd
+  .command("rm <name>")
+  .description("Delete a saved profile (must not be currently active)")
+  .option("--json", "Output machine-readable JSON")
+  .action(lazy(() => import("./commands/profile.js").then((m) => m.runProfileRmCommand)));
 
 program
   .command("completion <shell>")
@@ -728,8 +815,11 @@ function isCliEntrypoint(): boolean {
 
 if (isCliEntrypoint()) {
   const program = createProgram();
+  const isMcpInvocation = process.argv[2] === "mcp";
   const isOfflineInvocation =
-    process.argv.includes("--offline") || process.env.SKILLCTL_OFFLINE === "1";
+    isMcpInvocation ||
+    process.argv.includes("--offline") ||
+    process.env.SKILLCTL_OFFLINE === "1";
   const updateNotifier = isOfflineInvocation
     ? { notifyIfAvailable: () => {} }
     : startUpdateCheck();

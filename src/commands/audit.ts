@@ -145,6 +145,7 @@ export async function runAuditCommand(
   const librarySkills = await listLibrarySkills(
     config.libraryPath,
     privateLibraryPath,
+    config.extraLibraries,
   );
   const skillByName = new Map(librarySkills.map((s) => [s.name, s]));
   const isStrict = Boolean(options.strict || options.ci);
@@ -225,6 +226,19 @@ export async function runAuditCommand(
     if (unknownSkills.length > 0) {
       console.error(
         pc.red(`Skill(s) not found in library: ${unknownSkills.join(", ")}`),
+      );
+      process.exitCode = 1;
+      return;
+    }
+
+    const readOnlySkills = effectiveSkillNames.filter(
+      (n) => skillByName.get(n)?.isReadOnly,
+    );
+    if (readOnlySkills.length > 0) {
+      console.error(
+        pc.red(
+          `Cannot save auditIgnore for read-only overlay skill(s): ${readOnlySkills.map(sanitizeTerminalText).join(", ")}.`,
+        ),
       );
       process.exitCode = 1;
       return;
@@ -400,7 +414,13 @@ export async function runAuditCommand(
   // Standard scan target resolution
   // `allowIgnore` is only true for trusted library skills or --copy skills whose
   // on-disk hash matches the library (never for tampered --copy or unmanaged repo/global skills).
-  const targets: Array<{ name: string; dirPath: string; allowIgnore: boolean; isLibrary?: boolean }> = [];
+  const targets: Array<{
+    name: string;
+    dirPath: string;
+    allowIgnore: boolean;
+    isLibrary?: boolean;
+    isReadOnly?: boolean;
+  }> = [];
   const missing: string[] = [];
   const scope: "selected" | "project" | "library" | "all" =
     effectiveSkillNames.length > 0
@@ -416,14 +436,26 @@ export async function runAuditCommand(
     for (const name of effectiveSkillNames) {
       const found = skillByName.get(name);
       if (found) {
-        targets.push({ name: found.name, dirPath: found.dirPath, allowIgnore: true, isLibrary: true });
+        targets.push({
+          name: found.name,
+          dirPath: found.dirPath,
+          allowIgnore: !found.isReadOnly,
+          isLibrary: !found.isReadOnly,
+          isReadOnly: Boolean(found.isReadOnly),
+        });
       } else {
         missing.push(name);
       }
     }
   } else if (scope === "all") {
     for (const s of librarySkills) {
-      targets.push({ name: s.name, dirPath: s.dirPath, allowIgnore: true, isLibrary: true });
+      targets.push({
+        name: s.name,
+        dirPath: s.dirPath,
+        allowIgnore: !s.isReadOnly,
+        isLibrary: !s.isReadOnly,
+        isReadOnly: Boolean(s.isReadOnly),
+      });
     }
     const globalUnmanaged = await discoverGlobalUnmanagedSkills(
       config.libraryPath,
@@ -445,6 +477,7 @@ export async function runAuditCommand(
       projectDir,
       config.libraryPath,
       privateLibraryPath,
+      config.extraLibraries,
     );
 
     const seen = new Set<string>();
@@ -500,7 +533,8 @@ export async function runAuditCommand(
           targets.push({
             name,
             dirPath: onDisk,
-            allowIgnore: matchesLibrary,
+            allowIgnore: matchesLibrary && !found?.isReadOnly,
+            isReadOnly: Boolean(found?.isReadOnly),
           });
           // Also scan secondary copied targets (.claude/skills, extraTargets.project) if they differ from .agents/skills or library
           for (const secDir of secondaryCopyDirs) {
@@ -525,7 +559,13 @@ export async function runAuditCommand(
       }
       if (found) {
         seen.add(name);
-        targets.push({ name: found.name, dirPath: found.dirPath, allowIgnore: true, isLibrary: true });
+        targets.push({
+          name: found.name,
+          dirPath: found.dirPath,
+          allowIgnore: !found.isReadOnly,
+          isLibrary: !found.isReadOnly,
+          isReadOnly: Boolean(found.isReadOnly),
+        });
       }
     };
 
@@ -546,7 +586,13 @@ export async function runAuditCommand(
     }
   } else {
     for (const s of librarySkills) {
-      targets.push({ name: s.name, dirPath: s.dirPath, allowIgnore: true, isLibrary: true });
+      targets.push({
+        name: s.name,
+        dirPath: s.dirPath,
+        allowIgnore: !s.isReadOnly,
+        isLibrary: !s.isReadOnly,
+        isReadOnly: Boolean(s.isReadOnly),
+      });
     }
   }
 
@@ -561,7 +607,7 @@ export async function runAuditCommand(
   for (const target of targets) {
     let allowIgnore = target.allowIgnore;
     let tamperInfo: { expectedHash: string; actualHash: string } | null = null;
-    if (target.isLibrary) {
+    if (target.isLibrary && !target.isReadOnly && Object.hasOwn(index.skills, target.name)) {
       const recordedHash = index.skills[target.name]?.hash;
       if (recordedHash) {
         try {
@@ -593,7 +639,10 @@ export async function runAuditCommand(
       raw.warnCount++;
     }
     const applied =
-      useAllowlist && allowIgnore
+      useAllowlist &&
+      allowIgnore &&
+      !target.isReadOnly &&
+      Object.hasOwn(index.skills, target.name)
         ? applyAuditIgnore(raw, index.skills[target.name]?.auditIgnore)
         : raw;
     results.push(applied);
@@ -821,7 +870,8 @@ export async function runAuditCommand(
       }
     >();
     for (const res of results) {
-      if (!skillByName.has(res.skill)) continue;
+      const skillMeta = skillByName.get(res.skill);
+      if (!skillMeta || skillMeta.isReadOnly) continue;
       const alreadyIgnored = new Set(index.skills[res.skill]?.auditIgnore ?? []);
       for (const f of res.findings) {
         if (

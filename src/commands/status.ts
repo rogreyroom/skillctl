@@ -1,6 +1,7 @@
 import path from "node:path";
 import pc from "picocolors";
 import { loadConfig, loadMergedProjectManifest } from "../config.js";
+import { discoverWorkspaceDirs } from "../detect.js";
 import {
   discoverProjectUnmanagedSkills,
   estimateTokens,
@@ -20,10 +21,11 @@ import {
   resolveProjectDir,
   resolveSafeChildPath,
 } from "../paths.js";
-import { badge, renderCard } from "../ui.js";
+import { badge, renderCard, sanitizeTerminalText, sectionHeader } from "../ui.js";
 
 export async function runStatusCommand(options: {
   dir?: string;
+  workspaces?: boolean;
   json?: boolean;
 }): Promise<void> {
   const projectDir = await resolveProjectDir(options.dir);
@@ -33,6 +35,7 @@ export async function runStatusCommand(options: {
   const librarySkills = await listLibrarySkills(
     config.libraryPath,
     privateLibraryPath,
+    config.extraLibraries,
   );
   const privateCount = librarySkills.filter((s) => s.isPrivate).length;
   const existing = await loadMergedProjectManifest(projectDir);
@@ -40,6 +43,7 @@ export async function runStatusCommand(options: {
     projectDir,
     config.libraryPath,
     privateLibraryPath,
+    config.extraLibraries,
   );
   const gitInfo = await resolveGitInfo(projectDir);
 
@@ -94,10 +98,82 @@ export async function runStatusCommand(options: {
     projectActiveCount > RECOMMENDED_MAX_PROJECT_SKILLS ||
     projectDescChars > RECOMMENDED_MAX_PROJECT_DESC_CHARS;
 
+  // Optional --workspaces summary
+  const workspaceSummaries: Array<{
+    relPath: string;
+    dir: string;
+    repoCount: number;
+    localCount: number;
+    combinedActiveCount: number;
+    estimatedDescriptionTokens: number;
+    heavy: boolean;
+    error?: string;
+  }> = [];
+
+  if (options.workspaces) {
+    const wsDirs = await discoverWorkspaceDirs(projectDir);
+    for (const wsDir of wsDirs) {
+      const relPath = path.relative(projectDir, wsDir).split(path.sep).join("/");
+      let wsManifest;
+      try {
+        wsManifest = await loadMergedProjectManifest(wsDir);
+      } catch (err) {
+        workspaceSummaries.push({
+          relPath,
+          dir: wsDir,
+          repoCount: 0,
+          localCount: 0,
+          combinedActiveCount: combinedDescCharsBySkill.size,
+          estimatedDescriptionTokens: projectPromptTokens,
+          heavy: projectBudgetHeavy,
+          error: err instanceof Error ? err.message : String(err),
+        });
+        process.exitCode = 1;
+        continue;
+      }
+      if (!wsManifest.merged) continue;
+      const wsRepo = Object.keys(wsManifest.shared?.skills ?? {});
+      const wsLocal = Object.keys(wsManifest.local?.skills ?? {});
+      const wsCombined = new Map<string, number>(combinedDescCharsBySkill);
+      for (const n of [...wsRepo, ...wsLocal]) {
+        if (!wsCombined.has(n)) {
+          wsCombined.set(n, skillMap.get(n)?.descriptionChars ?? 0);
+        }
+      }
+      const wsUnmanaged = await discoverProjectUnmanagedSkills(
+        wsDir,
+        config.libraryPath,
+        privateLibraryPath,
+        config.extraLibraries,
+      );
+      for (const u of wsUnmanaged) {
+        if (!wsCombined.has(u.name)) {
+          wsCombined.set(u.name, u.info.descriptionChars ?? 0);
+        }
+      }
+      const wsChars = [...wsCombined.values()].reduce((a, b) => a + b, 0);
+      workspaceSummaries.push({
+        relPath,
+        dir: wsDir,
+        repoCount: wsRepo.length,
+        localCount: wsLocal.length,
+        combinedActiveCount: wsCombined.size,
+        estimatedDescriptionTokens: estimateTokens(wsChars),
+        heavy:
+          wsCombined.size > RECOMMENDED_MAX_PROJECT_SKILLS ||
+          wsChars > RECOMMENDED_MAX_PROJECT_DESC_CHARS,
+      });
+    }
+  }
+
   if (options.json) {
     const payload = {
       libraryPath: config.libraryPath,
       privateLibraryPath,
+      ...(config.extraLibraries && config.extraLibraries.length > 0
+        ? { extraLibraries: config.extraLibraries }
+        : {}),
+      ...(config.activeProfile ? { activeProfile: config.activeProfile } : {}),
       libraryCount: librarySkills.length,
       privateCount,
       targets: {
@@ -128,6 +204,7 @@ export async function runStatusCommand(options: {
           heavy: projectBudgetHeavy,
         },
       },
+      ...(options.workspaces ? { workspaces: workspaceSummaries } : {}),
       raycast: config.raycast,
     };
     console.log(JSON.stringify(payload, null, 2));
@@ -175,10 +252,21 @@ export async function runStatusCommand(options: {
       : `${librarySkills.length} skills`;
 
   const rows: Array<[string, string]> = [
+    ...(config.activeProfile
+      ? [["Profile", badge(config.activeProfile, "cyan")] as [string, string]]
+      : []),
     [
       "Library",
       `${pc.cyan(config.libraryPath)} ${pc.dim(`(${libraryCounts})`)}`,
     ],
+    ...(config.extraLibraries && config.extraLibraries.length > 0
+      ? [
+          [
+            "Overlays",
+            config.extraLibraries.map((l) => pc.blue(sanitizeTerminalText(l))).join(pc.dim(", ")),
+          ] as [string, string],
+        ]
+      : []),
     ...(privateCount > 0
       ? [["Private", `${pc.yellow(privateLibraryPath)} ${pc.dim("(git-ignored)")}`] as [string, string]]
       : []),
@@ -206,5 +294,34 @@ export async function runStatusCommand(options: {
 
   console.log("");
   console.log(renderCard("skillctl status", rows));
+
+  if (options.workspaces) {
+    console.log(
+      sectionHeader(
+        "Monorepo Workspaces",
+        `${workspaceSummaries.length} workspace manifest(s)`,
+      ),
+    );
+    if (workspaceSummaries.length === 0) {
+      console.log(
+        pc.dim(
+          "  No workspace-scoped skill manifests found. Use `skillctl init --workspace <relPath>` or `skillctl add <skill> --workspace <relPath>`.",
+        ),
+      );
+    } else {
+      for (const ws of workspaceSummaries) {
+        if (ws.error) {
+          console.log(
+            `  • ${pc.bold(sanitizeTerminalText(ws.relPath))} ${pc.red(`error: ${sanitizeTerminalText(ws.error)}`)}`,
+          );
+          continue;
+        }
+        const budgetColor = ws.heavy ? pc.yellow : pc.green;
+        console.log(
+          `  • ${pc.bold(sanitizeTerminalText(ws.relPath))} ${pc.dim(`(${ws.repoCount} repo · ${ws.localCount} local)`)} · combined ${budgetColor(`~${ws.estimatedDescriptionTokens}t`)} ${pc.dim(`(${ws.combinedActiveCount} active)`)}`,
+        );
+      }
+    }
+  }
   console.log("");
 }

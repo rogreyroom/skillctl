@@ -33,6 +33,7 @@ export async function runSuggestCommand(
   const librarySkills = await listLibrarySkills(
     config.libraryPath,
     getPrivateLibraryPath(config),
+    config.extraLibraries,
   );
 
   const suggestions = await analyzeProjectSuggestions(

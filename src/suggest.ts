@@ -747,6 +747,7 @@ export async function analyzeProjectSuggestions(
     projectDir,
     config.libraryPath,
     getPrivateLibraryPath(config),
+    config.extraLibraries,
   );
   const facts = await scanProjectFacts(projectDir);
 

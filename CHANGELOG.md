@@ -5,6 +5,21 @@ All notable changes to `skillctl` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.21.0] - 2026-12-23
+
+### Added
+- **Local Stdio MCP Server (`skillctl mcp` & `skillctl mcp config`)**:
+  - Zero-dependency, read-only JSON-RPC 2.0 stdio MCP server (`src/mcp/server.ts`) honoring `--dir <path>` pinning, `--offline`, and `--no-private` isolation, with bounded message size (1 MiB), bounded concurrency + stdin backpressure, and clean EOF drain / EPIPE handling.
+  - Exposes 7 read-only tools (`list_skills`, `search_skills`, `read_skill`, `get_project_status`, `suggest_skills`, `route_prompt`, `audit_skill`) and `skill://<name>/SKILL.md` resources with progressive disclosure (`SKILL.md` + bounded `references/` files up to 256 KiB, UTF-8 safe truncation, segment-by-segment `lstat` symlink rejection, `O_NOFOLLOW | O_NONBLOCK`, `dev`/`ino` verification, dotfile rejection, and `library-skill-tampered` hash verification).
+  - Added `skillctl mcp config [--client claude|cursor|codex|windsurf|gemini] [--dir <path>] [--offline] [--no-private]` printing ready-to-paste client config (JSON / Codex TOML) without mutating editor configs.
+- **Multi-Library Overlays (`extraLibraries`) & Named Profiles (`skillctl profile`)**:
+  - Added ordered read-only `extraLibraries` support in `AppConfig` with deterministic precedence (`private-skills` > primary `libraryPath` > `extraLibraries` in configured order), canonical symlink deduplication, `[overlay]` badges and `readOnly`/`sourceLibrary` JSON fields across `list`, `info`, `search`, `doctor`, `audit`, `status`, `budget`, `route`, `eval`, `init`, and `discoverProjectUnmanagedSkills`.
+  - Enforced strict read-only guardrails so secondary overlays are never mutated by `edit`, `promote`, `uninstall`, `rename`, `split`, `doctor --fix`, `doctor --ignore`, or `audit --ignore`, and never inherit primary `index.yaml` allowlists/hashes/tags.
+  - Added `skillctl profile list|create|use|rm` (`--library`, `--private-library`, `--extra-library`, `--claude`/`--no-claude`, `--antigravity`/`--no-antigravity`, `--use`, `--overwrite`, `--sync`, `--json`), auto-preserving `default` and cleaning up stale symlinks and dropped global target directories on `profile use --sync`.
+- **Monorepo Per-Workspace Skill Manifests**:
+  - Added `--workspace <relPath>` on `init`, `add`, `rm`, and `sync` (with strict path/symlink/reserved-directory containment validation and workspace-isolated stack detection in `init --workspace`).
+  - Added `--workspaces` on `sync`, `status`, and `doctor`, with per-workspace error isolation, workspace-scoped `.git/info/exclude` blocks via atomic writes, root↔workspace duplicate detection (`workspace-root-duplicate`), and combined workspace context budgets (`workspace-context-budget`).
+
 ## [0.20.0] - 2026-12-23
 
 ### Added

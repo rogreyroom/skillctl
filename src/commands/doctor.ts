@@ -2,7 +2,7 @@ import path from "node:path";
 import * as p from "@clack/prompts";
 import pc from "picocolors";
 import { loadConfig } from "../config.js";
-import { runDoctor, runDoctorAll } from "../doctor.js";
+import { runDoctor, runDoctorAll, runDoctorWorkspaces } from "../doctor.js";
 import {
   DOCTOR_IGNORE_CODES,
   isOfflineMode,
@@ -33,6 +33,7 @@ export type DoctorOutputFormat = "text" | "json" | "github";
 export interface DoctorCommandOptions {
   fix?: boolean;
   all?: boolean;
+  workspaces?: boolean;
   strict?: boolean;
   ci?: boolean;
   allowlist?: boolean;
@@ -164,6 +165,7 @@ export async function runDoctorCommand(
   const librarySkills = await listLibrarySkills(
     config.libraryPath,
     privateLibraryPath,
+    config.extraLibraries,
   );
   const skillByName = new Map(librarySkills.map((s) => [s.name, s]));
 
@@ -233,6 +235,19 @@ export async function runDoctorCommand(
       console.error(
         pc.red(
           `Skill(s) not found in library: ${unknownSkills.map(sanitizeTerminalText).join(", ")}`,
+        ),
+      );
+      process.exitCode = 1;
+      return;
+    }
+
+    const readOnlySkills = effectiveSkillNames.filter(
+      (n) => skillByName.get(n)?.isReadOnly,
+    );
+    if (readOnlySkills.length > 0) {
+      console.error(
+        pc.red(
+          `Cannot save doctorIgnore for read-only overlay skill(s): ${readOnlySkills.map(sanitizeTerminalText).join(", ")}.`,
         ),
       );
       process.exitCode = 1;
@@ -415,14 +430,40 @@ export async function runDoctorCommand(
       process.exitCode = 1;
       return;
     }
+
+    const readOnlySkills = effectiveSkillNames.filter(
+      (n) => skillByName.get(n)?.isReadOnly,
+    );
+    if (readOnlySkills.length > 0) {
+      console.error(
+        pc.red(
+          `Cannot save doctorIgnore for read-only overlay skill(s): ${readOnlySkills.map(sanitizeTerminalText).join(", ")}.`,
+        ),
+      );
+      process.exitCode = 1;
+      return;
+    }
   }
 
+  if (options.all && options.workspaces) {
+    console.error(pc.red("Cannot combine --all with --workspaces on `skillctl doctor`."));
+    process.exitCode = 1;
+    return;
+  }
   const projectDir = options.all ? undefined : await resolveProjectDir(options.dir);
   const noAllowlist = options.allowlist === false || Boolean(options.noAllowlist);
   let ignoredIssues: DoctorIssue[] = [];
   let issues = options.all
     ? await runDoctorAll(config, { noAllowlist, ignoredOut: ignoredIssues })
-    : await runDoctor(config, projectDir, { noAllowlist, ignoredOut: ignoredIssues });
+    : options.workspaces && projectDir
+      ? await runDoctorWorkspaces(config, projectDir, {
+          noAllowlist,
+          ignoredOut: ignoredIssues,
+        })
+      : await runDoctor(config, projectDir, {
+          noAllowlist,
+          ignoredOut: ignoredIssues,
+        });
 
   if (effectiveSkillNames.length > 0) {
     const selectedSet = new Set(effectiveSkillNames);
@@ -607,10 +648,12 @@ export async function runDoctorCommand(
       { skill: string; code: string; message: string }
     >();
     for (const issue of issues) {
+      const skillMeta = issue.skill ? skillByName.get(issue.skill) : undefined;
       if (
         issue.scope !== "library" ||
         !issue.skill ||
-        !skillByName.has(issue.skill) ||
+        !skillMeta ||
+        skillMeta.isReadOnly ||
         !isValidDoctorIgnoreCode(issue.code)
       ) {
         continue;

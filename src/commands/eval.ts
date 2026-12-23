@@ -229,6 +229,7 @@ export async function runEvalCommand(
   const librarySkills = await listLibrarySkills(
     config.libraryPath,
     privateLibraryPath,
+    config.extraLibraries,
   );
   const byName = new Map(librarySkills.map((s) => [s.name, s]));
 
@@ -247,6 +248,7 @@ export async function runEvalCommand(
       projectDir,
       config.libraryPath,
       privateLibraryPath,
+      config.extraLibraries,
     );
     const projectAgentsDir = getProjectAgentsSkillsDir(projectDir);
     const projectTempDir = getProjectTempSkillsDir(projectDir);

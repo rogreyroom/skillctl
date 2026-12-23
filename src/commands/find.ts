@@ -284,6 +284,7 @@ export async function runFindCommand(
       const localSkills = await listLibrarySkills(
         config.libraryPath,
         getPrivateLibraryPath(config),
+        config.extraLibraries,
       );
       if (localSkills.length > 0 && rawResults.length > 0) {
         const uniqueCandidates = [...new Map(rawResults.map((r) => [r.name, r])).values()];

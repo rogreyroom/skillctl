@@ -83,6 +83,7 @@ export async function runRaycastAddCommand(
   const librarySkills = await listLibrarySkills(
     config.libraryPath,
     getPrivateLibraryPath(config),
+    config.extraLibraries,
   );
   const available = new Set(librarySkills.map((s) => s.name));
   const globalSet = new Set(index.global);

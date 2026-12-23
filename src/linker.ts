@@ -33,6 +33,7 @@ import {
   pathsEqual,
   resolvePathThroughExistingAncestor,
   resolveSafeChildPath,
+  writeFileAtomic,
 } from "./paths.js";
 import type {
   AppConfig,
@@ -235,9 +236,29 @@ async function cleanupStaleLibraryLinks(
   return removed;
 }
 
+export async function cleanupDroppedGlobalTargets(
+  targetDirs: string[],
+  cleanupRoots: string[],
+): Promise<string[]> {
+  const removed = new Set<string>();
+  for (const dir of targetDirs) {
+    let st;
+    try {
+      st = await fs.lstat(dir);
+    } catch {
+      continue;
+    }
+    if (!st.isDirectory() || st.isSymbolicLink()) continue;
+    const stale = await cleanupStaleLibraryLinks(dir, cleanupRoots, new Set());
+    for (const s of stale) removed.add(s);
+  }
+  return [...removed].sort();
+}
+
 export async function syncGlobal(
   config: AppConfig,
   index: LibraryIndex,
+  extraCleanupRoots: string[] = [],
 ): Promise<SyncResult> {
   const librarySkillsDir = getLibrarySkillsDir(config.libraryPath);
   const privateLibraryDir = getPrivateLibraryPath(config);
@@ -278,9 +299,12 @@ export async function syncGlobal(
     }
 
     const keepNames = new Set([...desired].filter((s) => !missing.has(s)));
+    const extraSkillRoots = (config.extraLibraries ?? []).map((lib) =>
+      getLibrarySkillsDir(lib),
+    );
     const stale = await cleanupStaleLibraryLinks(
       targetDir,
-      [librarySkillsDir, privateLibraryDir],
+      [librarySkillsDir, privateLibraryDir, ...extraSkillRoots, ...extraCleanupRoots],
       keepNames,
     );
     for (const s of stale) removed.add(s);
@@ -427,7 +451,7 @@ async function writeManagedIgnoreFile(
   }
 
   await fs.mkdir(path.dirname(filePath), { recursive: true });
-  await fs.writeFile(filePath, nextContent, "utf8");
+  await writeFileAtomic(filePath, nextContent);
   return true;
 }
 
@@ -531,26 +555,58 @@ export async function syncGitExclude(
   projectDir: string,
   patterns: string[],
 ): Promise<boolean> {
-  const gitInfo = await resolveGitInfo(projectDir);
-  if (!gitInfo) return false;
-  const excludePath = path.join(gitInfo.commonGitDir, "info", "exclude");
-  // Scope the managed block per linked worktree so syncing worktree B does not
-  // clobber worktree A's patterns in the shared commonGitDir/info/exclude.
-  if (gitInfo.isWorktree) {
-    const wtKey = crypto
-      .createHash("sha256")
-      .update(normalizePathForCompare(projectDir))
-      .digest("hex")
-      .slice(0, 8);
-    return writeManagedIgnoreFile(
-      excludePath,
-      patterns,
-      true,
-      `# >>> skillctl managed (${wtKey}) >>>`,
-      `# <<< skillctl managed (${wtKey}) <<<`,
-    );
+  const directGit = await resolveGitInfo(projectDir);
+  if (directGit) {
+    const excludePath = path.join(directGit.commonGitDir, "info", "exclude");
+    // Scope the managed block per linked worktree so syncing worktree B does not
+    // clobber worktree A's patterns in the shared commonGitDir/info/exclude.
+    if (directGit.isWorktree) {
+      const wtKey = crypto
+        .createHash("sha256")
+        .update(normalizePathForCompare(projectDir))
+        .digest("hex")
+        .slice(0, 8);
+      return writeManagedIgnoreFile(
+        excludePath,
+        patterns,
+        true,
+        `# >>> skillctl managed (${wtKey}) >>>`,
+        `# <<< skillctl managed (${wtKey}) <<<`,
+      );
+    }
+    return writeManagedIgnoreFile(excludePath, patterns, true);
   }
-  return writeManagedIgnoreFile(excludePath, patterns, true);
+
+  // Nested monorepo workspace fallback: write workspace-prefixed patterns into
+  // the enclosing git repository's .git/info/exclude under a workspace-scoped marker.
+  const enclosing = await findEnclosingGitRepo(projectDir);
+  if (!enclosing) return false;
+  const enclosingGitInfo = await resolveGitInfo(enclosing.repoRoot);
+  if (!enclosingGitInfo) return false;
+  const relWs = path
+    .relative(enclosing.repoRoot, path.resolve(projectDir))
+    .split(path.sep)
+    .join("/");
+  if (!relWs || relWs.startsWith("..")) return false;
+
+  const excludePath = path.join(enclosingGitInfo.commonGitDir, "info", "exclude");
+  const escapedRelWs = relWs.replace(/([\\*?[\]#!])/g, "\\$1");
+  const prefixedPatterns = patterns.map((p) => `${escapedRelWs}/${p}`);
+  const canonicalWs = await fs
+    .realpath(projectDir)
+    .catch(() => path.resolve(projectDir));
+  const wsKey = crypto
+    .createHash("sha256")
+    .update(normalizePathForCompare(canonicalWs))
+    .digest("hex")
+    .slice(0, 8);
+  return writeManagedIgnoreFile(
+    excludePath,
+    prefixedPatterns,
+    true,
+    `# >>> skillctl managed (ws:${wsKey}) >>>`,
+    `# <<< skillctl managed (ws:${wsKey}) <<<`,
+  );
 }
 
 export async function syncGitIgnoreFile(
@@ -804,9 +860,12 @@ export async function syncProject(
       skillIgnorePatterns.push(`${target.relPrefix}/${pkgSkill.name}`);
     }
 
+    const extraSkillRoots = (config.extraLibraries ?? []).map((lib) =>
+      getLibrarySkillsDir(lib),
+    );
     const staleLib = await cleanupStaleLibraryLinks(
       target.dir,
-      [librarySkillsDir, privateLibraryDir, projectTempDir],
+      [librarySkillsDir, privateLibraryDir, projectTempDir, ...extraSkillRoots],
       desired,
     );
     for (const s of staleLib) removed.add(s);
@@ -939,6 +998,7 @@ export async function removeProjectSkillFiles(
 export async function syncRaycast(
   config: AppConfig,
   index: LibraryIndex,
+  extraCleanupRoots: string[] = [],
 ): Promise<SyncResult> {
   const librarySkillsDir = getLibrarySkillsDir(config.libraryPath);
   const privateLibraryDir = getPrivateLibraryPath(config);
@@ -1010,9 +1070,12 @@ export async function syncRaycast(
     linked.push(skillName);
   }
 
+  const extraSkillRoots = (config.extraLibraries ?? []).map((lib) =>
+    getLibrarySkillsDir(lib),
+  );
   const removed = await cleanupStaleLibraryLinks(
     raycastDir,
-    cleanupRoots,
+    [...cleanupRoots, ...extraSkillRoots, ...extraCleanupRoots],
     new Set(linked),
   );
 

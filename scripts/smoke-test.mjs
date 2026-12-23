@@ -162,6 +162,8 @@ try {
     "eval",
     "ui",
     "watch",
+    "mcp",
+    "profile",
   ]) {
     if (!helpOut.includes(cmd)) {
       throw new Error(`Expected "${cmd}" in --help output`);
@@ -369,6 +371,25 @@ try {
   ) {
     throw new Error(
       `Expected update -i --json to exit 1 with error (got code=${updateInteractiveJson.code}, stderr=${updateInteractiveJson.stderr})`,
+    );
+  }
+
+  // 6f4. v0.21.0 MCP config & named profiles
+  const mcpConfigJson = JSON.parse(
+    runCli(["mcp", "config", "--client", "claude", "--offline"]),
+  );
+  if (
+    mcpConfigJson.mcpServers?.skillctl?.command !== "skillctl" ||
+    !mcpConfigJson.mcpServers?.skillctl?.args?.includes("--offline")
+  ) {
+    throw new Error(
+      `Unexpected mcp config output: ${JSON.stringify(mcpConfigJson)}`,
+    );
+  }
+  const profileListJson = JSON.parse(runCli(["profile", "list", "--json"]));
+  if (typeof profileListJson.count !== "number" || !Array.isArray(profileListJson.profiles)) {
+    throw new Error(
+      `Unexpected profile list --json output: ${JSON.stringify(profileListJson)}`,
     );
   }
   const raycastStatusJson = JSON.parse(runCli(["raycast", "status", "--json"]));

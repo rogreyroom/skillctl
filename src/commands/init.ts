@@ -39,6 +39,7 @@ import {
   isHomeDirectory,
   isSafeSkillSegment,
   resolveSafeChildPath,
+  resolveWorkspaceProjectDir,
 } from "../paths.js";
 import { isInteractiveTty, sanitizeTerminalText } from "../ui.js";
 import type {
@@ -53,6 +54,7 @@ export interface InitOptions {
   claude?: boolean;
   yes?: boolean;
   dir?: string;
+  workspace?: string;
 }
 
 export async function runInitCommand(options: InitOptions): Promise<void> {
@@ -61,7 +63,28 @@ export async function runInitCommand(options: InitOptions): Promise<void> {
     process.exitCode = 1;
     return;
   }
-  const projectDir = path.resolve(options.dir ?? process.cwd());
+  let projectDir: string;
+  if (options.workspace) {
+    try {
+      const resolved = await resolveWorkspaceProjectDir(
+        options.dir,
+        options.workspace,
+      );
+      projectDir = resolved.workspaceDir;
+    } catch (err) {
+      console.error(
+        pc.red(
+          sanitizeTerminalText(
+            err instanceof Error ? err.message : String(err),
+          ),
+        ),
+      );
+      process.exitCode = 1;
+      return;
+    }
+  } else {
+    projectDir = path.resolve(options.dir ?? process.cwd());
+  }
   if (isHomeDirectory(projectDir)) {
     console.error(
       pc.red(
@@ -122,6 +145,7 @@ export async function runInitCommand(options: InitOptions): Promise<void> {
       projectDir,
       config.libraryPath,
       privateLibraryPath,
+      config.extraLibraries,
     );
 
     if (unmanaged.length > 0) {
@@ -228,6 +252,7 @@ export async function runInitCommand(options: InitOptions): Promise<void> {
   const librarySkills = await listLibrarySkills(
     config.libraryPath,
     privateLibraryPath,
+    config.extraLibraries,
   );
 
   if (librarySkills.length === 0) {
@@ -241,7 +266,9 @@ export async function runInitCommand(options: InitOptions): Promise<void> {
 
   const availableNames = new Set(librarySkills.map((s) => s.name));
   const globalSet = new Set(index.global);
-  const projectFacts = await scanProjectFacts(projectDir);
+  const projectFacts = await scanProjectFacts(projectDir, {
+    scanWorkspaces: !options.workspace,
+  });
   const [matches, groupMatches] = await Promise.all([
     detectProjectSkills(projectDir, index, availableNames, projectFacts),
     detectProjectGroups(projectDir, index, availableNames, projectFacts),

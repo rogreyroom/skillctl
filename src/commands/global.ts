@@ -89,6 +89,7 @@ export async function runGlobalAddCommand(
   const librarySkills = await listLibrarySkills(
     config.libraryPath,
     getPrivateLibraryPath(config),
+    config.extraLibraries,
   );
   const availableNames = new Set(librarySkills.map((s) => s.name));
   const globalSet = new Set(index.global);

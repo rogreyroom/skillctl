@@ -10,9 +10,23 @@ export interface AuditPolicyConfig {
   blockOnWarn?: boolean;
 }
 
+export interface ProfileConfig {
+  libraryPath: string;
+  privateLibraryPath?: string;
+  extraLibraries?: string[];
+  agents: {
+    claude: boolean;
+    antigravity: boolean;
+  };
+  extraTargets?: ExtraTargetsConfig;
+}
+
 export interface AppConfig {
   libraryPath: string;
   privateLibraryPath?: string;
+  extraLibraries?: string[];
+  activeProfile?: string;
+  profiles?: Record<string, ProfileConfig>;
   agents: {
     claude: boolean;
     antigravity: boolean;
@@ -101,6 +115,8 @@ export interface SkillInfo {
   dirPath: string;
   skillMdPath: string;
   isPrivate?: boolean;
+  isReadOnly?: boolean;
+  sourceLibrary?: string;
   frontmatterName?: string;
   description?: string;
   license?: string;

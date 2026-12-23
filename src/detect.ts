@@ -535,12 +535,16 @@ async function scanSingleDirFacts(
 
 export async function scanProjectFacts(
   projectDir: string,
+  options: { scanWorkspaces?: boolean } = {},
 ): Promise<ProjectFacts> {
   const deps = new Set<string>();
   const files = new Set<string>();
 
   await scanSingleDirFacts(projectDir, deps, files);
-  const workspaces = await discoverWorkspaceDirs(projectDir);
+  const workspaces =
+    options.scanWorkspaces === false
+      ? []
+      : await discoverWorkspaceDirs(projectDir);
   for (const wsDir of workspaces) {
     await scanSingleDirFacts(wsDir, deps, files);
   }

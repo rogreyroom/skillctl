@@ -342,6 +342,7 @@ export async function runRouteCommand(
   const librarySkills = await listLibrarySkills(
     config.libraryPath,
     privateLibraryPath,
+    config.extraLibraries,
   );
   const skillByName = new Map(librarySkills.map((s) => [s.name, s]));
   const globalSet = new Set(index.global);
@@ -366,6 +367,7 @@ export async function runRouteCommand(
       projectDir,
       config.libraryPath,
       privateLibraryPath,
+      config.extraLibraries,
     );
     const projectTempDir = getProjectTempSkillsDir(projectDir);
     const projectAgentsDir = getProjectAgentsSkillsDir(projectDir);

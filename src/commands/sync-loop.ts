@@ -17,6 +17,7 @@ import {
   computeDirHash,
   loadLibraryIndex,
   refreshRecordedSkillHash,
+  resolveSkillSourceDir,
 } from "../library.js";
 import { copySkillDir, pathExists } from "../linker.js";
 import {
@@ -182,7 +183,9 @@ export async function runDiffCommand(
       process.exitCode = 1;
       continue;
     }
-    const libPath = resolveSafeChildPath(librarySkillsDir, name);
+    const resolvedSource = await resolveSkillSourceDir(config, name);
+    const libPath =
+      resolvedSource?.dir ?? resolveSafeChildPath(librarySkillsDir, name);
     const projPath = resolveSafeChildPath(projectSkillsDir, name);
 
     if (!(await pathExists(projPath))) {
@@ -433,6 +436,17 @@ export async function runPromoteCommand(
       console.error(
         pc.red(
           `Refusing to promote "${sanitizeTerminalText(name)}": ${projPath} is a symlink, not a copied directory.`,
+        ),
+      );
+      process.exitCode = 1;
+      continue;
+    }
+
+    const resolvedForPromote = await resolveSkillSourceDir(config, name);
+    if (resolvedForPromote?.isReadOnly) {
+      console.error(
+        pc.red(
+          `Refusing to promote "${sanitizeTerminalText(name)}": skill comes from read-only extra library (${sanitizeTerminalText(resolvedForPromote.sourceLibrary ?? "")}).`,
         ),
       );
       process.exitCode = 1;
