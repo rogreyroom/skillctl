@@ -27,13 +27,7 @@ import {
   resolveSafeChildPath,
 } from "../paths.js";
 import type { SkillInfo } from "../types.js";
-import {
-  badge,
-  icons,
-  padEndVisible,
-  sanitizeTerminalText,
-  sectionHeader,
-} from "../ui.js";
+import { badge, icons, padEndVisible, sanitizeTerminalText, sectionHeader } from "../ui.js";
 
 const MAX_REF_SCAN_DEPTH = 5;
 const MAX_REF_SCAN_FILES = 100;
@@ -168,9 +162,7 @@ function renderBar(
   }
 }
 
-export async function runBudgetCommand(
-  options: BudgetCommandOptions = {},
-): Promise<void> {
+export async function runBudgetCommand(options: BudgetCommandOptions = {}): Promise<void> {
   if (options.global && options.project) {
     console.error(
       pc.red(
@@ -187,8 +179,7 @@ export async function runBudgetCommand(
       ? "project"
       : "combined";
 
-  const projectDir =
-    scopeMode === "global" ? undefined : await resolveProjectDir(options.dir);
+  const projectDir = scopeMode === "global" ? undefined : await resolveProjectDir(options.dir);
   const config = await loadConfig();
   const privateLibraryPath = getPrivateLibraryPath(config);
   const index = await loadLibraryIndex(config.libraryPath);
@@ -202,12 +193,7 @@ export async function runBudgetCommand(
 
   const collected = new Map<string, { info: SkillInfo; scopes: Set<string> }>();
 
-  const addSkill = (
-    name: string,
-    info: SkillInfo,
-    scopeLabel: string,
-    preferInfo = false,
-  ) => {
+  const addSkill = (name: string, info: SkillInfo, scopeLabel: string, preferInfo = false) => {
     const existing = collected.get(name);
     if (existing) {
       if (preferInfo) existing.info = info;
@@ -293,8 +279,7 @@ export async function runBudgetCommand(
     const descriptionTokens = estimateTokens(descriptionChars);
     const bodyLines = info.bodyLines ?? 0;
     const skillMdTokens =
-      info.estimatedTokens ??
-      estimateTokens(descriptionChars + (info.bodyChars ?? 0));
+      info.estimatedTokens ?? estimateTokens(descriptionChars + (info.bodyChars ?? 0));
     const referencesTokens = estimateTokens(refs.chars);
     const totalBodyTokens = skillMdTokens + referencesTokens;
     const splitCandidate =
@@ -302,9 +287,7 @@ export async function runBudgetCommand(
       skillMdTokens > RECOMMENDED_MAX_SKILL_BODY_TOKENS;
 
     const isGlobal = globalSet.has(name) && scopes.has("global");
-    const indexEntry = Object.hasOwn(index.skills, name)
-      ? index.skills[name]
-      : undefined;
+    const indexEntry = Object.hasOwn(index.skills, name) ? index.skills[name] : undefined;
     const hasMatchRule = Boolean(
       indexEntry?.match?.deps?.length || indexEntry?.match?.files?.length,
     );
@@ -313,8 +296,7 @@ export async function runBudgetCommand(
     if (isGlobal && scopeMode !== "project") {
       if (hasMatchRule) {
         demoteCandidate = true;
-        demoteReason =
-          "has stack-specific match rules — better scoped per project";
+        demoteReason = "has stack-specific match rules — better scoped per project";
       } else if (globalBudgetHeavy && descriptionTokens >= 80) {
         demoteCandidate = true;
         demoteReason = `heavy always-on description (~${descriptionTokens} tokens/session)`;
@@ -339,8 +321,7 @@ export async function runBudgetCommand(
   }
 
   const byDescTokens = [...entries].sort(
-    (a, b) =>
-      b.descriptionTokens - a.descriptionTokens || a.name.localeCompare(b.name),
+    (a, b) => b.descriptionTokens - a.descriptionTokens || a.name.localeCompare(b.name),
   );
   const byBodyTokens = [...entries].sort(
     (a, b) => b.totalBodyTokens - a.totalBodyTokens || a.name.localeCompare(b.name),
@@ -353,24 +334,16 @@ export async function runBudgetCommand(
   const totalBodyTokens = totalSkillMdTokens + totalRefsTokens;
 
   const recommendedDescChars =
-    scopeMode === "global"
-      ? RECOMMENDED_MAX_GLOBAL_DESC_CHARS
-      : RECOMMENDED_MAX_PROJECT_DESC_CHARS;
+    scopeMode === "global" ? RECOMMENDED_MAX_GLOBAL_DESC_CHARS : RECOMMENDED_MAX_PROJECT_DESC_CHARS;
   const recommendedMaxSkills =
-    scopeMode === "global"
-      ? RECOMMENDED_MAX_GLOBAL_SKILLS
-      : RECOMMENDED_MAX_PROJECT_SKILLS;
+    scopeMode === "global" ? RECOMMENDED_MAX_GLOBAL_SKILLS : RECOMMENDED_MAX_PROJECT_SKILLS;
   const recommendedDescTokens = estimateTokens(recommendedDescChars);
   const budgetHeavy =
-    entries.length > recommendedMaxSkills ||
-    totalDescChars > recommendedDescChars;
+    entries.length > recommendedMaxSkills || totalDescChars > recommendedDescChars;
 
   const splitCandidates = byBodyTokens.filter((e) => e.splitCandidate);
   const demoteCandidates = byDescTokens.filter((e) => e.demoteCandidate);
-  const demoteTokenSavings = demoteCandidates.reduce(
-    (s, e) => s + e.descriptionTokens,
-    0,
-  );
+  const demoteTokenSavings = demoteCandidates.reduce((s, e) => s + e.descriptionTokens, 0);
 
   if (options.json) {
     console.log(
@@ -432,20 +405,13 @@ export async function runBudgetCommand(
   // 1. Always-on description token budget
   const pct = Math.round((totalDescTokens / Math.max(recommendedDescTokens, 1)) * 100);
   const summaryColor =
-    pct > 100 || entries.length > recommendedMaxSkills
-      ? "red"
-      : pct >= 75
-        ? "yellow"
-        : "green";
+    pct > 100 || entries.length > recommendedMaxSkills ? "red" : pct >= 75 ? "yellow" : "green";
   const utilBar = renderBar(totalDescTokens, recommendedDescTokens, 24, summaryColor);
   console.log(
     `\n  ${pc.bold("Always-on description tokens")}  ${utilBar}  ${pc.bold(`~${totalDescTokens}`)} / ~${recommendedDescTokens} tokens ${pc.dim(`(${entries.length}/${recommendedMaxSkills} skills · ${pct}%)`)}`,
   );
 
-  const nameWidth = Math.min(
-    28,
-    Math.max(12, ...entries.map((e) => e.name.length)),
-  );
+  const nameWidth = Math.min(28, Math.max(12, ...entries.map((e) => e.name.length)));
   const maxDescTok = Math.max(1, ...byDescTokens.map((e) => e.descriptionTokens));
   for (const item of byDescTokens) {
     const safeName = padEndVisible(pc.bold(sanitizeTerminalText(item.name)), nameWidth);

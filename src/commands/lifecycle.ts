@@ -22,12 +22,7 @@ import {
   saveLibraryIndex,
   skipLeadingPreamble,
 } from "../library.js";
-import {
-  pathExists,
-  syncGlobal,
-  syncProject,
-  syncRaycast,
-} from "../linker.js";
+import { pathExists, syncGlobal, syncProject, syncRaycast } from "../linker.js";
 import {
   expandHome,
   getGlobalAgentsSkillsDir,
@@ -44,12 +39,7 @@ import {
   resolveSafeChildPath,
   writeFileAtomic,
 } from "../paths.js";
-import {
-  badge,
-  icons,
-  isInteractiveTty,
-  sanitizeTerminalText,
-} from "../ui.js";
+import { badge, icons, isInteractiveTty, sanitizeTerminalText } from "../ui.js";
 
 export interface UninstallCommandOptions {
   yes?: boolean;
@@ -69,10 +59,7 @@ export interface ReferencedProjectInfo {
  * 2) case-insensitive filesystems (APFS/NTFS) cannot delete a directory under a mismatched case
  *    while leaving orphaned metadata in `index.yaml`.
  */
-async function hasExactSkillEntry(
-  parentDir: string,
-  skillName: string,
-): Promise<boolean> {
+async function hasExactSkillEntry(parentDir: string, skillName: string): Promise<boolean> {
   try {
     const entries = await fs.readdir(parentDir);
     if (!entries.includes(skillName)) return false;
@@ -108,10 +95,7 @@ export async function runUninstallSkillCommand(
   let rawTargets = [...new Set(skillNames.map((s) => s.trim()).filter(Boolean))];
   if (rawTargets.length === 0) {
     if (!options.json && isInteractiveTty()) {
-      const librarySkills = await listLibrarySkills(
-        config.libraryPath,
-        privateLibraryDir,
-      );
+      const librarySkills = await listLibrarySkills(config.libraryPath, privateLibraryDir);
       if (librarySkills.length === 0) {
         console.log(pc.dim("No skills in library to uninstall."));
         return;
@@ -140,8 +124,7 @@ export async function runUninstallSkillCommand(
         return;
       }
     } else {
-      const msg =
-        "Specify skill name(s) to uninstall: `skillctl uninstall <skill...> --yes`";
+      const msg = "Specify skill name(s) to uninstall: `skillctl uninstall <skill...> --yes`";
       if (options.json) {
         emitJson({
           error: msg,
@@ -202,23 +185,21 @@ export async function runUninstallSkillCommand(
       hasExactSkillEntry(privateLibraryDir, name),
     ]);
     // Do not treat starter match-rule-only entries in index.yaml as installed skills
-    const skillMeta = Object.hasOwn(index.skills, name)
-      ? index.skills[name]
-      : undefined;
+    const skillMeta = Object.hasOwn(index.skills, name) ? index.skills[name] : undefined;
     const hasActiveMetadata = Boolean(
       skillMeta?.source ||
-        skillMeta?.private ||
-        skillMeta?.pinned ||
-        skillMeta?.commit ||
-        skillMeta?.defaultMode ||
-        (skillMeta?.tags && skillMeta.tags.length > 0) ||
-        (skillMeta?.auditIgnore && skillMeta.auditIgnore.length > 0) ||
-        (skillMeta?.doctorIgnore && skillMeta.doctorIgnore.length > 0) ||
-        index.global.includes(name) ||
-        config.raycast.pinned.includes(name) ||
-        Object.values(index.groups ?? {}).some(
-          (members) => Array.isArray(members) && members.includes(name),
-        ),
+      skillMeta?.private ||
+      skillMeta?.pinned ||
+      skillMeta?.commit ||
+      skillMeta?.defaultMode ||
+      (skillMeta?.tags && skillMeta.tags.length > 0) ||
+      (skillMeta?.auditIgnore && skillMeta.auditIgnore.length > 0) ||
+      (skillMeta?.doctorIgnore && skillMeta.doctorIgnore.length > 0) ||
+      index.global.includes(name) ||
+      config.raycast.pinned.includes(name) ||
+      Object.values(index.groups ?? {}).some(
+        (members) => Array.isArray(members) && members.includes(name),
+      ),
     );
     if (!hasPub && !hasPriv && !hasActiveMetadata) {
       missing.push(name);
@@ -269,10 +250,7 @@ export async function runUninstallSkillCommand(
       if (existing.local && Object.hasOwn(existing.local.skills, name)) {
         const entry = existing.local.skills[name]!;
         // Skip ephemeral `skillctl try` skills stored independently in projectTempDir
-        if (
-          entry.temp &&
-          (await pathExists(resolveSafeChildPath(projectTempDir, name)))
-        ) {
+        if (entry.temp && (await pathExists(resolveSafeChildPath(projectTempDir, name)))) {
           continue;
         }
         referencedProjects.push({
@@ -356,9 +334,7 @@ export async function runUninstallSkillCommand(
   const removedSet = new Set(removed);
   const removedFromGlobal = index.global.filter((g) => removedSet.has(g));
   const removedFromGroups: string[] = [];
-  const removedFromRaycast = config.raycast.pinned.filter((n) =>
-    removedSet.has(n),
-  );
+  const removedFromRaycast = config.raycast.pinned.filter((n) => removedSet.has(n));
 
   if (removed.length > 0) {
     let indexDirty = false;
@@ -406,17 +382,12 @@ export async function runUninstallSkillCommand(
     }
 
     if (removedFromRaycast.length > 0) {
-      config.raycast.pinned = config.raycast.pinned.filter(
-        (n) => !removedSet.has(n),
-      );
+      config.raycast.pinned = config.raycast.pinned.filter((n) => !removedSet.has(n));
       await saveConfig(config);
     }
 
     // Re-sync only targets that exist or were affected, guarding against symlinked target dirs
-    if (
-      removedFromGlobal.length > 0 ||
-      (await pathExists(getGlobalAgentsSkillsDir()))
-    ) {
+    if (removedFromGlobal.length > 0 || (await pathExists(getGlobalAgentsSkillsDir()))) {
       try {
         await syncGlobal(config, index);
       } catch {
@@ -468,7 +439,12 @@ export async function runUninstallSkillCommand(
   }
   if (removedFromGroups.length > 0) {
     console.log(
-      `  ${pc.dim(`Cleaned @group(s): ${removedFromGroups.sort().map((g) => `@${sanitizeTerminalText(g)}`).join(", ")}`)}`,
+      `  ${pc.dim(
+        `Cleaned @group(s): ${removedFromGroups
+          .sort()
+          .map((g) => `@${sanitizeTerminalText(g)}`)
+          .join(", ")}`,
+      )}`,
     );
   }
   if (removedFromRaycast.length > 0) {
@@ -477,12 +453,8 @@ export async function runUninstallSkillCommand(
     );
   }
   if (referencedProjects.length > 0) {
-    const linkedRefs = referencedProjects.filter((r) =>
-      r.scope.endsWith(":link"),
-    );
-    const copyRefs = referencedProjects.filter((r) =>
-      r.scope.endsWith(":copy"),
-    );
+    const linkedRefs = referencedProjects.filter((r) => r.scope.endsWith(":link"));
+    const copyRefs = referencedProjects.filter((r) => r.scope.endsWith(":copy"));
     if (linkedRefs.length > 0) {
       console.log(
         `  ${badge("WARN", "yellow")} ${pc.yellow(`${linkedRefs.length} tracked project link(s) still reference uninstalled skill(s). Run \`skillctl rm <skill>\` in those projects:`)}`,
@@ -501,9 +473,7 @@ export async function runUninstallSkillCommand(
   }
   if (missing.length > 0) {
     console.error(
-      pc.red(
-        `Skill(s) not found in library: ${missing.map(sanitizeTerminalText).join(", ")}`,
-      ),
+      pc.red(`Skill(s) not found in library: ${missing.map(sanitizeTerminalText).join(", ")}`),
     );
     process.exitCode = 1;
   }
@@ -601,12 +571,10 @@ function updateFrontmatterSkillName(content: string, newName: string): string {
       break;
     }
   }
-  const valuePart = (trailingComment
-    ? rawRest.slice(0, rawRest.length - trailingComment.length)
-    : rawRest
+  const valuePart = (
+    trailingComment ? rawRest.slice(0, rawRest.length - trailingComment.length) : rawRest
   ).trim();
-  const isMultilineValue =
-    valuePart === "" || /^[|>][-+]?\d*$/.test(valuePart);
+  const isMultilineValue = valuePart === "" || /^[|>][-+]?\d*$/.test(valuePart);
 
   // Drop indented continuation lines belonging to a multiline `name:` value
   let endIdx = nameLineIdx + 1;
@@ -785,22 +753,16 @@ export async function runRenameSkillCommand(
   // Collision checks across BOTH libraries (including case-only renames on Linux and cross-library shadows)
   const isCaseOnlyRename = oldName.toLowerCase() === newName.toLowerCase();
   if (await pathExists(resolveSafeChildPath(otherBaseDir, newName))) {
-    fail(
-      `A skill named "${sanitizeTerminalText(newName)}" already exists in ${otherBaseDir}.`,
-    );
+    fail(`A skill named "${sanitizeTerminalText(newName)}" already exists in ${otherBaseDir}.`);
     return;
   }
   if (isCaseOnlyRename) {
     if (await hasExactSkillEntry(baseDir, newName)) {
-      fail(
-        `A skill named "${sanitizeTerminalText(newName)}" already exists in your library.`,
-      );
+      fail(`A skill named "${sanitizeTerminalText(newName)}" already exists in your library.`);
       return;
     }
   } else if (await pathExists(newDir)) {
-    fail(
-      `A skill named "${sanitizeTerminalText(newName)}" already exists in your library.`,
-    );
+    fail(`A skill named "${sanitizeTerminalText(newName)}" already exists in your library.`);
     return;
   }
 
@@ -819,19 +781,17 @@ export async function runRenameSkillCommand(
     return;
   }
 
-  const existingNewMeta = Object.hasOwn(index.skills, newName)
-    ? index.skills[newName]
-    : undefined;
+  const existingNewMeta = Object.hasOwn(index.skills, newName) ? index.skills[newName] : undefined;
   const hasActiveNewMeta = Boolean(
     existingNewMeta &&
-      (existingNewMeta.source ||
-        existingNewMeta.private ||
-        existingNewMeta.pinned ||
-        existingNewMeta.commit ||
-        existingNewMeta.defaultMode ||
-        (existingNewMeta.tags && existingNewMeta.tags.length > 0) ||
-        (existingNewMeta.auditIgnore && existingNewMeta.auditIgnore.length > 0) ||
-        (existingNewMeta.doctorIgnore && existingNewMeta.doctorIgnore.length > 0)),
+    (existingNewMeta.source ||
+      existingNewMeta.private ||
+      existingNewMeta.pinned ||
+      existingNewMeta.commit ||
+      existingNewMeta.defaultMode ||
+      (existingNewMeta.tags && existingNewMeta.tags.length > 0) ||
+      (existingNewMeta.auditIgnore && existingNewMeta.auditIgnore.length > 0) ||
+      (existingNewMeta.doctorIgnore && existingNewMeta.doctorIgnore.length > 0)),
   );
   if (hasActiveNewMeta) {
     fail(
@@ -842,8 +802,7 @@ export async function runRenameSkillCommand(
 
   const hasGroupCollision = Object.values(index.groups ?? {}).some(
     (members) =>
-      Array.isArray(members) &&
-      members.some((m) => m !== oldName && m.toLowerCase() === newLower),
+      Array.isArray(members) && members.some((m) => m !== oldName && m.toLowerCase() === newLower),
   );
   if (hasGroupCollision) {
     fail(
@@ -879,9 +838,7 @@ export async function runRenameSkillCommand(
   if (Object.hasOwn(index.skills, oldName)) {
     const prevEntry = index.skills[oldName]!;
     delete index.skills[oldName];
-    index.skills[newName] = prevEntry.hash
-      ? { ...prevEntry, hash: newLibHash }
-      : prevEntry;
+    index.skills[newName] = prevEntry.hash ? { ...prevEntry, hash: newLibHash } : prevEntry;
     indexDirty = true;
   } else if (Object.hasOwn(index.skills, newName)) {
     // Do not silently inherit unrelated starter metadata when old skill had none
@@ -891,9 +848,7 @@ export async function runRenameSkillCommand(
 
   let updatedGlobal = false;
   if (index.global.includes(oldName)) {
-    index.global = [
-      ...new Set(index.global.map((g) => (g === oldName ? newName : g))),
-    ].sort();
+    index.global = [...new Set(index.global.map((g) => (g === oldName ? newName : g)))].sort();
     updatedGlobal = true;
     indexDirty = true;
   }
@@ -918,9 +873,7 @@ export async function runRenameSkillCommand(
   let updatedRaycast = false;
   if (config.raycast.pinned.includes(oldName)) {
     config.raycast.pinned = [
-      ...new Set(
-        config.raycast.pinned.map((n) => (n === oldName ? newName : n)),
-      ),
+      ...new Set(config.raycast.pinned.map((n) => (n === oldName ? newName : n))),
     ].sort();
     updatedRaycast = true;
     await saveConfig(config);
@@ -947,12 +900,8 @@ export async function runRenameSkillCommand(
     }
 
     const projectTempDir = getProjectTempSkillsDir(projectDir);
-    const hasShared = Boolean(
-      existing.shared && Object.hasOwn(existing.shared.skills, oldName),
-    );
-    const hasLocalRaw = Boolean(
-      existing.local && Object.hasOwn(existing.local.skills, oldName),
-    );
+    const hasShared = Boolean(existing.shared && Object.hasOwn(existing.shared.skills, oldName));
+    const hasLocalRaw = Boolean(existing.local && Object.hasOwn(existing.local.skills, oldName));
     const localIsTryTemp =
       hasLocalRaw &&
       Boolean(existing.local?.skills[oldName]?.temp) &&
@@ -992,8 +941,7 @@ export async function runRenameSkillCommand(
 
     const sharedEntry = hasShared ? existing.shared!.skills[oldName]! : undefined;
     const localEntry = hasLocal ? existing.local!.skills[oldName]! : undefined;
-    const isCopyInProject =
-      sharedEntry?.mode === "copy" || localEntry?.mode === "copy";
+    const isCopyInProject = sharedEntry?.mode === "copy" || localEntry?.mode === "copy";
     const baselineHash =
       (localEntry?.mode === "copy" ? localEntry.hash : undefined) ??
       (sharedEntry?.mode === "copy" ? sharedEntry.hash : undefined);
@@ -1030,8 +978,7 @@ export async function runRenameSkillCommand(
             if (st.isDirectory() && !st.isSymbolicLink()) {
               const curHash = await computeDirHash(oldCopyPath);
               const matchesBaseline =
-                (baselineHash !== undefined && curHash === baselineHash) ||
-                curHash === preLibHash;
+                (baselineHash !== undefined && curHash === baselineHash) || curHash === preLibHash;
               if (!matchesBaseline) {
                 projectCopyDrifted = true;
               }
@@ -1066,9 +1013,7 @@ export async function runRenameSkillCommand(
           const prev = existing.shared.skills[oldName]!;
           const nextEntry = {
             ...prev,
-            ...(prev.mode === "copy" && !projectCopyDrifted
-              ? { hash: newLibHash }
-              : {}),
+            ...(prev.mode === "copy" && !projectCopyDrifted ? { hash: newLibHash } : {}),
           };
           delete existing.shared.skills[oldName];
           existing.shared.skills[newName] = nextEntry;
@@ -1078,9 +1023,7 @@ export async function runRenameSkillCommand(
           const prev = existing.local.skills[oldName]!;
           const nextEntry = {
             ...prev,
-            ...(prev.mode === "copy" && !projectCopyDrifted
-              ? { hash: newLibHash }
-              : {}),
+            ...(prev.mode === "copy" && !projectCopyDrifted ? { hash: newLibHash } : {}),
           };
           delete existing.local.skills[oldName];
           existing.local.skills[newName] = nextEntry;
@@ -1221,16 +1164,19 @@ export async function runRenameSkillCommand(
   }
   if (updatedGroups.length > 0) {
     console.log(
-      `  ${pc.dim(`Updated @group(s): ${updatedGroups.sort().map((g) => `@${sanitizeTerminalText(g)}`).join(", ")}`)}`,
+      `  ${pc.dim(
+        `Updated @group(s): ${updatedGroups
+          .sort()
+          .map((g) => `@${sanitizeTerminalText(g)}`)
+          .join(", ")}`,
+      )}`,
     );
   }
   if (updatedRaycast) {
     console.log(`  ${pc.dim("Updated Raycast pin.")}`);
   }
   if (updatedProjects.length > 0) {
-    console.log(
-      `  ${pc.dim(`Updated ${updatedProjects.length} tracked project(s):`)}`,
-    );
+    console.log(`  ${pc.dim(`Updated ${updatedProjects.length} tracked project(s):`)}`);
     for (const dir of updatedProjects.sort()) {
       console.log(`    ${icons.bullet} ${pc.dim(sanitizeTerminalText(dir))}`);
     }

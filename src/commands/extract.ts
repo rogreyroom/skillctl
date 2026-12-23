@@ -25,13 +25,7 @@ import {
   resolveProjectDir,
   resolveSafeChildPath,
 } from "../paths.js";
-import {
-  badge,
-  icons,
-  isInteractiveTty,
-  sanitizeTerminalText,
-  sectionHeader,
-} from "../ui.js";
+import { badge, icons, isInteractiveTty, sanitizeTerminalText, sectionHeader } from "../ui.js";
 import { runProjectAddCommand } from "./project.js";
 
 export interface ParsedMarkdownSection {
@@ -116,9 +110,7 @@ export function parseMarkdownSections(content: string): ParsedMarkdownSection[] 
         }
       }
     } else {
-      const closeRe = new RegExp(
-        `^ {0,3}${inFence.char}{${inFence.len},}\\s*$`,
-      );
+      const closeRe = new RegExp(`^ {0,3}${inFence.char}{${inFence.len},}\\s*$`);
       if (closeRe.test(line)) {
         inFence = null;
       }
@@ -137,7 +129,10 @@ export function parseMarkdownSections(content: string): ParsedMarkdownSection[] 
         break;
       }
     }
-    const body = lines.slice(curr.lineIdx + 1, endLine).join("\n").trim();
+    const body = lines
+      .slice(curr.lineIdx + 1, endLine)
+      .join("\n")
+      .trim();
     sections.push({
       heading: curr.heading,
       level: curr.level,
@@ -182,7 +177,9 @@ export async function runExtractCommand(
       !isPathInside(targetFile, resolvedProjectDir)
     ) {
       console.error(
-        pc.red(`Refusing to extract from path outside project: "${sanitizeTerminalText(fileArg)}".`),
+        pc.red(
+          `Refusing to extract from path outside project: "${sanitizeTerminalText(fileArg)}".`,
+        ),
       );
       process.exitCode = 1;
       return;
@@ -192,10 +189,7 @@ export async function runExtractCommand(
         fs.realpath(resolvedProjectDir),
         fs.realpath(targetFile),
       ]);
-      if (
-        !pathsEqual(realTarget, realProject) &&
-        !isPathInside(realTarget, realProject)
-      ) {
+      if (!pathsEqual(realTarget, realProject) && !isPathInside(realTarget, realProject)) {
         console.error(
           pc.red(
             `Refusing to extract from symlink resolving outside project: "${sanitizeTerminalText(fileArg)}".`,
@@ -213,9 +207,7 @@ export async function runExtractCommand(
   try {
     content = await fs.readFile(targetFile, "utf8");
   } catch {
-    console.error(
-      pc.red(`File not found or unreadable: ${sanitizeTerminalText(targetFile)}`),
-    );
+    console.error(pc.red(`File not found or unreadable: ${sanitizeTerminalText(targetFile)}`));
     process.exitCode = 1;
     return;
   }
@@ -303,14 +295,8 @@ export async function runExtractCommand(
     `Provides ${chosenSection.heading} workflow instructions extracted from ${path.basename(targetFile)}. Use when working on ${chosenSection.heading.toLowerCase()}.`;
 
   const config = await loadConfig();
-  const skillDir = resolveSafeChildPath(
-    getLibrarySkillsDir(config.libraryPath),
-    skillName,
-  );
-  const privateSkillDir = resolveSafeChildPath(
-    getPrivateLibraryPath(config),
-    skillName,
-  );
+  const skillDir = resolveSafeChildPath(getLibrarySkillsDir(config.libraryPath), skillName);
+  const privateSkillDir = resolveSafeChildPath(getPrivateLibraryPath(config), skillName);
   const skillMdPath = path.join(skillDir, "SKILL.md");
 
   if (!options.dryRun && !options.overwrite && (await pathExists(skillDir))) {

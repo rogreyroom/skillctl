@@ -8,19 +8,10 @@ import {
   scanProjectFacts,
   type ProjectFacts,
 } from "./detect.js";
-import {
-  discoverProjectUnmanagedSkills,
-  estimateTokens,
-  loadLibraryIndex,
-} from "./library.js";
+import { discoverProjectUnmanagedSkills, estimateTokens, loadLibraryIndex } from "./library.js";
 import { getPrivateLibraryPath, normalizePathForCompare } from "./paths.js";
 import { sanitizeTerminalText } from "./ui.js";
-import type {
-  AppConfig,
-  LibraryIndex,
-  SkillInfo,
-  SkillMatchRule,
-} from "./types.js";
+import type { AppConfig, LibraryIndex, SkillInfo, SkillMatchRule } from "./types.js";
 
 const MAX_SUGGEST_READ_BYTES = 512 * 1024;
 
@@ -162,7 +153,13 @@ export const STACK_CATALOG: StackCatalogEntry[] = [
     id: "docker",
     label: "Docker",
     suggestedSkillName: "docker-containers",
-    files: ["Dockerfile", "docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml"],
+    files: [
+      "Dockerfile",
+      "docker-compose.yml",
+      "docker-compose.yaml",
+      "compose.yml",
+      "compose.yaml",
+    ],
     keywords: ["docker", "dockerfile", "compose"],
     reason: "Multi-stage builds, layer caching, and local compose workflows",
   },
@@ -471,9 +468,7 @@ async function analyzeInstructionFiles(
         if (headingMatch) {
           if (current) sections.push(current);
           // Only strip ATX closing hashes preceded by whitespace (preserves `## C#` / `## F#`)
-          const cleanedHeading = headingMatch[1]!
-            .replace(/\s+#+\s*$/, "")
-            .trim();
+          const cleanedHeading = headingMatch[1]!.replace(/\s+#+\s*$/, "").trim();
           current = {
             heading: cleanedHeading,
             startLine: i + 1,
@@ -496,8 +491,7 @@ async function analyzeInstructionFiles(
       const isProcedural = PROCEDURAL_HEADING_RE.test(sec.heading);
 
       const shouldSuggest =
-        (isProcedural && sectionTokens >= 120) ||
-        (fileTokens >= 1500 && sectionTokens >= 300);
+        (isProcedural && sectionTokens >= 120) || (fileTokens >= 1500 && sectionTokens >= 300);
 
       if (!shouldSuggest) continue;
 
@@ -558,15 +552,9 @@ async function analyzeMcpServers(
       seenServers.add(clean);
 
       // Check hyphen, space, and underscore variants in active skills
-      const variants = [
-        clean,
-        clean.replace(/-/g, " "),
-        clean.replace(/-/g, "_"),
-      ];
+      const variants = [clean, clean.replace(/-/g, " "), clean.replace(/-/g, "_")];
       const alreadyCovered = variants.some((v) =>
-        new RegExp(`(?:^|[^a-z0-9])${escapeRegExp(v)}(?:$|[^a-z0-9])`, "i").test(
-          activeHaystack,
-        ),
+        new RegExp(`(?:^|[^a-z0-9])${escapeRegExp(v)}(?:$|[^a-z0-9])`, "i").test(activeHaystack),
       );
 
       if (!alreadyCovered) {
@@ -590,15 +578,13 @@ async function analyzeWorkflowCandidates(
   const candidates: WorkflowCandidateSuggestion[] = [];
   const seenNames = new Set<string>();
   const activeNames = [...activeSkills];
-  const hasActiveMatching = (re: RegExp): boolean =>
-    activeNames.some((n) => re.test(n));
+  const hasActiveMatching = (re: RegExp): boolean => activeNames.some((n) => re.test(n));
 
   const pkgDirs = [projectDir, ...workspaces];
   for (const dir of pkgDirs) {
     const pkgPath = path.join(dir, "package.json");
     const relSource =
-      path.relative(projectDir, pkgPath).split(path.sep).join("/") ||
-      "package.json";
+      path.relative(projectDir, pkgPath).split(path.sep).join("/") || "package.json";
     try {
       const stat = await fs.stat(pkgPath);
       if (!stat.isFile() || stat.size > MAX_SUGGEST_READ_BYTES) continue;
@@ -608,11 +594,7 @@ async function analyzeWorkflowCandidates(
         continue;
       }
       const rawScripts = (parsed as Record<string, unknown>).scripts;
-      if (
-        !rawScripts ||
-        typeof rawScripts !== "object" ||
-        Array.isArray(rawScripts)
-      ) {
+      if (!rawScripts || typeof rawScripts !== "object" || Array.isArray(rawScripts)) {
         continue;
       }
 
@@ -624,9 +606,7 @@ async function analyzeWorkflowCandidates(
         reason: string;
       }> = [];
 
-      for (const [key, rawCmd] of Object.entries(
-        rawScripts as Record<string, unknown>,
-      )) {
+      for (const [key, rawCmd] of Object.entries(rawScripts as Record<string, unknown>)) {
         if (typeof rawCmd !== "string") continue;
         const cmdPreview = rawCmd.replace(/\s+/g, " ").trim().slice(0, 60);
         if (/\brelease\b/i.test(key)) {
@@ -711,9 +691,7 @@ export async function inferLibraryMatchRules(
     for (const cat of STACK_CATALOG) {
       const hit = cat.keywords.some((kw) => {
         const escaped = escapeRegExp(kw);
-        return new RegExp(`(?:^|[^a-z0-9])${escaped}(?:$|[^a-z0-9])`, "i").test(
-          nameAndDesc,
-        );
+        return new RegExp(`(?:^|[^a-z0-9])${escaped}(?:$|[^a-z0-9])`, "i").test(nameAndDesc);
       });
       if (!hit) continue;
       for (const d of cat.deps ?? []) matchedDeps.add(d);
@@ -785,9 +763,7 @@ export async function analyzeProjectSuggestions(
 
     // Exists in library (not yet enabled in this project)?
     const matchingLibSkills = librarySkills.filter(
-      (s) =>
-        !activeSkillSet.has(s.name) &&
-        skillMatchesCatalog(s, index.skills[s.name], cat),
+      (s) => !activeSkillSet.has(s.name) && skillMatchesCatalog(s, index.skills[s.name], cat),
     );
     if (matchingLibSkills.length > 0) {
       for (const libSkill of matchingLibSkills) {
@@ -819,12 +795,7 @@ export async function analyzeProjectSuggestions(
   }
 
   const availableSkillNames = new Set(librarySkills.map((s) => s.name));
-  const matchedGroups = await detectProjectGroups(
-    projectDir,
-    index,
-    availableSkillNames,
-    facts,
-  );
+  const matchedGroups = await detectProjectGroups(projectDir, index, availableSkillNames, facts);
   const groupsToEnable: GroupEnableSuggestion[] = [];
   const skillsCoveredByGroupSuggestion = new Set<string>();
   for (const gm of matchedGroups) {

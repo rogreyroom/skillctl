@@ -22,13 +22,7 @@ import {
   resolveProjectDir,
   resolveSafeChildPath,
 } from "../paths.js";
-import {
-  badge,
-  icons,
-  padEndVisible,
-  sanitizeTerminalText,
-  sectionHeader,
-} from "../ui.js";
+import { badge, icons, padEndVisible, sanitizeTerminalText, sectionHeader } from "../ui.js";
 
 export interface RouteCandidateSkill {
   name: string;
@@ -203,8 +197,7 @@ export function simulatePromptRouting(
     const isExcluded =
       negativeMatches.length > 0 &&
       (matchedKeywords.length === 0 ||
-        (negativeMatches.length >= matchedKeywords.length &&
-          nameMatches.length === 0));
+        (negativeMatches.length >= matchedKeywords.length && nameMatches.length === 0));
 
     if (isExcluded) {
       excluded.push({
@@ -224,22 +217,15 @@ export function simulatePromptRouting(
       continue;
     }
 
-    const promptCoverage =
-      promptTokens.size > 0 ? matchedKeywords.length / promptTokens.size : 0;
+    const promptCoverage = promptTokens.size > 0 ? matchedKeywords.length / promptTokens.size : 0;
     const skillPrecision =
-      positiveUniverse.size > 0
-        ? matchedKeywords.length / positiveUniverse.size
-        : 0;
-    const nameBoost =
-      nameTokens.size > 0 ? (nameMatches.length / nameTokens.size) * 0.25 : 0;
+      positiveUniverse.size > 0 ? matchedKeywords.length / positiveUniverse.size : 0;
+    const nameBoost = nameTokens.size > 0 ? (nameMatches.length / nameTokens.size) * 0.25 : 0;
     const negPenalty = negativeMatches.length * 0.15;
 
     const rawScore = Math.max(
       0,
-      Math.min(
-        1,
-        promptCoverage * 0.55 + skillPrecision * 0.35 + nameBoost - negPenalty,
-      ),
+      Math.min(1, promptCoverage * 0.55 + skillPrecision * 0.35 + nameBoost - negPenalty),
     );
     const score = Math.max(1, Math.round(rawScore * 100));
 
@@ -276,10 +262,7 @@ export function simulatePromptRouting(
   if (matches.length >= 2) {
     const first = matches[0]!;
     const second = matches[1]!;
-    if (
-      first.score > 0 &&
-      (second.score >= first.score * 0.8 || first.score - second.score <= 8)
-    ) {
+    if (first.score > 0 && (second.score >= first.score * 0.8 || first.score - second.score <= 8)) {
       ambiguous = true;
       warnings.push(
         `Ambiguous routing: "${first.name}" (${first.score}%) and "${second.name}" (${second.score}%) scored closely for this prompt. Clarify descriptions or add "Do not use for..." negative triggers.`,
@@ -455,30 +438,20 @@ export async function runRouteCommand(
     ? `all library (${simulation.totalEvaluated} skills)`
     : `active (${simulation.totalEvaluated} skills · ${sanitizeTerminalText(path.basename(projectDir!))})`;
   console.log(sectionHeader("skillctl route", scopeLabel));
-  console.log(
-    `  ${pc.dim("Prompt:")} ${sanitizeTerminalText(prompt)}`,
-  );
+  console.log(`  ${pc.dim("Prompt:")} ${sanitizeTerminalText(prompt)}`);
   console.log(
     `  ${pc.dim("Keywords:")} ${simulation.promptKeywords.length > 0 ? simulation.promptKeywords.join(", ") : pc.dim("(none extracted)")}`,
   );
 
   if (simulation.matches.length === 0) {
-    console.log(
-      `\n  ${icons.warn} ${pc.yellow("No active skills matched this prompt.")}`,
-    );
+    console.log(`\n  ${icons.warn} ${pc.yellow("No active skills matched this prompt.")}`);
   } else {
     console.log(`\n  ${pc.bold("Ranked matches")}`);
-    const nameWidth = Math.min(
-      28,
-      Math.max(12, ...simulation.matches.map((m) => m.name.length)),
-    );
+    const nameWidth = Math.min(28, Math.max(12, ...simulation.matches.map((m) => m.name.length)));
     simulation.matches.forEach((m, idx) => {
       const rank = pc.dim(`${idx + 1}.`);
       const safeName = padEndVisible(pc.bold(sanitizeTerminalText(m.name)), nameWidth);
-      const scoreBadge = badge(
-        `${m.score}%`,
-        idx === 0 ? "green" : m.score >= 50 ? "cyan" : "dim",
-      );
+      const scoreBadge = badge(`${m.score}%`, idx === 0 ? "green" : m.score >= 50 ? "cyan" : "dim");
       const scopeBadges = m.scopes
         .map((rawScope) => {
           const s = sanitizeTerminalText(rawScope);
@@ -494,9 +467,7 @@ export async function runRouteCommand(
         m.negativeMatches.length > 0
           ? ` ${pc.yellow(`(negative hits: ${m.negativeMatches.join(", ")})`)}`
           : "";
-      console.log(
-        `    ${rank} ${safeName} ${scoreBadge} ${scopeBadges}  ${kwText}${negNote}`,
-      );
+      console.log(`    ${rank} ${safeName} ${scoreBadge} ${scopeBadges}  ${kwText}${negNote}`);
     });
   }
 

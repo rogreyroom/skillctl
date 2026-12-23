@@ -2,16 +2,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import {
-  AUDIT_RULE_CODES,
-  AUDIT_RULE_SEVERITIES,
-  auditSkillDir,
-} from "../src/audit.js";
+import { AUDIT_RULE_CODES, AUDIT_RULE_SEVERITIES, auditSkillDir } from "../src/audit.js";
 import { createProgram } from "../src/cli.js";
-import {
-  generateCompletionScript,
-  TOP_LEVEL_COMMANDS,
-} from "../src/commands/completion.js";
+import { generateCompletionScript, TOP_LEVEL_COMMANDS } from "../src/commands/completion.js";
 import { DOCTOR_IGNORE_CODES, inspectSkillDir } from "../src/library.js";
 
 const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -42,13 +35,10 @@ function introspectCliCommands(): {
     aliases.push(...cmd.aliases());
 
     const visibleSubs = cmd.commands.filter(
-      (sub) => !Boolean((sub as unknown as { _hidden?: boolean })._hidden),
+      (sub) => !(sub as unknown as { _hidden?: boolean })._hidden,
     );
     if (visibleSubs.length > 0) {
-      subcommands[name] = visibleSubs.flatMap((sub) => [
-        sub.name(),
-        ...sub.aliases(),
-      ]);
+      subcommands[name] = visibleSubs.flatMap((sub) => [sub.name(), ...sub.aliases()]);
     }
   }
 
@@ -73,9 +63,7 @@ function parseDocsAuditRules(html: string): Array<{ code: string; sev: string }>
   return rules;
 }
 
-function parseDocsCommands(
-  html: string,
-): Array<{ base: string; args: string[] }> {
+function parseDocsCommands(html: string): Array<{ base: string; args: string[] }> {
   const blockMatch = html.match(/const COMMANDS = \[([\s\S]*?)\r?\n[ \t]*\];/);
   if (!blockMatch?.[1]) {
     throw new Error("Could not locate `const COMMANDS = [...]` in docs/index.html");
@@ -114,9 +102,7 @@ function extractPwshTopLevel(pwsh: string): string[] {
 
 function extractZshSubcommands(zsh: string, parent: string): string[] {
   const caseBlock =
-    zsh.match(
-      new RegExp(`(?:^|\\r?\\n)\\s*${escapeRegExp(parent)}\\)([\\s\\S]*?);;`),
-    )?.[1] ?? "";
+    zsh.match(new RegExp(`(?:^|\\r?\\n)\\s*${escapeRegExp(parent)}\\)([\\s\\S]*?);;`))?.[1] ?? "";
   const valuesMatch = caseBlock.match(/_values\s+'subcommand'\s+([^\r\n]+)/);
   if (valuesMatch?.[1]) {
     return valuesMatch[1].trim().split(/\s+/).filter(Boolean);
@@ -131,9 +117,7 @@ function extractZshSubcommands(zsh: string, parent: string): string[] {
 
 function extractBashSubcommands(bash: string, parent: string): string[] {
   const caseBlock =
-    bash.match(
-      new RegExp(`(?:^|\\r?\\n)\\s*${escapeRegExp(parent)}\\)([\\s\\S]*?);;`),
-    )?.[1] ?? "";
+    bash.match(new RegExp(`(?:^|\\r?\\n)\\s*${escapeRegExp(parent)}\\)([\\s\\S]*?);;`))?.[1] ?? "";
   const m = caseBlock.match(
     /COMP_CWORD\}\s*-eq\s*2\s*\]\];\s*then\r?\n\s*_skillctl_set_compreply\s+"([^"]+)"/,
   );
@@ -146,9 +130,8 @@ function extractBashSubcommands(bash: string, parent: string): string[] {
 function extractFishSubcommands(fish: string, parent: string): string[] {
   const line = fish
     .split(/\r?\n/)
-    .find(
-      (l) =>
-        l.includes(`-n "__fish_seen_subcommand_from ${parent}; and not __fish_seen_subcommand_from `),
+    .find((l) =>
+      l.includes(`-n "__fish_seen_subcommand_from ${parent}; and not __fish_seen_subcommand_from `),
     );
   const m = line?.match(/-a\s+"([^"]+)"/);
   return (m?.[1] ?? "")
@@ -159,10 +142,7 @@ function extractFishSubcommands(fish: string, parent: string): string[] {
 }
 
 function extractPwshSubcommands(pwsh: string, parent: string): string[] {
-  const line =
-    pwsh
-      .split(/\r?\n/)
-      .find((l) => l.trimStart().startsWith(`'${parent}'`)) ?? "";
+  const line = pwsh.split(/\r?\n/).find((l) => l.trimStart().startsWith(`'${parent}'`)) ?? "";
   const m = line.match(/\{\s*@\(([^)]+)\)/);
   return [...(m?.[1] ?? "").matchAll(/'([^']+)'/g)].map((x) => x[1]!);
 }
@@ -192,13 +172,11 @@ describe("Contract consistency across CLI, audit rules, schemas, completions, an
     const skillPatternSchema = Object.values(
       indexSchema.properties?.skills?.patternProperties ?? {},
     )[0];
-    const schemaRules =
-      skillPatternSchema?.properties?.auditIgnore?.items?.enum ?? [];
+    const schemaRules = skillPatternSchema?.properties?.auditIgnore?.items?.enum ?? [];
     expect(new Set(schemaRules).size).toBe(schemaRules.length);
     expect([...schemaRules].sort()).toEqual([...codeRules].sort());
 
-    const schemaDoctorRules =
-      skillPatternSchema?.properties?.doctorIgnore?.items?.enum ?? [];
+    const schemaDoctorRules = skillPatternSchema?.properties?.doctorIgnore?.items?.enum ?? [];
     expect(new Set(schemaDoctorRules).size).toBe(schemaDoctorRules.length);
     expect([...schemaDoctorRules].sort()).toEqual([...DOCTOR_IGNORE_CODES].sort());
 
@@ -210,22 +188,15 @@ describe("Contract consistency across CLI, audit rules, schemas, completions, an
     expect([...docsRuleCodes].sort()).toEqual([...codeRules].sort());
 
     for (const rule of docsRules) {
-      expect(
-        rule.sev,
-        `docs/index.html severity mismatch for rule "${rule.code}"`,
-      ).toBe(AUDIT_RULE_SEVERITIES[rule.code as keyof typeof AUDIT_RULE_SEVERITIES]);
+      expect(rule.sev, `docs/index.html severity mismatch for rule "${rule.code}"`).toBe(
+        AUDIT_RULE_SEVERITIES[rule.code as keyof typeof AUDIT_RULE_SEVERITIES],
+      );
     }
 
     const total = codeRules.length;
-    const critCount = codeRules.filter(
-      (c) => AUDIT_RULE_SEVERITIES[c] === "critical",
-    ).length;
-    const warnCount = codeRules.filter(
-      (c) => AUDIT_RULE_SEVERITIES[c] === "warn",
-    ).length;
-    const infoCount = codeRules.filter(
-      (c) => AUDIT_RULE_SEVERITIES[c] === "info",
-    ).length;
+    const critCount = codeRules.filter((c) => AUDIT_RULE_SEVERITIES[c] === "critical").length;
+    const warnCount = codeRules.filter((c) => AUDIT_RULE_SEVERITIES[c] === "warn").length;
+    const infoCount = codeRules.filter((c) => AUDIT_RULE_SEVERITIES[c] === "info").length;
     expect(critCount + warnCount + infoCount).toBe(total);
 
     expect(html).toContain(`05 // ${total} static rules`);
@@ -273,9 +244,7 @@ describe("Contract consistency across CLI, audit rules, schemas, completions, an
       expect(new Set(extracted).size, `${shell} has duplicate top-level commands`).toBe(
         extracted.length,
       );
-      expect([...extracted].sort(), `${shell} top-level command drift`).toEqual(
-        expectedTopLevel,
-      );
+      expect([...extracted].sort(), `${shell} top-level command drift`).toEqual(expectedTopLevel);
     }
 
     // 3. Exact nested subcommand parity in ALL 4 shell completion scripts
@@ -289,10 +258,9 @@ describe("Contract consistency across CLI, audit rules, schemas, completions, an
         ["fish", extractFishSubcommands(fish, parent)],
         ["powershell", extractPwshSubcommands(pwsh, parent)],
       ] as const) {
-        expect(
-          [...new Set(extracted)].sort(),
-          `${shell} subcommand drift for "${parent}"`,
-        ).toEqual(expectedSubs);
+        expect([...new Set(extracted)].sort(), `${shell} subcommand drift for "${parent}"`).toEqual(
+          expectedSubs,
+        );
       }
     }
 
@@ -350,9 +318,7 @@ describe("Contract consistency across CLI, audit rules, schemas, completions, an
     expect(indexSchema.type).toBe("object");
     expect(indexSchema.properties).toBeTypeOf("object");
 
-    const manifestSchema = JSON.parse(
-      readRepoFile("docs/schemas/manifest.schema.json"),
-    ) as {
+    const manifestSchema = JSON.parse(readRepoFile("docs/schemas/manifest.schema.json")) as {
       $schema?: string;
       type?: string;
       properties?: Record<string, unknown>;

@@ -9,19 +9,13 @@ import { createDefaultConfig, saveConfig, saveProjectManifest } from "../src/con
 import { validateSafeRegexPattern } from "../src/evals.js";
 import { ensureLibraryScaffold } from "../src/library.js";
 import { shouldCheckForUpdates } from "../src/update-check.js";
-import {
-  getLibrarySkillsDir,
-  getProjectAgentsSkillsDir,
-} from "../src/paths.js";
+import { getLibrarySkillsDir, getProjectAgentsSkillsDir } from "../src/paths.js";
 import { runAuditCommand } from "../src/commands/audit.js";
 import { runDoctorCommand } from "../src/commands/doctor.js";
 import { runEvalCommand } from "../src/commands/eval.js";
 import { runFindCommand } from "../src/commands/find.js";
 import { runSearchCommand } from "../src/commands/library.js";
-import {
-  runProjectAddCommand,
-  runProjectSyncCommand,
-} from "../src/commands/project.js";
+import { runProjectAddCommand, runProjectSyncCommand } from "../src/commands/project.js";
 
 const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -251,10 +245,7 @@ describe("Phase 6 (v0.15.0): SARIF 2.1.0, Expanded Evals, and Offline Mode", () 
     let activeCount = 0;
     let maxObservedConcurrency = 0;
     const seenAgents = new Set<string>();
-    const mockRunner = async (opts: {
-      agent: string;
-      prompt: string;
-    }): Promise<string> => {
+    const mockRunner = async (opts: { agent: string; prompt: string }): Promise<string> => {
       seenAgents.add(opts.agent);
       activeCount++;
       maxObservedConcurrency = Math.max(maxObservedConcurrency, activeCount);
@@ -497,26 +488,24 @@ describe("Phase 6 (v0.15.0): SARIF 2.1.0, Expanded Evals, and Offline Mode", () 
     });
     monoCap.restore();
     const monoSarif = JSON.parse(monoCap.logs.join("\n"));
-    const monoUri =
-      monoSarif.runs[0].results[0].locations[0].physicalLocation.artifactLocation
-        .uri;
+    const monoUri = monoSarif.runs[0].results[0].locations[0].physicalLocation.artifactLocation.uri;
     expect(monoUri).toBe("packages/web/.agents/skills/mono-risky/SKILL.md");
     process.exitCode = 0;
 
     // 4. shouldCheckForUpdates suppresses network update checks on --offline, SKILLCTL_OFFLINE=1, and --format
     expect(shouldCheckForUpdates(["node", "skillctl", "doctor"], {}, true)).toBe(true);
-    expect(
-      shouldCheckForUpdates(["node", "skillctl", "doctor", "--offline"], {}, true),
-    ).toBe(false);
+    expect(shouldCheckForUpdates(["node", "skillctl", "doctor", "--offline"], {}, true)).toBe(
+      false,
+    );
     expect(
       shouldCheckForUpdates(["node", "skillctl", "doctor"], { SKILLCTL_OFFLINE: "1" }, true),
     ).toBe(false);
     expect(
       shouldCheckForUpdates(["node", "skillctl", "audit", "--format", "sarif"], {}, true),
     ).toBe(false);
-    expect(
-      shouldCheckForUpdates(["node", "skillctl", "eval", "--format=junit"], {}, true),
-    ).toBe(false);
+    expect(shouldCheckForUpdates(["node", "skillctl", "eval", "--format=junit"], {}, true)).toBe(
+      false,
+    );
 
     // 5. SKILLCTL_OFFLINE=1 env blocks find, while sync --install-missing --offline still installs from local paths
     const prevOfflineEnv = process.env.SKILLCTL_OFFLINE;

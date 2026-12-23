@@ -37,10 +37,7 @@ export interface OutdatedSkillDetail {
   note?: string;
 }
 
-export type LsRemoteRunner = (
-  repoUrl: string,
-  ref?: string,
-) => Promise<string | null>;
+export type LsRemoteRunner = (repoUrl: string, ref?: string) => Promise<string | null>;
 
 export interface OutdatedCommandOptions {
   group?: string;
@@ -87,11 +84,7 @@ export function buildUpstreamCompareUrl(
   }
   const fromLower = fromCommit.toLowerCase();
   const toLower = toCommit.toLowerCase();
-  if (
-    fromLower === toLower ||
-    fromLower.startsWith(toLower) ||
-    toLower.startsWith(fromLower)
-  ) {
+  if (fromLower === toLower || fromLower.startsWith(toLower) || toLower.startsWith(fromLower)) {
     return null;
   }
   const parsed = parseGitSource(source);
@@ -104,9 +97,7 @@ export function buildUpstreamCompareUrl(
   let host: string | null = null;
   let repoPath: string | null = null;
 
-  const scpMatch = repoUrl.match(
-    /^git@([A-Za-z0-9.-]+):(.+?)\/?(?:\.git)?\/?$/i,
-  );
+  const scpMatch = repoUrl.match(/^git@([A-Za-z0-9.-]+):(.+?)\/?(?:\.git)?\/?$/i);
   if (scpMatch) {
     host = scpMatch[1]!.toLowerCase();
     repoPath = scpMatch[2]!.replace(/\/+$/, "").replace(/\.git$/i, "");
@@ -130,9 +121,7 @@ export function buildUpstreamCompareUrl(
   const segments = repoPath.split("/").filter(Boolean);
   if (
     segments.length < 2 ||
-    segments.some(
-      (seg) => seg === "." || seg === ".." || !SAFE_REPO_SEGMENT_RE.test(seg),
-    )
+    segments.some((seg) => seg === "." || seg === ".." || !SAFE_REPO_SEGMENT_RE.test(seg))
   ) {
     return null;
   }
@@ -170,20 +159,16 @@ function parseLsRemoteSha(stdout: string): string | null {
   return fallback;
 }
 
-export async function defaultLsRemote(
-  repoUrl: string,
-  ref?: string,
-): Promise<string | null> {
+export async function defaultLsRemote(repoUrl: string, ref?: string): Promise<string | null> {
   if (ref && !isValidGitRef(ref)) {
     throw new Error(`Invalid git ref "${ref}".`);
   }
   const refSpec = ref ? `refs/heads/${ref}` : "HEAD";
   const env = { ...process.env, GIT_TERMINAL_PROMPT: "0" };
-  const { stdout } = await execFileAsync(
-    "git",
-    ["ls-remote", "--", repoUrl, refSpec],
-    { timeout: 15_000, env },
-  );
+  const { stdout } = await execFileAsync("git", ["ls-remote", "--", repoUrl, refSpec], {
+    timeout: 15_000,
+    env,
+  });
   const branchSha = parseLsRemoteSha(stdout);
   if (branchSha) return branchSha;
 
@@ -215,9 +200,7 @@ export async function collectOutdatedDetails(
   } else if (options.group !== undefined) {
     const groupName = options.group.trim().replace(/^@/, "");
     const members =
-      index.groups && Object.hasOwn(index.groups, groupName)
-        ? index.groups[groupName]
-        : undefined;
+      index.groups && Object.hasOwn(index.groups, groupName) ? index.groups[groupName] : undefined;
     if (!Array.isArray(members)) {
       return {
         isOffline,
@@ -361,9 +344,7 @@ export async function collectOutdatedDetails(
     try {
       remoteSha = await lsRemote(parsed.repoUrl, parsed.branch);
     } catch (err) {
-      queryError = redactUrlCredentials(
-        err instanceof Error ? err.message : String(err),
-      );
+      queryError = redactUrlCredentials(err instanceof Error ? err.message : String(err));
     }
 
     for (const name of names) {
@@ -439,9 +420,7 @@ export async function collectOutdatedDetails(
   return { isOffline, details };
 }
 
-export async function runOutdatedCommand(
-  options: OutdatedCommandOptions = {},
-): Promise<void> {
+export async function runOutdatedCommand(options: OutdatedCommandOptions = {}): Promise<void> {
   const { isOffline, missingGroup, details } = await collectOutdatedDetails({
     group: options.group,
     offline: options.offline,
@@ -536,9 +515,7 @@ export async function runOutdatedCommand(
         `  ${badge("PINNED", "cyan")} ${safeName} ${pc.dim(`${refNote}(${shortLocal}, upstream ${shortRemote})`)}`,
       );
     } else if (item.status === "up-to-date") {
-      console.log(
-        `  ${icons.ok} ${safeName} ${pc.dim(`up-to-date (${shortLocal})`)}`,
-      );
+      console.log(`  ${icons.ok} ${safeName} ${pc.dim(`up-to-date (${shortLocal})`)}`);
     } else if (item.status === "error") {
       console.log(
         `  ${badge("ERROR", "red")} ${safeName} ${pc.dim(sanitizeTerminalText(item.note ?? "failed to query remote"))}`,

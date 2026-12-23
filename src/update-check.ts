@@ -109,18 +109,11 @@ function readCache(cachePath: string): UpdateCache | null {
   }
 }
 
-export function writeUpdateCache(
-  latest: string,
-  checkedAt: number = Date.now(),
-): void {
+export function writeUpdateCache(latest: string, checkedAt: number = Date.now()): void {
   try {
     const cachePath = getCachePath();
     fs.mkdirSync(path.dirname(cachePath), { recursive: true });
-    fs.writeFileSync(
-      cachePath,
-      JSON.stringify({ checkedAt, latest }, null, 2) + "\n",
-      "utf8",
-    );
+    fs.writeFileSync(cachePath, JSON.stringify({ checkedAt, latest }, null, 2) + "\n", "utf8");
   } catch {
     // Best-effort only
   }

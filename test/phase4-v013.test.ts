@@ -26,10 +26,7 @@ import {
 import { generateCompletionScript } from "../src/commands/completion.js";
 import { runDoctorCommand } from "../src/commands/doctor.js";
 import { runInstallCommand } from "../src/commands/install.js";
-import {
-  runRenameSkillCommand,
-  runUninstallSkillCommand,
-} from "../src/commands/lifecycle.js";
+import { runRenameSkillCommand, runUninstallSkillCommand } from "../src/commands/lifecycle.js";
 import { runProjectAddCommand } from "../src/commands/project.js";
 import { runTryCommand } from "../src/commands/try.js";
 
@@ -139,10 +136,10 @@ describe("Phase 4 (v0.13.0): library lifecycle, doctor auto-fixes, and doctorIgn
       .spyOn(console, "log")
       .mockImplementation((...args: unknown[]) => jsonLines.push(args.join(" ")));
     try {
-      await runUninstallSkillCommand(
-        ["alpha-skill", "beta-skill", "paid-skill", "../evil"],
-        { yes: true, json: true },
-      );
+      await runUninstallSkillCommand(["alpha-skill", "beta-skill", "paid-skill", "../evil"], {
+        yes: true,
+        json: true,
+      });
       expect(process.exitCode).toBe(1); // because ../evil is missing/unsafe
     } finally {
       logSpy2.mockRestore();
@@ -176,12 +173,8 @@ describe("Phase 4 (v0.13.0): library lifecycle, doctor auto-fixes, and doctorIgn
     expect((await loadConfig()).raycast.pinned).toEqual([]);
 
     // Global & Raycast symlinks pruned
-    await expect(
-      fs.lstat(path.join(getGlobalAgentsSkillsDir(), "alpha-skill")),
-    ).rejects.toThrow();
-    await expect(
-      fs.lstat(path.join(getRaycastSkillsDir(), "alpha-skill")),
-    ).rejects.toThrow();
+    await expect(fs.lstat(path.join(getGlobalAgentsSkillsDir(), "alpha-skill"))).rejects.toThrow();
+    await expect(fs.lstat(path.join(getRaycastSkillsDir(), "alpha-skill"))).rejects.toThrow();
 
     // Repo --copy files must remain untouched!
     expect(
@@ -194,7 +187,6 @@ describe("Phase 4 (v0.13.0): library lifecycle, doctor auto-fixes, and doctorIgn
 
   it("uninstall handles edge cases: regular files, symlinks, @group, starter rules, raycast activeProject, try temp, CI=true, partial groups, and Fish completion", async () => {
     const pubSkillsDir = getLibrarySkillsDir(libraryPath);
-    const config = await loadConfig();
 
     await writeSkill(pubSkillsDir, "keep-me");
     await writeSkill(pubSkillsDir, "remove-me");
@@ -207,7 +199,11 @@ describe("Phase 4 (v0.13.0): library lifecycle, doctor auto-fixes, and doctorIgn
     // Symlink inside skills/ pointing outside library: target must survive
     const externalDir = path.join(tmpHome, "external-skill-target");
     await fs.mkdir(externalDir, { recursive: true });
-    await fs.writeFile(path.join(externalDir, "SKILL.md"), "---\nname: ext\ndescription: Ext.\n---\n", "utf8");
+    await fs.writeFile(
+      path.join(externalDir, "SKILL.md"),
+      "---\nname: ext\ndescription: Ext.\n---\n",
+      "utf8",
+    );
     const linkedSkillEntry = path.join(pubSkillsDir, "symlinked-skill");
     await fs.symlink(
       externalDir,
@@ -319,20 +315,20 @@ describe("Phase 4 (v0.13.0): library lifecycle, doctor auto-fixes, and doctorIgn
     const report = JSON.parse(jsonLines.join("\n"));
     expect(report.removed).toEqual(["ray-proj-skill", "remove-me", "symlinked-skill"]);
     // `try` temp skill must NOT be falsely flagged in referencedProjects
-    expect(report.referencedProjects.some((r: { skill: string }) => r.skill === "remove-me")).toBe(false);
+    expect(report.referencedProjects.some((r: { skill: string }) => r.skill === "remove-me")).toBe(
+      false,
+    );
     // Partial group retains `keep-me`
     expect((await loadLibraryIndex(libraryPath)).groups?.mix).toEqual(["keep-me"]);
     // External symlink target survives untouched
     expect(await fs.readFile(path.join(externalDir, "SKILL.md"), "utf8")).toContain("name: ext");
     // Raycast activeProject dangling symlink was pruned!
-    await expect(
-      fs.lstat(path.join(getRaycastSkillsDir(), "ray-proj-skill")),
-    ).rejects.toThrow();
+    await expect(fs.lstat(path.join(getRaycastSkillsDir(), "ray-proj-skill"))).rejects.toThrow();
 
     // 6. Fish completion excludes `hook` from `uninstall` skill completion
     const fish = generateCompletionScript("fish") ?? "";
     expect(fish).toContain(
-      '__fish_seen_subcommand_from uninstall; and not __fish_seen_subcommand_from hook',
+      "__fish_seen_subcommand_from uninstall; and not __fish_seen_subcommand_from hook",
     );
   });
 
@@ -415,10 +411,7 @@ describe("Phase 4 (v0.13.0): library lifecycle, doctor auto-fixes, and doctorIgn
 
     // Old dir gone, new dir exists with updated frontmatter preserving CRLF & HTML comment
     await expect(fs.stat(oldDir)).rejects.toThrow();
-    const newMd = await fs.readFile(
-      path.join(pubSkillsDir, "modern-helper", "SKILL.md"),
-      "utf8",
-    );
+    const newMd = await fs.readFile(path.join(pubSkillsDir, "modern-helper", "SKILL.md"), "utf8");
     expect(newMd).toContain("<!-- header note -->\r\n");
     expect(newMd).toContain("name: modern-helper\r\n");
     expect(newMd).toContain("license: MIT\r\n");
@@ -454,7 +447,9 @@ describe("Phase 4 (v0.13.0): library lifecycle, doctor auto-fixes, and doctorIgn
     expect(linkManifest.local?.skills["legacy-helper"]).toBeUndefined();
     expect(linkManifest.local?.skills["modern-helper"]?.mode).toBe("link");
     expect(
-      (await fs.lstat(path.join(getProjectAgentsSkillsDir(project2), "modern-helper"))).isSymbolicLink(),
+      (
+        await fs.lstat(path.join(getProjectAgentsSkillsDir(project2), "modern-helper"))
+      ).isSymbolicLink(),
     ).toBe(true);
 
     // Zero doctor errors on the renamed copy project (no name-mismatch or missing-library-skill)
@@ -473,9 +468,9 @@ describe("Phase 4 (v0.13.0): library lifecycle, doctor auto-fixes, and doctorIgn
       logSpy2.mockRestore();
     }
     expect(JSON.parse(privJson.join("\n")).isPrivate).toBe(true);
-    expect(
-      await fs.readFile(path.join(privSkillsDir, "priv-new", "SKILL.md"), "utf8"),
-    ).toContain("name: priv-new");
+    expect(await fs.readFile(path.join(privSkillsDir, "priv-new", "SKILL.md"), "utf8")).toContain(
+      "name: priv-new",
+    );
   });
 
   it("rename preserves drifted --copy edits, handles case-only renames, nested/multiline/scalar YAML, symlinks, collisions, and arg-1 completion", async () => {
@@ -484,11 +479,7 @@ describe("Phase 4 (v0.13.0): library lifecycle, doctor auto-fixes, and doctorIgn
     // 1. Drifted --copy user edits must NOT be overwritten on rename!
     await writeSkill(pubSkillsDir, "drifted-old", "Drifted skill.", "Original body.\n");
     await runProjectAddCommand(["drifted-old"], { copy: true, dir: projectDir });
-    const projCopyMd = path.join(
-      getProjectAgentsSkillsDir(projectDir),
-      "drifted-old",
-      "SKILL.md",
-    );
+    const projCopyMd = path.join(getProjectAgentsSkillsDir(projectDir), "drifted-old", "SKILL.md");
     await fs.writeFile(
       projCopyMd,
       "---\nname: drifted-old\ndescription: Drifted skill.\n---\n\nUser custom local edit!\n",
@@ -519,9 +510,9 @@ describe("Phase 4 (v0.13.0): library lifecycle, doctor auto-fixes, and doctorIgn
     }
     const entriesAfterCase = await fs.readdir(pubSkillsDir);
     expect(entriesAfterCase).toContain("my-skill");
-    expect(
-      await fs.readFile(path.join(pubSkillsDir, "my-skill", "SKILL.md"), "utf8"),
-    ).toContain("name: my-skill");
+    expect(await fs.readFile(path.join(pubSkillsDir, "my-skill", "SKILL.md"), "utf8")).toContain(
+      "name: my-skill",
+    );
 
     // 3. Frontmatter edge cases: nested metadata.name, multiline block scalar, inline comment, YAML scalar target ("123")
     const nestedDir = path.join(pubSkillsDir, "nested-fm");
@@ -546,7 +537,11 @@ describe("Phase 4 (v0.13.0): library lifecycle, doctor auto-fixes, and doctorIgn
     // 4. Symlinked library skill is refused; Windows reserved name `con` fails cleanly via fail()
     const extTarget = path.join(tmpHome, "ext-rename-target");
     await fs.mkdir(extTarget, { recursive: true });
-    await fs.writeFile(path.join(extTarget, "SKILL.md"), "---\nname: ext\ndescription: Ext.\n---\n", "utf8");
+    await fs.writeFile(
+      path.join(extTarget, "SKILL.md"),
+      "---\nname: ext\ndescription: Ext.\n---\n",
+      "utf8",
+    );
     await fs.symlink(
       extTarget,
       path.join(pubSkillsDir, "link-skill"),
@@ -568,8 +563,12 @@ describe("Phase 4 (v0.13.0): library lifecycle, doctor auto-fixes, and doctorIgn
 
     // 5. Shell completions restrict `rename` to first positional arg only
     expect(generateCompletionScript("zsh")).toContain("rename)\n      if (( CURRENT == 3 )); then");
-    expect(generateCompletionScript("bash")).toContain("rename)\n      if [[ ${COMP_CWORD} -eq 2 ]]; then");
-    expect(generateCompletionScript("fish")).toContain("rename; and test (count (commandline -opc)) -eq 2");
+    expect(generateCompletionScript("bash")).toContain(
+      "rename)\n      if [[ ${COMP_CWORD} -eq 2 ]]; then",
+    );
+    expect(generateCompletionScript("fish")).toContain(
+      "rename; and test (count (commandline -opc)) -eq 2",
+    );
   });
 
   it("doctor --fix repairs script-not-executable and unambiguous unquoted description colons, while preserving complex invalid YAML and enforcing doctorIgnore / --no-allowlist", async () => {
@@ -624,7 +623,9 @@ describe("Phase 4 (v0.13.0): library lifecycle, doctor auto-fixes, and doctorIgn
 
     // `heavy-third-party` body warning is suppressed by doctorIgnore
     expect(
-      issuesDefault.some((i) => i.message.includes("[heavy-third-party]") && i.code === "skill-body-too-large"),
+      issuesDefault.some(
+        (i) => i.message.includes("[heavy-third-party]") && i.code === "skill-body-too-large",
+      ),
     ).toBe(false);
     // `complex-broken` error is NOT suppressed and NOT fixable
     const complexIssue = issuesDefault.find(
@@ -650,7 +651,9 @@ describe("Phase 4 (v0.13.0): library lifecycle, doctor auto-fixes, and doctorIgn
     // `--no-allowlist` surfaces the suppressed `heavy-third-party` warning
     const issuesNoAllow = await runDoctor(config, undefined, { noAllowlist: true });
     expect(
-      issuesNoAllow.some((i) => i.message.includes("[heavy-third-party]") && i.code === "skill-body-too-large"),
+      issuesNoAllow.some(
+        (i) => i.message.includes("[heavy-third-party]") && i.code === "skill-body-too-large",
+      ),
     ).toBe(true);
 
     // Run `doctor --fix --json` via command wrapper
@@ -669,7 +672,9 @@ describe("Phase 4 (v0.13.0): library lifecycle, doctor auto-fixes, and doctorIgn
 
     // Verify `fixable-yaml` now parses cleanly and `complex-broken` was untouched
     const fixedMd = await fs.readFile(path.join(fixableFmDir, "SKILL.md"), "utf8");
-    expect(fixedMd).toContain('description: "Builds apps fast: checks types, runs tests. Use when shipping."');
+    expect(fixedMd).toContain(
+      'description: "Builds apps fast: checks types, runs tests. Use when shipping."',
+    );
     expect(await fs.readFile(path.join(complexFmDir, "SKILL.md"), "utf8")).toBe(complexOrig);
 
     // Verify `run.sh` became 0700 (respecting original 0600, NOT world-executable 0711!)
@@ -766,9 +771,7 @@ describe("Phase 4 (v0.13.0): library lifecycle, doctor auto-fixes, and doctorIgn
       ),
     ).toBeNull();
     expect(
-      tryFixSingleLineFrontmatterDescription(
-        "---\nname: foo\ndescription: - item: val\n---\n",
-      ),
+      tryFixSingleLineFrontmatterDescription("---\nname: foo\ndescription: - item: val\n---\n"),
     ).toBeNull();
     // Preserves LF frontmatter even when body contains CRLF + BOM + HTML comment + `...` closer
     const mixed =

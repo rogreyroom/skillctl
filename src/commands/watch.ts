@@ -10,11 +10,7 @@ import {
   normalizeProjectTargetPath,
   saveProjectManifest,
 } from "../config.js";
-import {
-  evaluateTriggersHeuristic,
-  loadSkillEvals,
-  type TriggerHeuristicCheck,
-} from "../evals.js";
+import { evaluateTriggersHeuristic, loadSkillEvals, type TriggerHeuristicCheck } from "../evals.js";
 import {
   computeDirHash,
   DOCTOR_IGNORE_CODES,
@@ -39,13 +35,7 @@ import {
   resolveSafeChildPath,
 } from "../paths.js";
 import type { AppConfig, SkillInfo } from "../types.js";
-import {
-  badge,
-  icons,
-  isInteractiveTty,
-  sanitizeTerminalText,
-  sectionHeader,
-} from "../ui.js";
+import { badge, icons, isInteractiveTty, sanitizeTerminalText, sectionHeader } from "../ui.js";
 import { measureReferencesDir } from "./budget.js";
 
 const MAX_WATCH_DEPTH = 5;
@@ -166,10 +156,7 @@ async function readSkillMdCharsSafe(skillDir: string): Promise<number> {
   }
 }
 
-async function hasSymlinkSegmentInside(
-  rootDir: string,
-  targetDir: string,
-): Promise<boolean> {
+async function hasSymlinkSegmentInside(rootDir: string, targetDir: string): Promise<boolean> {
   const rel = path.relative(rootDir, targetDir);
   if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) return true;
   const parts = rel.split(path.sep).filter(Boolean);
@@ -275,9 +262,7 @@ export async function syncWatchedCopySkillToProject(opts: {
   }
 
   const useClaude = existing.merged?.claude ?? opts.config.agents.claude;
-  const candidateBaseDirs: string[] = [
-    getProjectAgentsSkillsDir(opts.projectDir),
-  ];
+  const candidateBaseDirs: string[] = [getProjectAgentsSkillsDir(opts.projectDir)];
   if (useClaude) {
     candidateBaseDirs.push(getProjectClaudeSkillsDir(opts.projectDir));
   }
@@ -348,11 +333,7 @@ export async function syncWatchedCopySkillToProject(opts: {
     }
     if (!destStat.isDirectory() || destStat.isSymbolicLink()) continue;
     const currentHash = await computeDirHash(dest);
-    if (
-      currentHash !== libHash &&
-      sharedEntry.hash &&
-      currentHash !== sharedEntry.hash
-    ) {
+    if (currentHash !== libHash && sharedEntry.hash && currentHash !== sharedEntry.hash) {
       return {
         status: "skipped",
         message: `Skipped --sync: local drift detected in ${path.basename(opts.projectDir)} copy (run \`skillctl diff\` or \`skillctl promote\`).`,
@@ -421,12 +402,8 @@ export async function evaluateWatchedSkill(opts: {
     bodyLines: info.bodyLines ?? 0,
   };
 
-  const descDelta = opts.prevTokens
-    ? descriptionTokens - opts.prevTokens.descriptionTokens
-    : null;
-  const bodyDelta = opts.prevTokens
-    ? totalBodyTokens - opts.prevTokens.totalBodyTokens
-    : null;
+  const descDelta = opts.prevTokens ? descriptionTokens - opts.prevTokens.descriptionTokens : null;
+  const bodyDelta = opts.prevTokens ? totalBodyTokens - opts.prevTokens.totalBodyTokens : null;
 
   let evalStatus: WatchEvaluationSnapshot["evalStatus"] = "disabled";
   let evalErrors: string[] = [];
@@ -505,9 +482,7 @@ export function renderWatchPanel(snapshot: WatchEvaluationSnapshot): string {
 
   // Tokens
   const refsNote =
-    snapshot.tokens.referencesTokens > 0
-      ? ` + ~${snapshot.tokens.referencesTokens}t refs`
-      : "";
+    snapshot.tokens.referencesTokens > 0 ? ` + ~${snapshot.tokens.referencesTokens}t refs` : "";
   lines.push(
     `  ${pc.dim("Tokens:")}  desc ~${snapshot.tokens.descriptionTokens}t${formatDeltaTag(snapshot.descDelta)} · body ~${snapshot.tokens.totalBodyTokens}t${formatDeltaTag(snapshot.bodyDelta)} (${snapshot.tokens.bodyLines} lines${refsNote})`,
   );
@@ -529,17 +504,13 @@ export function renderWatchPanel(snapshot: WatchEvaluationSnapshot): string {
       );
     }
     if (snapshot.info.issues.length > 5) {
-      lines.push(
-        `           ${pc.dim(`...and ${snapshot.info.issues.length - 5} more`)}`,
-      );
+      lines.push(`           ${pc.dim(`...and ${snapshot.info.issues.length - 5} more`)}`);
     }
   }
 
   // Security Audit
   if (snapshot.audit.criticalCount === 0 && snapshot.audit.warnCount === 0) {
-    lines.push(
-      `  ${pc.dim("Audit:")}   ${icons.ok} ${pc.green("Clean (0 critical, 0 warn)")}`,
-    );
+    lines.push(`  ${pc.dim("Audit:")}   ${icons.ok} ${pc.green("Clean (0 critical, 0 warn)")}`);
   } else {
     const parts: string[] = [];
     if (snapshot.audit.criticalCount > 0) {
@@ -548,7 +519,9 @@ export function renderWatchPanel(snapshot: WatchEvaluationSnapshot): string {
     if (snapshot.audit.warnCount > 0) {
       parts.push(pc.yellow(`${snapshot.audit.warnCount} warn`));
     }
-    lines.push(`  ${pc.dim("Audit:")}   ${badge("ALERT", snapshot.audit.criticalCount > 0 ? "red" : "yellow")} ${parts.join(", ")}`);
+    lines.push(
+      `  ${pc.dim("Audit:")}   ${badge("ALERT", snapshot.audit.criticalCount > 0 ? "red" : "yellow")} ${parts.join(", ")}`,
+    );
     const surfaced = snapshot.audit.findings.filter(
       (f) => f.severity === "critical" || f.severity === "warn",
     );
@@ -559,9 +532,7 @@ export function renderWatchPanel(snapshot: WatchEvaluationSnapshot): string {
       );
     }
     if (surfaced.length > 5) {
-      lines.push(
-        `           ${pc.dim(`...and ${surfaced.length - 5} more`)}`,
-      );
+      lines.push(`           ${pc.dim(`...and ${surfaced.length - 5} more`)}`);
     }
   }
 
@@ -593,8 +564,7 @@ export function renderWatchPanel(snapshot: WatchEvaluationSnapshot): string {
         `  ${pc.dim("Evals:")}   ${icons.warn} ${pc.yellow(`${passed}/${total} trigger heuristics passed`)}`,
       );
       for (const fail of snapshot.triggerChecks.filter((c) => !c.passed).slice(0, 4)) {
-        const label =
-          fail.expected === "trigger" ? "missed trigger" : "false trigger risk";
+        const label = fail.expected === "trigger" ? "missed trigger" : "false trigger risk";
         lines.push(
           `           ${icons.warn} ${label}: "${sanitizeTerminalText(fail.prompt).slice(0, 60)}"`,
         );
@@ -626,10 +596,7 @@ export function renderWatchPanel(snapshot: WatchEvaluationSnapshot): string {
   return lines.join("\n");
 }
 
-async function collectWatchableSubdirs(
-  skillDir: string,
-  realSkillDir: string,
-): Promise<string[]> {
+async function collectWatchableSubdirs(skillDir: string, realSkillDir: string): Promise<string[]> {
   const dirs: string[] = [];
 
   async function walk(dir: string, depth: number): Promise<void> {
@@ -690,26 +657,19 @@ export async function runWatchCommand(
   const config = await loadConfig();
   const privateLibraryPath = getPrivateLibraryPath(config);
   const index = await loadLibraryIndex(config.libraryPath);
-  const librarySkills = await listLibrarySkills(
-    config.libraryPath,
-    privateLibraryPath,
-  );
+  const librarySkills = await listLibrarySkills(config.libraryPath, privateLibraryPath);
 
   let skillName = skillNameArg?.trim();
   if (!skillName) {
     if (librarySkills.length === 0) {
       console.error(
-        pc.yellow(
-          "No skills found in your library. Create one with `skillctl new <name>` first.",
-        ),
+        pc.yellow("No skills found in your library. Create one with `skillctl new <name>` first."),
       );
       process.exitCode = 1;
       return;
     }
     if (!isInteractiveTty()) {
-      console.error(
-        pc.red("Missing <skill> argument. Usage: `skillctl watch <skill>`."),
-      );
+      console.error(pc.red("Missing <skill> argument. Usage: `skillctl watch <skill>`."));
       process.exitCode = 1;
       return;
     }
@@ -726,36 +686,24 @@ export async function runWatchCommand(
   }
 
   if (!isSafeSkillSegment(skillName)) {
-    console.error(
-      pc.red(`Invalid skill name "${sanitizeTerminalText(skillName)}".`),
-    );
+    console.error(pc.red(`Invalid skill name "${sanitizeTerminalText(skillName)}".`));
     process.exitCode = 1;
     return;
   }
 
   const matchedSkill = librarySkills.find((s) => s.name === skillName);
   if (!matchedSkill) {
-    console.error(
-      pc.red(
-        `Skill "${sanitizeTerminalText(skillName)}" not found in library.`,
-      ),
-    );
+    console.error(pc.red(`Skill "${sanitizeTerminalText(skillName)}" not found in library.`));
     process.exitCode = 1;
     return;
   }
 
   const isPrivate = Boolean(matchedSkill.isPrivate || index.skills[skillName]?.private);
-  const baseLibraryDir = isPrivate
-    ? privateLibraryPath
-    : getLibrarySkillsDir(config.libraryPath);
+  const baseLibraryDir = isPrivate ? privateLibraryPath : getLibrarySkillsDir(config.libraryPath);
   const skillDir = resolveSafeChildPath(baseLibraryDir, skillName);
 
   if (!(await pathExists(skillDir))) {
-    console.error(
-      pc.red(
-        `Skill directory not found: ${sanitizeTerminalText(skillDir)}`,
-      ),
-    );
+    console.error(pc.red(`Skill directory not found: ${sanitizeTerminalText(skillDir)}`));
     process.exitCode = 1;
     return;
   }
@@ -780,9 +728,7 @@ export async function runWatchCommand(
     ]);
     if (!isPathInside(realDir, realBase)) {
       console.error(
-        pc.red(
-          `Skill path resolves outside library root: ${sanitizeTerminalText(skillDir)}`,
-        ),
+        pc.red(`Skill path resolves outside library root: ${sanitizeTerminalText(skillDir)}`),
       );
       process.exitCode = 1;
       return;
@@ -803,9 +749,7 @@ export async function runWatchCommand(
     return;
   }
 
-  const syncProjectDir = options.sync
-    ? await resolveProjectDir(options.dir)
-    : undefined;
+  const syncProjectDir = options.sync ? await resolveProjectDir(options.dir) : undefined;
   const noEval = options.eval === false;
   const debounceMs = Math.max(50, options.debounceMs ?? 200);
 
@@ -819,18 +763,14 @@ export async function runWatchCommand(
       const st = await fs.lstat(skillDir);
       if (st.isSymbolicLink() || !st.isDirectory()) {
         console.error(
-          pc.red(
-            `Refusing evaluation: watched skill path is now a symlink or non-directory.`,
-          ),
+          pc.red(`Refusing evaluation: watched skill path is now a symlink or non-directory.`),
         );
         return;
       }
       const curReal = await fs.realpath(skillDir);
       if (!isPathInside(curReal, realBaseDir)) {
         console.error(
-          pc.red(
-            `Refusing evaluation: watched skill path resolves outside library root.`,
-          ),
+          pc.red(`Refusing evaluation: watched skill path resolves outside library root.`),
         );
         return;
       }
@@ -838,8 +778,7 @@ export async function runWatchCommand(
       return;
     }
     const freshIndex = await loadLibraryIndex(config.libraryPath);
-    const currentlyPrivate =
-      isPrivate || Boolean(freshIndex.skills[skillName]?.private);
+    const currentlyPrivate = isPrivate || Boolean(freshIndex.skills[skillName]?.private);
     const snapshot = await evaluateWatchedSkill({
       skillName,
       skillDir,
@@ -862,10 +801,7 @@ export async function runWatchCommand(
     return;
   }
 
-  const watchers = new Map<
-    string,
-    { watcher: FSWatcher; dev: number; ino: number }
-  >();
+  const watchers = new Map<string, { watcher: FSWatcher; dev: number; ino: number }>();
   let debounceTimer: ReturnType<typeof setTimeout> | null = null;
   let inFlight = false;
   let pendingFile: string | undefined;
@@ -954,8 +890,7 @@ export async function runWatchCommand(
             .split("/")
             .filter(Boolean)[0]
             ?.toLowerCase();
-          const shouldRefresh =
-            !firstSeg || firstSeg === "references" || firstSeg === "scripts";
+          const shouldRefresh = !firstSeg || firstSeg === "references" || firstSeg === "scripts";
           scheduleEval(filename, shouldRefresh);
         } else {
           const rel = filename
@@ -1049,9 +984,7 @@ export async function runWatchCommand(
       process.off("SIGINT", cleanup);
       process.off("SIGTERM", cleanup);
       options.signal?.removeEventListener("abort", cleanup);
-      console.log(
-        pc.dim(`\nStopped watching ${sanitizeTerminalText(skillName!)}.`),
-      );
+      console.log(pc.dim(`\nStopped watching ${sanitizeTerminalText(skillName!)}.`));
       resolve();
     };
 

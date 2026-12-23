@@ -35,12 +35,7 @@ import {
   resolveSafeChildPath,
   writeFileAtomic,
 } from "./paths.js";
-import type {
-  AppConfig,
-  GitIgnoreTarget,
-  LibraryIndex,
-  ProjectManifest,
-} from "./types.js";
+import type { AppConfig, GitIgnoreTarget, LibraryIndex, ProjectManifest } from "./types.js";
 
 export { copySkillDir };
 
@@ -68,20 +63,14 @@ export async function isSymlinkToLibrary(
     const rawTarget = await fs.readlink(entryPath);
     const resolvedTarget = path.resolve(path.dirname(entryPath), rawTarget);
     const resolvedLib = path.resolve(librarySkillsDir);
-    if (
-      pathsEqual(resolvedTarget, resolvedLib) ||
-      isPathInside(resolvedTarget, resolvedLib)
-    ) {
+    if (pathsEqual(resolvedTarget, resolvedLib) || isPathInside(resolvedTarget, resolvedLib)) {
       return true;
     }
     const [canonTarget, canonLib] = await Promise.all([
       resolvePathThroughExistingAncestor(resolvedTarget),
       resolvePathThroughExistingAncestor(resolvedLib),
     ]);
-    return (
-      pathsEqual(canonTarget, canonLib) ||
-      isPathInside(canonTarget, canonLib)
-    );
+    return pathsEqual(canonTarget, canonLib) || isPathInside(canonTarget, canonLib);
   } catch {
     return false;
   }
@@ -291,17 +280,12 @@ export async function syncGlobal(
         missing.add(skillName);
         continue;
       }
-      await ensureSymlink(
-        resolved.dir,
-        resolveSafeChildPath(targetDir, skillName),
-      );
+      await ensureSymlink(resolved.dir, resolveSafeChildPath(targetDir, skillName));
       linked.add(skillName);
     }
 
     const keepNames = new Set([...desired].filter((s) => !missing.has(s)));
-    const extraSkillRoots = (config.extraLibraries ?? []).map((lib) =>
-      getLibrarySkillsDir(lib),
-    );
+    const extraSkillRoots = (config.extraLibraries ?? []).map((lib) => getLibrarySkillsDir(lib));
     const stale = await cleanupStaleLibraryLinks(
       targetDir,
       [librarySkillsDir, privateLibraryDir, ...extraSkillRoots, ...extraCleanupRoots],
@@ -325,9 +309,7 @@ export interface GitRepoInfo {
   mainWorktreeDir: string;
 }
 
-export async function resolveGitInfo(
-  projectDir: string,
-): Promise<GitRepoInfo | null> {
+export async function resolveGitInfo(projectDir: string): Promise<GitRepoInfo | null> {
   const dotGit = path.join(projectDir, ".git");
   let stat;
   try {
@@ -353,10 +335,7 @@ export async function resolveGitInfo(
       const gitDir = path.resolve(projectDir, match[1].trim());
       let commonGitDir = gitDir;
       try {
-        const commondirRaw = await fs.readFile(
-          path.join(gitDir, "commondir"),
-          "utf8",
-        );
+        const commondirRaw = await fs.readFile(path.join(gitDir, "commondir"), "utf8");
         if (commondirRaw.trim()) {
           commonGitDir = path.resolve(gitDir, commondirRaw.trim());
         }
@@ -425,11 +404,7 @@ async function writeManagedIgnoreFile(
     return false;
   }
 
-  const { base: strippedBase, hadBlock } = stripManagedLines(
-    existing,
-    startMarker,
-    endMarker,
-  );
+  const { base: strippedBase, hadBlock } = stripManagedLines(existing, startMarker, endMarker);
 
   // Never rewrite an existing file (e.g. tracked .gitignore) when no managed block exists and no patterns are added
   if (fileExisted && !hadBlock && uniquePatterns.length === 0) {
@@ -468,10 +443,7 @@ export async function findEnclosingGitRepo(
   while (true) {
     const info = await resolveGitInfo(current);
     if (info) {
-      const rel = path
-        .relative(current, resolvedTarget)
-        .split(path.sep)
-        .join("/");
+      const rel = path.relative(current, resolvedTarget).split(path.sep).join("/");
       if (rel && !rel.startsWith("..")) {
         return { repoRoot: current, relPath: rel };
       }
@@ -507,9 +479,7 @@ export async function ensurePrivateLibraryIgnored(
   return { repoRoot: enclosing.repoRoot, pattern };
 }
 
-export async function isPrivateLibraryGitIgnored(
-  privateLibraryPath: string,
-): Promise<{
+export async function isPrivateLibraryGitIgnored(privateLibraryPath: string): Promise<{
   insideGitRepo: boolean;
   repoRoot?: string;
   pattern?: string;
@@ -529,11 +499,7 @@ export async function isPrivateLibraryGitIgnored(
       .map((l) => l.trim())
       .filter((l) => l && !l.startsWith("#"));
     const ignored = lines.some(
-      (l) =>
-        l === pattern ||
-        l === relClean ||
-        l === `/${pattern}` ||
-        l === `/${relClean}`,
+      (l) => l === pattern || l === relClean || l === `/${pattern}` || l === `/${relClean}`,
     );
     return {
       insideGitRepo: true,
@@ -551,10 +517,7 @@ export async function isPrivateLibraryGitIgnored(
   }
 }
 
-export async function syncGitExclude(
-  projectDir: string,
-  patterns: string[],
-): Promise<boolean> {
+export async function syncGitExclude(projectDir: string, patterns: string[]): Promise<boolean> {
   const directGit = await resolveGitInfo(projectDir);
   if (directGit) {
     const excludePath = path.join(directGit.commonGitDir, "info", "exclude");
@@ -592,9 +555,7 @@ export async function syncGitExclude(
   const excludePath = path.join(enclosingGitInfo.commonGitDir, "info", "exclude");
   const escapedRelWs = relWs.replace(/([\\*?[\]#!])/g, "\\$1");
   const prefixedPatterns = patterns.map((p) => `${escapedRelWs}/${p}`);
-  const canonicalWs = await fs
-    .realpath(projectDir)
-    .catch(() => path.resolve(projectDir));
+  const canonicalWs = await fs.realpath(projectDir).catch(() => path.resolve(projectDir));
   const wsKey = crypto
     .createHash("sha256")
     .update(normalizePathForCompare(canonicalWs))
@@ -609,10 +570,7 @@ export async function syncGitExclude(
   );
 }
 
-export async function syncGitIgnoreFile(
-  projectDir: string,
-  patterns: string[],
-): Promise<boolean> {
+export async function syncGitIgnoreFile(projectDir: string, patterns: string[]): Promise<boolean> {
   const gitignorePath = path.join(projectDir, ".gitignore");
   return writeManagedIgnoreFile(gitignorePath, patterns, false);
 }
@@ -624,12 +582,9 @@ export async function syncProject(
   options?: SyncProjectOptions,
 ): Promise<SyncResult> {
   const loaded = await loadMergedProjectManifest(projectDir);
-  const manifest: ProjectManifest = manifestOverride ??
-    loaded.merged ?? { skills: {} };
+  const manifest: ProjectManifest = manifestOverride ?? loaded.merged ?? { skills: {} };
 
-  const includePackages = Boolean(
-    options?.fromPackages ?? manifest.includePackageSkills,
-  );
+  const includePackages = Boolean(options?.fromPackages ?? manifest.includePackageSkills);
   if (!manifestOverride && !loaded.merged && !includePackages) {
     return { linked: [], copied: [], removed: [], missing: [] };
   }
@@ -670,9 +625,7 @@ export async function syncProject(
   }
 
   const desired = new Set(Object.keys(manifest.skills));
-  const pkgSkills = includePackages
-    ? await discoverPackageSkills(projectDir)
-    : [];
+  const pkgSkills = includePackages ? await discoverPackageSkills(projectDir) : [];
   const pkgSkillNames = new Set(pkgSkills.map((p) => p.name));
 
   const linked = new Set<string>();
@@ -711,9 +664,7 @@ export async function syncProject(
 
   for (const [skillName, entry] of Object.entries(manifest.skills)) {
     if (!isSafeSkillSegment(skillName)) {
-      throw new Error(
-        `Refusing to sync unsafe skill name "${skillName}" from project manifest.`,
-      );
+      throw new Error(`Refusing to sync unsafe skill name "${skillName}" from project manifest.`);
     }
     let resolved = await resolveSkillSourceDir(config, skillName);
     if (entry.temp) {
@@ -727,9 +678,7 @@ export async function syncProject(
       }
     }
     const isPrivateSkill = Boolean(
-      resolved?.isPrivate ||
-        entry.private ||
-        libraryIndex.skills[skillName]?.private,
+      resolved?.isPrivate || entry.private || libraryIndex.skills[skillName]?.private,
     );
     if (!resolved) continue;
     if (isPrivateSkill && entry.mode === "copy") {
@@ -775,9 +724,7 @@ export async function syncProject(
   for (const target of targets) {
     for (const [skillName, entry] of Object.entries(manifest.skills)) {
       if (!isSafeSkillSegment(skillName)) {
-        throw new Error(
-          `Refusing to sync unsafe skill name "${skillName}" from project manifest.`,
-        );
+        throw new Error(`Refusing to sync unsafe skill name "${skillName}" from project manifest.`);
       }
       let resolved = await resolveSkillSourceDir(config, skillName);
       if (entry.temp) {
@@ -791,9 +738,7 @@ export async function syncProject(
         }
       }
       const isPrivateSkill = Boolean(
-        resolved?.isPrivate ||
-          entry.private ||
-          libraryIndex.skills[skillName]?.private,
+        resolved?.isPrivate || entry.private || libraryIndex.skills[skillName]?.private,
       );
 
       if (!resolved) {
@@ -829,9 +774,7 @@ export async function syncProject(
         }
       } else {
         await ensureSymlink(resolved.dir, destPath, {
-          replaceRealDir: Boolean(
-            options?.force || options?.replaceRealDirSkills?.has(skillName),
-          ),
+          replaceRealDir: Boolean(options?.force || options?.replaceRealDirSkills?.has(skillName)),
         });
         linked.add(skillName);
         const relPattern = `${target.relPrefix}/${skillName}`;
@@ -849,10 +792,7 @@ export async function syncProject(
       if (desired.has(pkgSkill.name)) continue;
       const destPath = resolveSafeChildPath(target.dir, pkgSkill.name);
       if (await pathExists(destPath)) {
-        const isExistingPkgLink = await isSymlinkToLibrary(
-          destPath,
-          nodeModulesDir,
-        );
+        const isExistingPkgLink = await isSymlinkToLibrary(destPath, nodeModulesDir);
         if (!isExistingPkgLink) continue; // Keep hand-written repo skill untouched
       }
       await ensureSymlink(pkgSkill.sourcePath, destPath);
@@ -860,9 +800,7 @@ export async function syncProject(
       skillIgnorePatterns.push(`${target.relPrefix}/${pkgSkill.name}`);
     }
 
-    const extraSkillRoots = (config.extraLibraries ?? []).map((lib) =>
-      getLibrarySkillsDir(lib),
-    );
+    const extraSkillRoots = (config.extraLibraries ?? []).map((lib) => getLibrarySkillsDir(lib));
     const staleLib = await cleanupStaleLibraryLinks(
       target.dir,
       [librarySkillsDir, privateLibraryDir, projectTempDir, ...extraSkillRoots],
@@ -888,17 +826,11 @@ export async function syncProject(
     await syncGitIgnoreFile(projectDir, skillIgnorePatterns);
     await syncGitExclude(projectDir, localOnlyExcludePatterns);
   } else if (effectiveGitIgnore === "exclude") {
-    await syncGitExclude(projectDir, [
-      ...localOnlyExcludePatterns,
-      ...skillIgnorePatterns,
-    ]);
+    await syncGitExclude(projectDir, [...localOnlyExcludePatterns, ...skillIgnorePatterns]);
     await syncGitIgnoreFile(projectDir, []);
   } else {
     // Keep personal .skillctl.local.json excluded unless gitExclude was explicitly disabled
-    await syncGitExclude(
-      projectDir,
-      manifest.gitExclude === false ? [] : localOnlyExcludePatterns,
-    );
+    await syncGitExclude(projectDir, manifest.gitExclude === false ? [] : localOnlyExcludePatterns);
     await syncGitIgnoreFile(projectDir, []);
   }
 
@@ -942,15 +874,11 @@ export async function syncProject(
   return {
     linked: [...linked].sort(),
     copied: [...copied].sort(),
-    ...(fromPackages.size > 0
-      ? { fromPackages: [...fromPackages].sort() }
-      : {}),
+    ...(fromPackages.size > 0 ? { fromPackages: [...fromPackages].sort() } : {}),
     removed: [...removed].sort(),
     missing: [...missing].sort(),
     ...(missingPrivate.length > 0 ? { missingPrivate } : {}),
-    ...(skippedDrifted.size > 0
-      ? { skippedDrifted: [...skippedDrifted].sort() }
-      : {}),
+    ...(skippedDrifted.size > 0 ? { skippedDrifted: [...skippedDrifted].sort() } : {}),
   };
 }
 
@@ -1015,9 +943,7 @@ export async function syncRaycast(
     cleanupRoots.push(projectTempDir);
     let merged: ProjectManifest | null = null;
     try {
-      const loaded = await loadMergedProjectManifest(
-        config.raycast.activeProject,
-      );
+      const loaded = await loadMergedProjectManifest(config.raycast.activeProject);
       merged = loaded.merged;
     } catch {
       // Never abort Raycast/global sync because an active project manifest is malformed
@@ -1063,16 +989,11 @@ export async function syncRaycast(
       missing.push(skillName);
       continue;
     }
-    await ensureSymlink(
-      resolved.dir,
-      resolveSafeChildPath(raycastDir, skillName),
-    );
+    await ensureSymlink(resolved.dir, resolveSafeChildPath(raycastDir, skillName));
     linked.push(skillName);
   }
 
-  const extraSkillRoots = (config.extraLibraries ?? []).map((lib) =>
-    getLibrarySkillsDir(lib),
-  );
+  const extraSkillRoots = (config.extraLibraries ?? []).map((lib) => getLibrarySkillsDir(lib));
   const removed = await cleanupStaleLibraryLinks(
     raycastDir,
     [...cleanupRoots, ...extraSkillRoots, ...extraCleanupRoots],

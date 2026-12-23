@@ -18,10 +18,7 @@ import {
   inspectSkillContentsSummary,
   type RepoProvenance,
 } from "../provenance.js";
-import {
-  findSimilarLibrarySkills,
-  type SimilarSkillMatch,
-} from "../collisions.js";
+import { findSimilarLibrarySkills, type SimilarSkillMatch } from "../collisions.js";
 import { createSkillBackup } from "../backups.js";
 import { loadConfig } from "../config.js";
 import { findProjectDuplicates } from "../duplicates.js";
@@ -83,10 +80,7 @@ import {
 } from "../ui.js";
 
 // Re-export split modules for backward compatibility with callers and tests
-export {
-  findInstalledSkillsInSandbox,
-  type NpmInstallerRunner,
-} from "../install/sandbox.js";
+export { findInstalledSkillsInSandbox, type NpmInstallerRunner } from "../install/sandbox.js";
 export {
   discoverRepoPlugins,
   findSkillDirsRecursive,
@@ -174,7 +168,9 @@ export async function runInstallCommand(
   if (options.bundled) {
     if (options.pin?.trim()) {
       console.error(
-        pc.red("--pin cannot be used with --bundled (bundled skills match your installed skillctl version)."),
+        pc.red(
+          "--pin cannot be used with --bundled (bundled skills match your installed skillctl version).",
+        ),
       );
       process.exitCode = 1;
       return;
@@ -196,10 +192,7 @@ export async function runInstallCommand(
   const effectiveToken = options.token ?? process.env.SKILLCTL_INSTALL_TOKEN;
   const isPrivateInstall = Boolean(options.private || effectiveToken);
   const groupName = options.group?.replace(/^@/, "").trim();
-  if (
-    groupName &&
-    (!isValidSkillName(groupName) || groupName.length > MAX_SKILL_NAME_LENGTH)
-  ) {
+  if (groupName && (!isValidSkillName(groupName) || groupName.length > MAX_SKILL_NAME_LENGTH)) {
     console.error(
       pc.red(
         `Invalid group name "${groupName}". Use kebab-case (<= ${MAX_SKILL_NAME_LENGTH} chars, e.g. emil, pstack, document-skills).`,
@@ -210,9 +203,7 @@ export async function runInstallCommand(
   }
 
   if (options.project && options.global) {
-    console.error(
-      pc.red("Cannot combine --project with --global on `skillctl install`."),
-    );
+    console.error(pc.red("Cannot combine --project with --global on `skillctl install`."));
     process.exitCode = 1;
     return;
   }
@@ -227,9 +218,7 @@ export async function runInstallCommand(
         ),
       );
       console.error(
-        pc.dim(
-          "  Run inside a project repository, pass --dir <project>, or use --global instead.",
-        ),
+        pc.dim("  Run inside a project repository, pass --dir <project>, or use --global instead."),
       );
       process.exitCode = 1;
       return;
@@ -238,11 +227,7 @@ export async function runInstallCommand(
 
   const pinRef = options.pin?.trim();
   if (pinRef && !isValidGitRef(pinRef)) {
-    console.error(
-      pc.red(
-        `Invalid git ref "${sanitizeTerminalText(pinRef)}" for --pin.`,
-      ),
-    );
+    console.error(pc.red(`Invalid git ref "${sanitizeTerminalText(pinRef)}" for --pin.`));
     process.exitCode = 1;
     return;
   }
@@ -273,9 +258,7 @@ export async function runInstallCommand(
     }
 
     if (isLocal && pinRef) {
-      tempDir = await fs.mkdtemp(
-        path.join(os.tmpdir(), "skillctl-install-pin-"),
-      );
+      tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "skillctl-install-pin-"));
       if (!options.json) {
         console.log(
           pc.dim(
@@ -284,9 +267,13 @@ export async function runInstallCommand(
         );
       }
       await execFileAsync("git", [...SAFE_GIT_CLONE_PREFIX, "clone", "--", searchRoot, tempDir]);
-      await execFileAsync("git", [...SAFE_GIT_CLONE_PREFIX, "checkout", "--quiet", "--detach", pinRef], {
-        cwd: tempDir,
-      });
+      await execFileAsync(
+        "git",
+        [...SAFE_GIT_CLONE_PREFIX, "checkout", "--quiet", "--detach", pinRef],
+        {
+          cwd: tempDir,
+        },
+      );
       repoRootForGit = tempDir;
       searchRoot = tempDir;
     } else if (!isLocal) {
@@ -310,9 +297,7 @@ export async function runInstallCommand(
           process.exitCode = 1;
           return;
         }
-        tempDir = await fs.mkdtemp(
-          path.join(os.tmpdir(), "skillctl-npm-install-"),
-        );
+        tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "skillctl-npm-install-"));
         const workDir = path.join(tempDir, "workspace");
         await fs.mkdir(workDir, { recursive: true });
         if (!options.json) {
@@ -322,8 +307,7 @@ export async function runInstallCommand(
             ),
           );
         }
-        const runner =
-          options.npmInstallerRunner ?? defaultRunNpmSkillInstaller;
+        const runner = options.npmInstallerRunner ?? defaultRunNpmSkillInstaller;
         await runner({
           pkgSpec: npmPkgSpec,
           token: effectiveToken,
@@ -336,9 +320,7 @@ export async function runInstallCommand(
       } else {
         const parsed = parseGitSource(source);
         if (!parsed) {
-          console.error(
-            pc.red(formatInvalidSourceHint(source, "install", options.skill)),
-          );
+          console.error(pc.red(formatInvalidSourceHint(source, "install", options.skill)));
           process.exitCode = 1;
           return;
         }
@@ -383,9 +365,7 @@ export async function runInstallCommand(
             ),
           );
         }
-        tempDir = await fs.mkdtemp(
-          path.join(os.tmpdir(), "skillctl-install-"),
-        );
+        tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "skillctl-install-"));
         if (!options.json) {
           console.log(
             pc.dim(
@@ -397,9 +377,13 @@ export async function runInstallCommand(
           // Omit --branch when --pin is set so pinning to a tag/commit on another branch still works
           const cloneArgs = [...SAFE_GIT_CLONE_PREFIX, "clone", "--", parsed.repoUrl, tempDir];
           await execFileAsync("git", cloneArgs);
-          await execFileAsync("git", [...SAFE_GIT_CLONE_PREFIX, "checkout", "--quiet", "--detach", pinRef], {
-            cwd: tempDir,
-          });
+          await execFileAsync(
+            "git",
+            [...SAFE_GIT_CLONE_PREFIX, "checkout", "--quiet", "--detach", pinRef],
+            {
+              cwd: tempDir,
+            },
+          );
         } else {
           const cloneArgs = [...SAFE_GIT_CLONE_PREFIX, "clone", "--depth", "1"];
           if (parsed.branch) {
@@ -409,13 +393,8 @@ export async function runInstallCommand(
           await execFileAsync("git", cloneArgs);
         }
         repoRootForGit = tempDir;
-        searchRoot = parsed.subpath
-          ? path.resolve(tempDir, parsed.subpath)
-          : tempDir;
-        if (
-          !pathsEqual(searchRoot, tempDir) &&
-          !isPathInside(searchRoot, tempDir)
-        ) {
+        searchRoot = parsed.subpath ? path.resolve(tempDir, parsed.subpath) : tempDir;
+        if (!pathsEqual(searchRoot, tempDir) && !isPathInside(searchRoot, tempDir)) {
           console.error(
             pc.red(`Unsafe subpath "${sanitizeTerminalText(parsed.subpath ?? "")}" in URL.`),
           );
@@ -428,12 +407,11 @@ export async function runInstallCommand(
             fs.realpath(tempDir),
             fs.realpath(searchRoot),
           ]);
-          if (
-            !pathsEqual(realSearch, realTemp) &&
-            !isPathInside(realSearch, realTemp)
-          ) {
+          if (!pathsEqual(realSearch, realTemp) && !isPathInside(realSearch, realTemp)) {
             console.error(
-              pc.red(`Unsafe symlink subpath "${sanitizeTerminalText(parsed.subpath ?? "")}" resolves outside cloned repository.`),
+              pc.red(
+                `Unsafe symlink subpath "${sanitizeTerminalText(parsed.subpath ?? "")}" resolves outside cloned repository.`,
+              ),
             );
             process.exitCode = 1;
             return;
@@ -446,10 +424,7 @@ export async function runInstallCommand(
 
     const plugins = npmPkgSpec
       ? []
-      : await discoverRepoPlugins(
-          searchRoot,
-          Boolean(options.includeDeprecated),
-        );
+      : await discoverRepoPlugins(searchRoot, Boolean(options.includeDeprecated));
     const pluginBySkillDir = new Map<string, string[]>();
     for (const pl of plugins) {
       for (const d of pl.skillDirs) {
@@ -468,9 +443,7 @@ export async function runInstallCommand(
         (pl) => pl.name.toLowerCase() === options.plugin!.trim().toLowerCase(),
       );
       if (!wantedPlugin) {
-        const available = plugins
-          .map((pl) => sanitizeTerminalText(pl.name))
-          .join(", ");
+        const available = plugins.map((pl) => sanitizeTerminalText(pl.name)).join(", ");
         console.error(
           pc.red(
             available
@@ -523,9 +496,7 @@ export async function runInstallCommand(
       if (seenSkillNames.has(skillName)) {
         if (!options.json) {
           console.warn(
-            pc.yellow(
-              `Skipping duplicate skill "${sanitizeTerminalText(skillName)}" from ${dir}.`,
-            ),
+            pc.yellow(`Skipping duplicate skill "${sanitizeTerminalText(skillName)}" from ${dir}.`),
           );
         }
         continue;
@@ -619,9 +590,7 @@ export async function runInstallCommand(
     if (isPreviewOnly) {
       const audits = new Map(
         await Promise.all(
-          selected.map(
-            async (s) => [s.name, await auditSkillDir(s.dir, s.name)] as const,
-          ),
+          selected.map(async (s) => [s.name, await auditSkillDir(s.dir, s.name)] as const),
         ),
       );
       if (options.json) {
@@ -769,10 +738,7 @@ export async function runInstallCommand(
       let existingPrivDirToRemove: string | null = null;
       if (!isPrivateInstall) {
         const existingPrivDir = resolveSafeChildPath(privateLibraryDir, skillName);
-        if (
-          (await pathExists(existingPrivDir)) ||
-          preIndex.skills[skillName]?.private
-        ) {
+        if ((await pathExists(existingPrivDir)) || preIndex.skills[skillName]?.private) {
           if (!options.overwrite) {
             skippedPrivateShadow.push(skillName);
             continue;
@@ -790,8 +756,7 @@ export async function runInstallCommand(
       // Never apply pre-existing index.yaml auditIgnore on fresh/arbitrary installs,
       // so an untrusted source cannot bypass security checks by reusing an allowlisted name.
       const audit = await auditSkillDir(item.dir, skillName);
-      const auditFailed =
-        audit.criticalCount > 0 || (effectiveStrictAudit && audit.warnCount > 0);
+      const auditFailed = audit.criticalCount > 0 || (effectiveStrictAudit && audit.warnCount > 0);
       if (auditFailed && !options.allowUnsafe) {
         const reasons = effectiveStrictAudit
           ? audit.findings
@@ -813,8 +778,7 @@ export async function runInstallCommand(
             audit.findings
               .filter(
                 (f) =>
-                  (f.severity === "critical" ||
-                    (effectiveStrictAudit && f.severity === "warn")) &&
+                  (f.severity === "critical" || (effectiveStrictAudit && f.severity === "warn")) &&
                   isValidAuditRuleCode(f.code),
               )
               .map((f) => f.code),
@@ -829,11 +793,7 @@ export async function runInstallCommand(
       }
 
       if (!options.bundled && sourceGhOwner) {
-        const typoWarn = checkSkillTyposquatting(
-          skillName,
-          sourceGhOwner,
-          config.trustedOwners,
-        );
+        const typoWarn = checkSkillTyposquatting(skillName, sourceGhOwner, config.trustedOwners);
         if (typoWarn) {
           typosquatWarnings.push(typoWarn);
         }
@@ -848,7 +808,9 @@ export async function runInstallCommand(
             `${summary.totalFiles} file(s)`,
             `${kb} KB`,
             ...(summary.scriptFiles.length > 0
-              ? [`${summary.scriptFiles.length} script(s): ${summary.scriptFiles.slice(0, 4).map(sanitizeTerminalText).join(", ")}${summary.scriptFiles.length > 4 ? ", ..." : ""}`]
+              ? [
+                  `${summary.scriptFiles.length} script(s): ${summary.scriptFiles.slice(0, 4).map(sanitizeTerminalText).join(", ")}${summary.scriptFiles.length > 4 ? ", ..." : ""}`,
+                ]
               : []),
             ...(summary.hasNodeModules
               ? [pc.red(`node_modules/ (${summary.nodeModulesFiles} file(s))`)]
@@ -922,9 +884,7 @@ export async function runInstallCommand(
         });
         if (
           postInfo.issues.some(
-            (i) =>
-              i.code === "invalid-frontmatter" ||
-              i.code === "duplicate-frontmatter-key",
+            (i) => i.code === "invalid-frontmatter" || i.code === "duplicate-frontmatter-key",
           )
         ) {
           frontmatterHints.push(skillName);
@@ -960,12 +920,7 @@ export async function runInstallCommand(
     let removedShadowedPublic: string[] = [];
     if (shadowedPublic.length > 0) {
       let shouldRemovePublic = Boolean(options.overwrite);
-      if (
-        !shouldRemovePublic &&
-        !options.yes &&
-        !options.json &&
-        isInteractiveTty()
-      ) {
+      if (!shouldRemovePublic && !options.yes && !options.json && isInteractiveTty()) {
         const answer = await p.confirm({
           message: `Found ${shadowedPublic.length} matching skill(s) in your public library (${shadowedPublic.join(", ")}). Remove superseded public copies so private-skills/ is the single source of truth?`,
           initialValue: true,
@@ -988,12 +943,7 @@ export async function runInstallCommand(
     let savedIgnoreRulesCount = 0;
     if (overriddenAuditCodes.size > 0) {
       let shouldSaveIgnore = Boolean(options.saveIgnore);
-      if (
-        !shouldSaveIgnore &&
-        !options.yes &&
-        !options.json &&
-        isInteractiveTty()
-      ) {
+      if (!shouldSaveIgnore && !options.yes && !options.json && isInteractiveTty()) {
         const previewList = [...overriddenAuditCodes.entries()]
           .map(([s, codes]) => `${sanitizeTerminalText(s)} (${codes.join(", ")})`)
           .join("; ");
@@ -1022,12 +972,7 @@ export async function runInstallCommand(
       for (const skillName of installed) {
         const extraIgnores = overriddenAuditCodes.get(skillName);
         const mergedAuditIgnore = extraIgnores
-          ? [
-              ...new Set([
-                ...(index.skills[skillName]?.auditIgnore ?? []),
-                ...extraIgnores,
-              ]),
-            ].sort()
+          ? [...new Set([...(index.skills[skillName]?.auditIgnore ?? []), ...extraIgnores])].sort()
           : index.skills[skillName]?.auditIgnore;
         if (extraIgnores) {
           savedIgnoreRulesCount += extraIgnores.length;
@@ -1039,9 +984,7 @@ export async function runInstallCommand(
           ...(isPrivateInstall ? { private: true } : {}),
           ...(headSha ? { commit: headSha } : {}),
           ...(skillHash ? { hash: skillHash } : {}),
-          ...(pinRef && options.recordPin !== false
-            ? { pinned: true, ref: pinRef }
-            : {}),
+          ...(pinRef && options.recordPin !== false ? { pinned: true, ref: pinRef } : {}),
           updatedAt: nowIso,
           ...(mergedAuditIgnore && mergedAuditIgnore.length > 0
             ? { auditIgnore: mergedAuditIgnore }
@@ -1138,9 +1081,7 @@ export async function runInstallCommand(
         }
       } else {
         console.log(
-          pc.green(
-            `Installed ${installed.length} skill(s) into library: ${installed.join(", ")}`,
-          ),
+          pc.green(`Installed ${installed.length} skill(s) into library: ${installed.join(", ")}`),
         );
       }
     }
@@ -1151,10 +1092,8 @@ export async function runInstallCommand(
         ),
       );
     }
-    if (typosquatWarnings.length > 0) {
-      for (const tw of typosquatWarnings) {
-        console.warn(`${badge("TYPOSQUAT?", "red")} ${pc.yellow(sanitizeTerminalText(tw))}`);
-      }
+    for (const tw of typosquatWarnings) {
+      console.warn(`${badge("TYPOSQUAT?", "red")} ${pc.yellow(sanitizeTerminalText(tw))}`);
     }
     if (auditWarnings.length > 0) {
       console.log(
@@ -1171,11 +1110,7 @@ export async function runInstallCommand(
       );
     }
     if (similarWarnings.length > 0) {
-      console.log(
-        pc.yellow(
-          `Similar skill overlap detected with your existing library:`,
-        ),
-      );
+      console.log(pc.yellow(`Similar skill overlap detected with your existing library:`));
       for (const sw of similarWarnings) {
         const pct = Math.round(sw.similarity * 100);
         console.log(
@@ -1208,17 +1143,13 @@ export async function runInstallCommand(
         }
       }
       console.error(
-        pc.dim(
-          "  Review the source before installing, or pass --allow-unsafe to override.",
-        ),
+        pc.dim("  Review the source before installing, or pass --allow-unsafe to override."),
       );
       process.exitCode = 1;
     }
     if (skipped.length > 0) {
       console.log(
-        pc.yellow(
-          `Skipped existing skill(s) (pass --overwrite to replace): ${skipped.join(", ")}`,
-        ),
+        pc.yellow(`Skipped existing skill(s) (pass --overwrite to replace): ${skipped.join(", ")}`),
       );
     }
 
@@ -1252,10 +1183,7 @@ export async function runInstallCommand(
           .filter((i) => installedSet.has(i.name))
           .reduce((sum, i) => sum + (i.descriptionChars ?? 0), 0);
         const descTokens = estimateTokens(totalDescChars);
-        const tokenNote =
-          descTokens > 0
-            ? ` (~${descTokens} desc tokens in every session)`
-            : "";
+        const tokenNote = descTokens > 0 ? ` (~${descTokens} desc tokens in every session)` : "";
 
         const scopeOptions: Array<{
           value: PostInstallScope;

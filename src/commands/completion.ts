@@ -1,10 +1,6 @@
 import pc from "picocolors";
 import { loadConfig } from "../config.js";
-import {
-  isValidSkillName,
-  listLibrarySkills,
-  loadLibraryIndex,
-} from "../library.js";
+import { isValidSkillName, listLibrarySkills, loadLibraryIndex } from "../library.js";
 import { getPrivateLibraryPath, isSafeSkillSegment } from "../paths.js";
 import { sanitizeTerminalText } from "../ui.js";
 
@@ -67,9 +63,7 @@ function isSafeCompletionItem(value: string): boolean {
   return isSafeSkillSegment(value) && SAFE_COMPLETION_TOKEN_RE.test(value);
 }
 
-export async function runInternalCompleteCommand(
-  kind: string,
-): Promise<void> {
+export async function runInternalCompleteCommand(kind: string): Promise<void> {
   try {
     const config = await loadConfig();
     const index = await loadLibraryIndex(config.libraryPath);
@@ -78,9 +72,7 @@ export async function runInternalCompleteCommand(
       getPrivateLibraryPath(config),
       config.extraLibraries,
     );
-    const skillNames = skills
-      .map((s) => s.name)
-      .filter((name) => isSafeCompletionItem(name));
+    const skillNames = skills.map((s) => s.name).filter((name) => isSafeCompletionItem(name));
     const safeGroupKeys = Object.keys(index.groups ?? {}).filter(
       (g) => isValidSkillName(g) && isSafeCompletionItem(g),
     );

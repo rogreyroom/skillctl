@@ -12,12 +12,7 @@ import {
   resolvePathThroughExistingAncestorSync,
   writeFileAtomic,
 } from "./paths.js";
-import type {
-  AppConfig,
-  ExtraTargetsConfig,
-  ProfileConfig,
-  ProjectManifest,
-} from "./types.js";
+import type { AppConfig, ExtraTargetsConfig, ProfileConfig, ProjectManifest } from "./types.js";
 
 function isPlainObject(val: unknown): val is Record<string, unknown> {
   return Boolean(val) && typeof val === "object" && !Array.isArray(val);
@@ -28,11 +23,7 @@ function isEnoent(err: unknown): boolean {
 }
 
 export function normalizeProjectTargetPath(input: string): string | null {
-  const cleaned = input
-    .trim()
-    .replace(/\\/g, "/")
-    .replace(/^\.\//, "")
-    .replace(/\/+$/, "");
+  const cleaned = input.trim().replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/+$/, "");
   if (!cleaned) return null;
   if (path.isAbsolute(cleaned) || cleaned.startsWith("/") || /^[a-zA-Z]:/.test(cleaned)) {
     return null;
@@ -47,9 +38,7 @@ export function normalizeProjectTargetPath(input: string): string | null {
   return segments.join("/");
 }
 
-function normalizeExtraTargets(
-  raw?: ExtraTargetsConfig,
-): ExtraTargetsConfig | undefined {
+function normalizeExtraTargets(raw?: ExtraTargetsConfig): ExtraTargetsConfig | undefined {
   if (!raw || typeof raw !== "object") return undefined;
   const globalTargets = Array.isArray(raw.global)
     ? [
@@ -115,9 +104,7 @@ export function normalizeExtraLibraries(
   return result.length > 0 ? result : undefined;
 }
 
-function normalizeProfiles(
-  raw: unknown,
-): Record<string, ProfileConfig> | undefined {
+function normalizeProfiles(raw: unknown): Record<string, ProfileConfig> | undefined {
   if (!isPlainObject(raw)) return undefined;
   const out: Record<string, ProfileConfig> = {};
   const defaults = createDefaultConfig();
@@ -132,9 +119,7 @@ function normalizeProfiles(
         ? expandHome(val.privateLibraryPath.trim())
         : undefined;
     const extraLibs = normalizeExtraLibraries(val.extraLibraries, libPath, privPath);
-    const extraTargets = normalizeExtraTargets(
-      val.extraTargets as ExtraTargetsConfig | undefined,
-    );
+    const extraTargets = normalizeExtraTargets(val.extraTargets as ExtraTargetsConfig | undefined);
     const agentsObj = isPlainObject(val.agents) ? val.agents : {};
     out[name] = {
       libraryPath: libPath,
@@ -211,7 +196,10 @@ export async function loadConfig(): Promise<AppConfig> {
       ].sort()
     : undefined;
   const auditPolicy =
-    parsed.audit && typeof parsed.audit === "object" && !Array.isArray(parsed.audit) && typeof parsed.audit.blockOnWarn === "boolean"
+    parsed.audit &&
+    typeof parsed.audit === "object" &&
+    !Array.isArray(parsed.audit) &&
+    typeof parsed.audit.blockOnWarn === "boolean"
       ? { blockOnWarn: parsed.audit.blockOnWarn }
       : undefined;
   const libraryPath =
@@ -219,8 +207,7 @@ export async function loadConfig(): Promise<AppConfig> {
       ? expandHome(parsed.libraryPath)
       : defaults.libraryPath;
   const privateLibraryPath =
-    typeof parsed.privateLibraryPath === "string" &&
-    parsed.privateLibraryPath.trim()
+    typeof parsed.privateLibraryPath === "string" && parsed.privateLibraryPath.trim()
       ? expandHome(parsed.privateLibraryPath)
       : undefined;
   const extraLibraries = normalizeExtraLibraries(
@@ -316,20 +303,12 @@ export async function saveConfig(config: AppConfig): Promise<void> {
         : {}),
       pinned: [...new Set(config.raycast.pinned)].sort(),
     },
-    trackedProjects: [
-      ...new Set(config.trackedProjects.map((p) => path.resolve(p))),
-    ].sort(),
+    trackedProjects: [...new Set(config.trackedProjects.map((p) => path.resolve(p)))].sort(),
   };
-  await writeFileAtomic(
-    getConfigPath(),
-    JSON.stringify(normalized, null, 2) + "\n",
-  );
+  await writeFileAtomic(getConfigPath(), JSON.stringify(normalized, null, 2) + "\n");
 }
 
-export async function trackProject(
-  config: AppConfig,
-  projectDir: string,
-): Promise<AppConfig> {
+export async function trackProject(config: AppConfig, projectDir: string): Promise<AppConfig> {
   const abs = path.resolve(projectDir);
   if (!config.trackedProjects.includes(abs)) {
     config.trackedProjects.push(abs);
@@ -338,9 +317,7 @@ export async function trackProject(
   return config;
 }
 
-async function readManifestFile(
-  filePath: string,
-): Promise<ProjectManifest | null> {
+async function readManifestFile(filePath: string): Promise<ProjectManifest | null> {
   let raw: string;
   try {
     raw = await fs.readFile(filePath, "utf8");
@@ -366,9 +343,7 @@ async function readManifestFile(
   }
   const parsed = parsedUnknown as Partial<ProjectManifest>;
   if (parsed.skills !== undefined && !isPlainObject(parsed.skills)) {
-    throw new Error(
-      `Invalid manifest "${filePath}": "skills" must be a JSON object.`,
-    );
+    throw new Error(`Invalid manifest "${filePath}": "skills" must be a JSON object.`);
   }
   return {
     ...(typeof parsed.$schema === "string" && parsed.$schema.trim()
@@ -382,10 +357,7 @@ async function readManifestFile(
   };
 }
 
-async function writeManifestFile(
-  filePath: string,
-  manifest: ProjectManifest,
-): Promise<void> {
+async function writeManifestFile(filePath: string, manifest: ProjectManifest): Promise<void> {
   const sortedSkills: ProjectManifest["skills"] = {};
   for (const key of Object.keys(manifest.skills).sort()) {
     sortedSkills[key] = manifest.skills[key];
@@ -394,12 +366,8 @@ async function writeManifestFile(
     ...(manifest.$schema ? { $schema: manifest.$schema } : {}),
     skills: sortedSkills,
     ...(manifest.claude !== undefined ? { claude: manifest.claude } : {}),
-    ...(manifest.gitExclude !== undefined
-      ? { gitExclude: manifest.gitExclude }
-      : {}),
-    ...(manifest.gitIgnore !== undefined
-      ? { gitIgnore: manifest.gitIgnore }
-      : {}),
+    ...(manifest.gitExclude !== undefined ? { gitExclude: manifest.gitExclude } : {}),
+    ...(manifest.gitIgnore !== undefined ? { gitIgnore: manifest.gitIgnore } : {}),
     ...(manifest.includePackageSkills !== undefined
       ? { includePackageSkills: manifest.includePackageSkills }
       : {}),
@@ -407,9 +375,7 @@ async function writeManifestFile(
   await writeFileAtomic(filePath, JSON.stringify(output, null, 2) + "\n");
 }
 
-export async function loadProjectManifest(
-  projectDir: string,
-): Promise<ProjectManifest | null> {
+export async function loadProjectManifest(projectDir: string): Promise<ProjectManifest | null> {
   return readManifestFile(getProjectManifestPath(projectDir));
 }
 
@@ -486,8 +452,7 @@ export async function loadMergedProjectManifest(
     gitExclude: local?.gitExclude ?? shared?.gitExclude,
     // Shared repo policy (.skillctl.json) takes precedence for tracked .gitignore strategy
     gitIgnore: shared?.gitIgnore ?? local?.gitIgnore,
-    includePackageSkills:
-      local?.includePackageSkills ?? shared?.includePackageSkills,
+    includePackageSkills: local?.includePackageSkills ?? shared?.includePackageSkills,
   };
 
   return { shared, local, merged };

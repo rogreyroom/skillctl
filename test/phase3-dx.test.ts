@@ -4,24 +4,13 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as prompts from "@clack/prompts";
 import { runEvalInitCommand } from "../src/commands/eval.js";
-import {
-  runInstallCommand,
-  runPinCommand,
-  runUnpinCommand,
-} from "../src/commands/install.js";
+import { runInstallCommand, runPinCommand, runUnpinCommand } from "../src/commands/install.js";
 import { runInfoCommand, runNewSkillCommand } from "../src/commands/library.js";
-import {
-  runListCommand,
-  runProjectAddCommand,
-} from "../src/commands/project.js";
+import { runListCommand, runProjectAddCommand } from "../src/commands/project.js";
 import { runPromoteCommand } from "../src/commands/sync-loop.js";
 import { runTryCommand } from "../src/commands/try.js";
-import {
-  createDefaultConfig,
-  loadMergedProjectManifest,
-  saveConfig,
-} from "../src/config.js";
-import { loadLibraryIndex, saveLibraryIndex } from "../src/library.js";
+import { createDefaultConfig, loadMergedProjectManifest, saveConfig } from "../src/config.js";
+import { loadLibraryIndex } from "../src/library.js";
 import {
   getGlobalAgentsSkillsDir,
   getLibrarySkillsDir,
@@ -29,9 +18,7 @@ import {
 } from "../src/paths.js";
 
 vi.mock("@clack/prompts", async () => {
-  const actual = await vi.importActual<typeof import("@clack/prompts")>(
-    "@clack/prompts",
-  );
+  const actual = await vi.importActual<typeof import("@clack/prompts")>("@clack/prompts");
   return {
     ...actual,
     select: vi.fn(),
@@ -211,7 +198,9 @@ describe("Phase 3 Interactive DX & Ergonomic Polish", () => {
         const md = await fs.readFile(path.join(skillDir, "SKILL.md"), "utf8");
         expect(md).toContain("## Workflow");
         await expect(fs.access(path.join(skillDir, "scripts", "run.sh"))).resolves.toBeUndefined();
-        await expect(fs.access(path.join(skillDir, "references", "guide.md"))).resolves.toBeUndefined();
+        await expect(
+          fs.access(path.join(skillDir, "references", "guide.md")),
+        ).resolves.toBeUndefined();
       } finally {
         restoreTty();
       }
@@ -341,9 +330,7 @@ describe("Phase 3 Interactive DX & Ergonomic Polish", () => {
       logs.length = 0;
       await runListCommand({ project: true, dir: projectDir, json: true });
       const listJson = JSON.parse(logs.join("\n"));
-      const tempRow = listJson.skills.find(
-        (s: { name: string }) => s.name === "ephemeral-net",
-      );
+      const tempRow = listJson.skills.find((s: { name: string }) => s.name === "ephemeral-net");
       expect(tempRow).toBeDefined();
       expect(tempRow.temp).toBe(true);
       expect(tempRow.description).toContain("Configures temporary mesh VPN routing cleanly");
@@ -443,9 +430,7 @@ describe("Phase 3 Interactive DX & Ergonomic Polish", () => {
         logs.length = 0;
         await runListCommand({ dir: projectDir, json: true });
         const libListJson = JSON.parse(logs.join("\n"));
-        const libEntry = libListJson.skills.find(
-          (s: { name: string }) => s.name === "safe-one",
-        );
+        const libEntry = libListJson.skills.find((s: { name: string }) => s.name === "safe-one");
         expect(libEntry.description).toBe("Safe skill. Use when testing.");
 
         // 7. `install --bundled --global` installs both built-in companion skills offline
@@ -461,9 +446,7 @@ describe("Phase 3 Interactive DX & Ergonomic Polish", () => {
         const idxAfterBundled = await loadLibraryIndex(libraryPath);
         expect(idxAfterBundled.global).toContain("skillctl");
         expect(idxAfterBundled.global).toContain("extract-skill");
-        expect(idxAfterBundled.skills["extract-skill"]?.source).toBe(
-          "rogreyroom/skillctl",
-        );
+        expect(idxAfterBundled.skills["extract-skill"]?.source).toBe("rogreyroom/skillctl");
 
         // Conflicting `--bundled` + explicit source, and missing source without `--bundled`, both fail cleanly
         process.exitCode = 0;

@@ -1,16 +1,9 @@
 import path from "node:path";
 import pc from "picocolors";
 import { loadConfig } from "../config.js";
-import {
-  listLibrarySkills,
-  loadLibraryIndex,
-  saveLibraryIndex,
-} from "../library.js";
+import { listLibrarySkills, loadLibraryIndex, saveLibraryIndex } from "../library.js";
 import { getPrivateLibraryPath, resolveProjectDir } from "../paths.js";
-import {
-  analyzeProjectSuggestions,
-  buildAgentSkillPrompt,
-} from "../suggest.js";
+import { analyzeProjectSuggestions, buildAgentSkillPrompt } from "../suggest.js";
 import { badge, icons, sanitizeTerminalText, sectionHeader } from "../ui.js";
 
 export interface SuggestCommandOptions {
@@ -20,9 +13,7 @@ export interface SuggestCommandOptions {
   json?: boolean;
 }
 
-export async function runSuggestCommand(
-  options: SuggestCommandOptions = {},
-): Promise<void> {
+export async function runSuggestCommand(options: SuggestCommandOptions = {}): Promise<void> {
   if (options.prompt && options.json) {
     console.error(pc.red("Cannot combine --prompt with --json on `skillctl suggest`."));
     process.exitCode = 1;
@@ -36,11 +27,7 @@ export async function runSuggestCommand(
     config.extraLibraries,
   );
 
-  const suggestions = await analyzeProjectSuggestions(
-    projectDir,
-    config,
-    librarySkills,
-  );
+  const suggestions = await analyzeProjectSuggestions(projectDir, config, librarySkills);
 
   let appliedRuleSkills: string[] = [];
   if (options.applyRules && suggestions.inferredMatchRules.length > 0) {
@@ -131,9 +118,7 @@ export async function runSuggestCommand(
   }
 
   if (suggestions.contextExtractions.length > 0) {
-    console.log(
-      `\n  ${pc.bold("Always-on docs with sections to extract into skills")}`,
-    );
+    console.log(`\n  ${pc.bold("Always-on docs with sections to extract into skills")}`);
     for (const ext of suggestions.contextExtractions) {
       const safeHeading = sanitizeTerminalText(ext.heading).replace(/"/g, '\\"');
       console.log(
@@ -147,9 +132,7 @@ export async function runSuggestCommand(
   }
 
   if (suggestions.mcpSuggestions.length > 0) {
-    console.log(
-      `\n  ${pc.bold("MCP servers without a companion recipe skill")}`,
-    );
+    console.log(`\n  ${pc.bold("MCP servers without a companion recipe skill")}`);
     for (const mcp of suggestions.mcpSuggestions) {
       console.log(
         `    ${icons.bullet} ${badge("MCP", "magenta")} ${pc.bold(sanitizeTerminalText(mcp.server))} ${pc.dim(`(${mcp.configFile})`)}  ${icons.arrow} ${pc.cyan(`skillctl new ${mcp.suggestedSkillName}`)}`,
@@ -170,9 +153,7 @@ export async function runSuggestCommand(
   }
 
   if (suggestions.inferredMatchRules.length > 0) {
-    console.log(
-      `\n  ${pc.bold("Library skills missing auto-match rules in index.yaml")}`,
-    );
+    console.log(`\n  ${pc.bold("Library skills missing auto-match rules in index.yaml")}`);
     for (const inf of suggestions.inferredMatchRules) {
       const parts: string[] = [];
       if (inf.rule.deps?.length) parts.push(`deps=[${inf.rule.deps.join(", ")}]`);

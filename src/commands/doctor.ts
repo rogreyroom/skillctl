@@ -41,7 +41,7 @@ export interface DoctorCommandOptions {
   offline?: boolean;
   ignore?: boolean | string;
   unignore?: boolean | string;
-  format?: DoctorOutputFormat | string;
+  format?: DoctorOutputFormat | (string & {});
   dir?: string;
   json?: boolean;
 }
@@ -85,10 +85,7 @@ async function toAnnotationFilePath(
   return undefined;
 }
 
-function getOwnSkillEntry(
-  index: Awaited<ReturnType<typeof loadLibraryIndex>>,
-  name: string,
-) {
+function getOwnSkillEntry(index: Awaited<ReturnType<typeof loadLibraryIndex>>, name: string) {
   return Object.hasOwn(index.skills, name) ? index.skills[name] : undefined;
 }
 
@@ -96,17 +93,13 @@ export async function runDoctorCommand(
   skillNamesOrOptions?: string[] | DoctorCommandOptions,
   maybeOptions?: DoctorCommandOptions,
 ): Promise<void> {
-  const skillNames: string[] = Array.isArray(skillNamesOrOptions)
-    ? skillNamesOrOptions
-    : [];
+  const skillNames: string[] = Array.isArray(skillNamesOrOptions) ? skillNamesOrOptions : [];
   const options: DoctorCommandOptions = Array.isArray(skillNamesOrOptions)
-    ? maybeOptions ?? {}
-    : skillNamesOrOptions ?? {};
+    ? (maybeOptions ?? {})
+    : (skillNamesOrOptions ?? {});
 
   if (options.ignore !== undefined && options.unignore !== undefined) {
-    console.error(
-      pc.red("Cannot combine --ignore and --unignore in the same command."),
-    );
+    console.error(pc.red("Cannot combine --ignore and --unignore in the same command."));
     process.exitCode = 1;
     return;
   }
@@ -114,11 +107,7 @@ export async function runDoctorCommand(
   let outputFormat: DoctorOutputFormat = options.json ? "json" : "text";
   if (options.format !== undefined) {
     const normalized = String(options.format).trim().toLowerCase();
-    if (
-      normalized !== "text" &&
-      normalized !== "json" &&
-      normalized !== "github"
-    ) {
+    if (normalized !== "text" && normalized !== "json" && normalized !== "github") {
       console.error(
         pc.red(
           `Invalid --format "${sanitizeTerminalText(String(options.format))}". Expected: text, json, github.`,
@@ -128,9 +117,7 @@ export async function runDoctorCommand(
       return;
     }
     if (options.json && normalized !== "json") {
-      console.error(
-        pc.red(`Cannot combine --json with --format ${normalized}.`),
-      );
+      console.error(pc.red(`Cannot combine --json with --format ${normalized}.`));
       process.exitCode = 1;
       return;
     }
@@ -149,11 +136,7 @@ export async function runDoctorCommand(
     (options.ignore !== undefined || options.unignore !== undefined) &&
     (options.fix || outputFormat === "github")
   ) {
-    console.error(
-      pc.red(
-        "Cannot combine --ignore or --unignore with --fix or --format github.",
-      ),
-    );
+    console.error(pc.red("Cannot combine --ignore or --unignore with --fix or --format github."));
     process.exitCode = 1;
     return;
   }
@@ -214,9 +197,7 @@ export async function runDoctorCommand(
           `Invalid doctor warning code(s): ${invalid.map(sanitizeTerminalText).join(", ") || "(empty)"}. Wildcards and error codes are not allowed.`,
         ),
       );
-      console.error(
-        pc.dim(`Valid doctorIgnore codes: ${DOCTOR_IGNORE_CODES.join(", ")}`),
-      );
+      console.error(pc.dim(`Valid doctorIgnore codes: ${DOCTOR_IGNORE_CODES.join(", ")}`));
       process.exitCode = 1;
       return;
     }
@@ -241,9 +222,7 @@ export async function runDoctorCommand(
       return;
     }
 
-    const readOnlySkills = effectiveSkillNames.filter(
-      (n) => skillByName.get(n)?.isReadOnly,
-    );
+    const readOnlySkills = effectiveSkillNames.filter((n) => skillByName.get(n)?.isReadOnly);
     if (readOnlySkills.length > 0) {
       console.error(
         pc.red(
@@ -291,9 +270,7 @@ export async function runDoctorCommand(
             `Invalid doctor warning code(s): ${invalid.map(sanitizeTerminalText).join(", ") || "(empty)"}.`,
           ),
         );
-        console.error(
-          pc.dim(`Valid doctorIgnore codes: ${DOCTOR_IGNORE_CODES.join(", ")}`),
-        );
+        console.error(pc.dim(`Valid doctorIgnore codes: ${DOCTOR_IGNORE_CODES.join(", ")}`));
         process.exitCode = 1;
         return;
       }
@@ -346,11 +323,10 @@ export async function runDoctorCommand(
     }
 
     // Interactive `--unignore`
-    const filterSet =
-      effectiveSkillNames.length > 0 ? new Set(effectiveSkillNames) : null;
+    const filterSet = effectiveSkillNames.length > 0 ? new Set(effectiveSkillNames) : null;
     const configuredPairs: Array<{ skill: string; code: string }> = [];
-    for (const [skillName, entry] of Object.entries(index.skills).sort(
-      ([a], [b]) => a.localeCompare(b),
+    for (const [skillName, entry] of Object.entries(index.skills).sort(([a], [b]) =>
+      a.localeCompare(b),
     )) {
       if (filterSet && !filterSet.has(skillName)) continue;
       for (const code of entry.doctorIgnore ?? []) {
@@ -412,9 +388,7 @@ export async function runDoctorCommand(
   }
 
   if (effectiveSkillNames.length > 0 && options.all) {
-    console.error(
-      pc.red("Cannot combine explicit skill names with --all on `skillctl doctor`."),
-    );
+    console.error(pc.red("Cannot combine explicit skill names with --all on `skillctl doctor`."));
     process.exitCode = 1;
     return;
   }
@@ -431,9 +405,7 @@ export async function runDoctorCommand(
       return;
     }
 
-    const readOnlySkills = effectiveSkillNames.filter(
-      (n) => skillByName.get(n)?.isReadOnly,
-    );
+    const readOnlySkills = effectiveSkillNames.filter((n) => skillByName.get(n)?.isReadOnly);
     if (readOnlySkills.length > 0) {
       console.error(
         pc.red(
@@ -539,14 +511,9 @@ export async function runDoctorCommand(
         ...(fixError ? { fixError } : {}),
       });
     }
-    const errorCount = serialized.filter(
-      (i) => i.severity === "error" && !i.fixed,
-    ).length;
-    const warnCount = serialized.filter(
-      (i) => i.severity === "warn" && !i.fixed,
-    ).length;
-    const failed =
-      fixFailureCount > 0 || errorCount > 0 || (isStrict && warnCount > 0);
+    const errorCount = serialized.filter((i) => i.severity === "error" && !i.fixed).length;
+    const warnCount = serialized.filter((i) => i.severity === "warn" && !i.fixed).length;
+    const failed = fixFailureCount > 0 || errorCount > 0 || (isStrict && warnCount > 0);
     console.log(
       JSON.stringify(
         {
@@ -555,9 +522,7 @@ export async function runDoctorCommand(
           allowlistApplied: !noAllowlist,
           ...(isOffline ? { offline: true } : {}),
           passed: !failed,
-          ...(options.all
-            ? { checkedProjects: config.trackedProjects.length }
-            : {}),
+          ...(options.all ? { checkedProjects: config.trackedProjects.length } : {}),
           fixedCount,
           ...(fixFailureCount > 0 ? { fixFailureCount } : {}),
           errorCount,
@@ -611,16 +576,12 @@ export async function runDoctorCommand(
       try {
         await issue.fix();
         fixedCount++;
-        console.log(
-          `  ${badge("FIXED", "green")} ${scopeTag} ${safeMessage}`,
-        );
+        console.log(`  ${badge("FIXED", "green")} ${scopeTag} ${safeMessage}`);
       } catch (err) {
         fixFailureCount++;
         if (issue.severity === "error") remainingErrors++;
         else remainingWarns++;
-        const errMsg = sanitizeTerminalText(
-          err instanceof Error ? err.message : String(err),
-        );
+        const errMsg = sanitizeTerminalText(err instanceof Error ? err.message : String(err));
         console.log(
           `  ${badge("FIX FAILED", "red")} ${scopeTag} ${safeMessage} ${pc.red(`(${errMsg})`)}`,
         );
@@ -643,10 +604,7 @@ export async function runDoctorCommand(
 
   // Interactive `--ignore` picker (adds verified doctor warnings to doctorIgnore in index.yaml)
   if (ignoreOpt === true) {
-    const pairMap = new Map<
-      string,
-      { skill: string; code: string; message: string }
-    >();
+    const pairMap = new Map<string, { skill: string; code: string; message: string }>();
     for (const issue of issues) {
       const skillMeta = issue.skill ? skillByName.get(issue.skill) : undefined;
       if (
@@ -658,9 +616,7 @@ export async function runDoctorCommand(
       ) {
         continue;
       }
-      const alreadyIgnored = new Set(
-        getOwnSkillEntry(index, issue.skill)?.doctorIgnore ?? [],
-      );
+      const alreadyIgnored = new Set(getOwnSkillEntry(index, issue.skill)?.doctorIgnore ?? []);
       if (alreadyIgnored.has(issue.code)) continue;
       const key = `${issue.skill}\0${issue.code}`;
       if (!pairMap.has(key)) {
@@ -673,19 +629,14 @@ export async function runDoctorCommand(
     }
 
     const candidates = [...pairMap.values()].sort(
-      (a, b) =>
-        a.skill.localeCompare(b.skill) || a.code.localeCompare(b.code),
+      (a, b) => a.skill.localeCompare(b.skill) || a.code.localeCompare(b.code),
     );
 
     const failedBeforeIgnore =
-      fixFailureCount > 0 ||
-      remainingErrors > 0 ||
-      (isStrict && remainingWarns > 0);
+      fixFailureCount > 0 || remainingErrors > 0 || (isStrict && remainingWarns > 0);
 
     if (candidates.length === 0) {
-      console.log(
-        `  ${pc.dim("No suppressible library warnings to add to doctorIgnore.")}\n`,
-      );
+      console.log(`  ${pc.dim("No suppressible library warnings to add to doctorIgnore.")}\n`);
       if (failedBeforeIgnore) process.exitCode = 1;
       return;
     }
@@ -701,8 +652,7 @@ export async function runDoctorCommand(
     }
 
     const chosen = await p.multiselect({
-      message:
-        "Select doctor warnings to suppress in index.yaml (doctorIgnore):",
+      message: "Select doctor warnings to suppress in index.yaml (doctorIgnore):",
       options: candidates.map((c) => ({
         value: `${c.skill}\0${c.code}`,
         label: `[WARN] ${sanitizeTerminalText(c.skill)} · ${c.code}`,
@@ -758,8 +708,7 @@ export async function runDoctorCommand(
     return;
   }
 
-  const failed =
-    fixFailureCount > 0 || remainingErrors > 0 || (isStrict && remainingWarns > 0);
+  const failed = fixFailureCount > 0 || remainingErrors > 0 || (isStrict && remainingWarns > 0);
   if (options.fix) {
     const remaining = remainingErrors + remainingWarns;
     const summaryIcon = failed ? icons.err : remaining > 0 ? icons.warn : icons.ok;
@@ -769,12 +718,8 @@ export async function runDoctorCommand(
     );
   } else {
     const summary = [
-      remainingErrors > 0
-        ? pc.red(`${remainingErrors} error(s)`)
-        : pc.dim("0 errors"),
-      remainingWarns > 0
-        ? pc.yellow(`${remainingWarns} warning(s)`)
-        : pc.dim("0 warnings"),
+      remainingErrors > 0 ? pc.red(`${remainingErrors} error(s)`) : pc.dim("0 errors"),
+      remainingWarns > 0 ? pc.yellow(`${remainingWarns} warning(s)`) : pc.dim("0 warnings"),
     ].join(pc.dim(" · "));
     const fixHint = issues.some((i) => i.fixable)
       ? `  Run ${pc.cyan(options.all ? "skillctl doctor --all --fix" : "skillctl doctor --fix")} to auto-repair.`

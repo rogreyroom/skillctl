@@ -3,17 +3,8 @@ import path from "node:path";
 import * as p from "@clack/prompts";
 import pc from "picocolors";
 import { auditSkillDir } from "../audit.js";
-import {
-  configExists,
-  loadConfig,
-  normalizeProjectTargetPath,
-  saveConfig,
-} from "../config.js";
-import {
-  ensureLibraryScaffold,
-  importSkillDirToLibrary,
-  loadLibraryIndex,
-} from "../library.js";
+import { configExists, loadConfig, normalizeProjectTargetPath, saveConfig } from "../config.js";
+import { ensureLibraryScaffold, importSkillDirToLibrary, loadLibraryIndex } from "../library.js";
 import { pathExists, syncGlobal } from "../linker.js";
 import { getBundledSkillsDir } from "../install/sources.js";
 import { runInstallCommand } from "./install.js";
@@ -78,15 +69,16 @@ export const EXTRA_AGENT_PRESETS: ExtraAgentPreset[] = [
 
 export async function detectInstalledAgents(): Promise<DetectedAgents> {
   const home = getHomeDir();
-  const [claude, antigravity, windsurf, opencode, geminiSkills, geminiSettings] =
-    await Promise.all([
+  const [claude, antigravity, windsurf, opencode, geminiSkills, geminiSettings] = await Promise.all(
+    [
       pathExists(path.join(home, ".claude")),
       pathExists(path.join(home, ".gemini", "config")),
       pathExists(path.join(home, ".codeium", "windsurf")),
       pathExists(path.join(home, ".config", "opencode")),
       pathExists(path.join(home, ".gemini", "skills")),
       pathExists(path.join(home, ".gemini", "settings.json")),
-    ]);
+    ],
+  );
 
   return {
     claude,
@@ -168,9 +160,7 @@ export async function runSetupCommand(options: SetupOptions): Promise<void> {
       options.library ?? existing.libraryPath ?? getDefaultLibraryPath(),
     );
     const defaultClaude = hasExisting ? existing.agents.claude : detected.claude;
-    const defaultAntigravity = hasExisting
-      ? existing.agents.antigravity
-      : detected.antigravity;
+    const defaultAntigravity = hasExisting ? existing.agents.antigravity : detected.antigravity;
 
     const extraTargets = mergeExtraTargets(
       existing.extraTargets,
@@ -221,9 +211,7 @@ export async function runSetupCommand(options: SetupOptions): Promise<void> {
   if (detected.opencode) detectedNames.push("OpenCode");
   if (detected.geminiCli) detectedNames.push("Gemini CLI");
   if (detectedNames.length > 0) {
-    p.log.info(
-      `Detected installed agents on this machine: ${pc.cyan(detectedNames.join(", "))}`,
-    );
+    p.log.info(`Detected installed agents on this machine: ${pc.cyan(detectedNames.join(", "))}`);
   }
 
   const libAnswer = await p.text({
@@ -245,8 +233,7 @@ export async function runSetupCommand(options: SetupOptions): Promise<void> {
     options.claude !== undefined
       ? options.claude
       : await p.confirm({
-          message:
-            "Also sync skills to Claude Code folders (~/.claude/skills & .claude/skills)?",
+          message: "Also sync skills to Claude Code folders (~/.claude/skills & .claude/skills)?",
           initialValue: hasExisting ? existing.agents.claude : detected.claude,
         });
   if (p.isCancel(claudeAnswer)) {
@@ -258,11 +245,8 @@ export async function runSetupCommand(options: SetupOptions): Promise<void> {
     options.antigravity !== undefined
       ? options.antigravity
       : await p.confirm({
-          message:
-            "Also sync global skills to Antigravity (~/.gemini/config/skills)?",
-          initialValue: hasExisting
-            ? existing.agents.antigravity
-            : detected.antigravity,
+          message: "Also sync global skills to Antigravity (~/.gemini/config/skills)?",
+          initialValue: hasExisting ? existing.agents.antigravity : detected.antigravity,
         });
   if (p.isCancel(antigravityAnswer)) {
     p.cancel("Setup cancelled.");
@@ -271,12 +255,8 @@ export async function runSetupCommand(options: SetupOptions): Promise<void> {
 
   const existingGlobals = new Set(existing.extraTargets?.global ?? []);
   const existingProjects = new Set(existing.extraTargets?.project ?? []);
-  const presetGlobalPaths = new Set(
-    EXTRA_AGENT_PRESETS.map((pr) => expandHome(pr.globalDir)),
-  );
-  const presetProjectPaths = new Set(
-    EXTRA_AGENT_PRESETS.map((pr) => pr.projectDir),
-  );
+  const presetGlobalPaths = new Set(EXTRA_AGENT_PRESETS.map((pr) => expandHome(pr.globalDir)));
+  const presetProjectPaths = new Set(EXTRA_AGENT_PRESETS.map((pr) => pr.projectDir));
 
   const preselectedPresets = EXTRA_AGENT_PRESETS.filter(
     (pr) =>
@@ -286,8 +266,7 @@ export async function runSetupCommand(options: SetupOptions): Promise<void> {
   ).map((pr) => pr.id);
 
   const extraChoice = await p.multiselect({
-    message:
-      "Sync to any additional AI agent directories? (optional, press Enter to skip)",
+    message: "Sync to any additional AI agent directories? (optional, press Enter to skip)",
     options: EXTRA_AGENT_PRESETS.map((pr) => ({
       value: pr.id,
       label: pr.label,
@@ -303,12 +282,8 @@ export async function runSetupCommand(options: SetupOptions): Promise<void> {
 
   const chosenPresetIds = new Set(extraChoice as string[]);
   // Preserve any custom (non-preset) extraTargets already configured
-  const customGlobals = [...existingGlobals].filter(
-    (g) => !presetGlobalPaths.has(g),
-  );
-  const customProjects = [...existingProjects].filter(
-    (pr) => !presetProjectPaths.has(pr),
-  );
+  const customGlobals = [...existingGlobals].filter((g) => !presetGlobalPaths.has(g));
+  const customProjects = [...existingProjects].filter((pr) => !presetProjectPaths.has(pr));
 
   for (const preset of EXTRA_AGENT_PRESETS) {
     if (chosenPresetIds.has(preset.id)) {
@@ -388,9 +363,7 @@ export async function runSetupCommand(options: SetupOptions): Promise<void> {
         importedCount++;
       }
       if (importedCount > 0) {
-        p.log.success(
-          `Imported ${importedCount} skill(s) into ${librarySkillsDir}`,
-        );
+        p.log.success(`Imported ${importedCount} skill(s) into ${librarySkillsDir}`);
       }
     }
   }

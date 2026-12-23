@@ -214,8 +214,7 @@ export function validateSafeRegexPattern(
         const min = Number.parseInt(m[1]!, 10);
         const hasComma = m[2] !== undefined;
         const maxStr = m[3];
-        const max =
-          !hasComma ? min : maxStr ? Number.parseInt(maxStr, 10) : Infinity;
+        const max = !hasComma ? min : maxStr ? Number.parseInt(maxStr, 10) : Infinity;
         const variable = max !== min;
         return {
           isQuantifier: true,
@@ -254,10 +253,7 @@ export function validateSafeRegexPattern(
     if (frame.branchUnboundedCount > 12) {
       return "Too many unbounded quantifiers in a single regex branch (ReDoS risk).";
     }
-    if (
-      frame.lastUnboundedAtom !== null &&
-      !areAtomsDisjoint(frame.lastUnboundedAtom, atomToken)
-    ) {
+    if (frame.lastUnboundedAtom !== null && !areAtomsDisjoint(frame.lastUnboundedAtom, atomToken)) {
       frame.consecutiveOverlapUnbounded++;
     } else {
       frame.consecutiveOverlapUnbounded = 1;
@@ -399,15 +395,13 @@ export function validateSafeRegexPattern(
           if (closed.hasVariableQuantifier) {
             return {
               valid: false,
-              error:
-                "Nested quantifiers in regex are disallowed (ReDoS risk).",
+              error: "Nested quantifiers in regex are disallowed (ReDoS risk).",
             };
           }
           if (closed.hasAlternation) {
             return {
               valid: false,
-              error:
-                "Repeated alternation group in regex is disallowed (ReDoS risk).",
+              error: "Repeated alternation group in regex is disallowed (ReDoS risk).",
             };
           }
         }
@@ -449,11 +443,7 @@ export function validateSafeRegexPattern(
         top.hasVariableQuantifier = true;
       }
       if (q.unbounded) {
-        const err = recordUnboundedQuantifier(
-          top,
-          lastAtomToken ?? "<atom>",
-          lastAtomWasWildcard,
-        );
+        const err = recordUnboundedQuantifier(top, lastAtomToken ?? "<atom>", lastAtomWasWildcard);
         if (err) return { valid: false, error: err };
       } else if (!q.nullable) {
         resetAdjacentUnbounded(top);
@@ -505,11 +495,7 @@ export async function findEvalsFile(skillDir: string): Promise<string | null> {
   return null;
 }
 
-function validateStringArray(
-  val: unknown,
-  fieldName: string,
-  errors: string[],
-): string[] {
+function validateStringArray(val: unknown, fieldName: string, errors: string[]): string[] {
   if (val === undefined) return [];
   if (!Array.isArray(val)) {
     errors.push(`"${fieldName}" must be a YAML list of strings.`);
@@ -527,9 +513,7 @@ function validateStringArray(
   return out;
 }
 
-export async function loadSkillEvals(
-  skillDir: string,
-): Promise<LoadedSkillEvals> {
+export async function loadSkillEvals(skillDir: string): Promise<LoadedSkillEvals> {
   const filePath = await findEvalsFile(skillDir);
   if (!filePath) {
     return { filePath: null, evals: null, errors: [] };
@@ -584,22 +568,14 @@ export async function loadSkillEvals(
   const obj = parsed as Record<string, unknown>;
   let version = 1;
   if (obj.version !== undefined) {
-    if (
-      typeof obj.version !== "number" ||
-      !Number.isInteger(obj.version) ||
-      obj.version < 1
-    ) {
+    if (typeof obj.version !== "number" || !Number.isInteger(obj.version) || obj.version < 1) {
       errors.push(`"version" must be a positive integer.`);
     } else {
       version = obj.version;
     }
   }
 
-  const shouldTrigger = validateStringArray(
-    obj.should_trigger,
-    "should_trigger",
-    errors,
-  );
+  const shouldTrigger = validateStringArray(obj.should_trigger, "should_trigger", errors);
   const shouldNotTrigger = validateStringArray(
     obj.should_not_trigger,
     "should_not_trigger",
@@ -663,17 +639,13 @@ export async function loadSkillEvals(
         for (let rIdx = 0; rIdx < expectMatches.length; rIdx++) {
           const check = validateSafeRegexPattern(expectMatches[rIdx]!);
           if (!check.valid) {
-            errors.push(
-              `"cases[${i}].expect_matches[${rIdx}]": ${check.error}`,
-            );
+            errors.push(`"cases[${i}].expect_matches[${rIdx}]": ${check.error}`);
           }
         }
         for (let rIdx = 0; rIdx < expectNotMatches.length; rIdx++) {
           const check = validateSafeRegexPattern(expectNotMatches[rIdx]!);
           if (!check.valid) {
-            errors.push(
-              `"cases[${i}].expect_not_matches[${rIdx}]": ${check.error}`,
-            );
+            errors.push(`"cases[${i}].expect_not_matches[${rIdx}]": ${check.error}`);
           }
         }
         const totalAssertions =
@@ -695,29 +667,17 @@ export async function loadSkillEvals(
           cases.push({
             name,
             prompt,
-            ...(expectContains.length > 0
-              ? { expect_contains: expectContains }
-              : {}),
-            ...(expectNotContains.length > 0
-              ? { expect_not_contains: expectNotContains }
-              : {}),
-            ...(expectMatches.length > 0
-              ? { expect_matches: expectMatches }
-              : {}),
-            ...(expectNotMatches.length > 0
-              ? { expect_not_matches: expectNotMatches }
-              : {}),
+            ...(expectContains.length > 0 ? { expect_contains: expectContains } : {}),
+            ...(expectNotContains.length > 0 ? { expect_not_contains: expectNotContains } : {}),
+            ...(expectMatches.length > 0 ? { expect_matches: expectMatches } : {}),
+            ...(expectNotMatches.length > 0 ? { expect_not_matches: expectNotMatches } : {}),
           });
         }
       }
     }
   }
 
-  if (
-    shouldTrigger.length === 0 &&
-    shouldNotTrigger.length === 0 &&
-    cases.length === 0
-  ) {
+  if (shouldTrigger.length === 0 && shouldNotTrigger.length === 0 && cases.length === 0) {
     errors.push(
       `${path.basename(filePath)} must define at least one should_trigger, should_not_trigger, or cases entry.`,
     );
@@ -739,15 +699,43 @@ export async function loadSkillEvals(
 }
 
 const EVAL_STOPWORDS = new Set([
-  "to", "of", "in", "on", "at", "by", "or", "as", "is", "it", "be", "an",
-  "no", "if", "do", "my", "we", "up", "so", "vs", "ex", "am", "he", "me",
-  "the", "and", "for", "with", "use", "run", "get", "set", "new", "all",
+  "to",
+  "of",
+  "in",
+  "on",
+  "at",
+  "by",
+  "or",
+  "as",
+  "is",
+  "it",
+  "be",
+  "an",
+  "no",
+  "if",
+  "do",
+  "my",
+  "we",
+  "up",
+  "so",
+  "vs",
+  "ex",
+  "am",
+  "he",
+  "me",
+  "the",
+  "and",
+  "for",
+  "with",
+  "use",
+  "run",
+  "get",
+  "set",
+  "new",
+  "all",
 ]);
 
-function extractEvalKeywords(
-  text: string,
-  shortAllowList: Set<string>,
-): Set<string> {
+function extractEvalKeywords(text: string, shortAllowList: Set<string>): Set<string> {
   const kw = extractDescriptionKeywords(text);
   if (shortAllowList.size > 0) {
     const rawTokens = text
@@ -806,9 +794,7 @@ export function evaluateTriggersHeuristic(
   return results;
 }
 
-export function buildStarterEvalsYaml(
-  skill: Pick<SkillInfo, "name" | "description">,
-): string {
+export function buildStarterEvalsYaml(skill: Pick<SkillInfo, "name" | "description">): string {
   const label = skill.name.replace(/-/g, " ");
   const bestToken =
     skill.name
@@ -865,11 +851,7 @@ function buildMinimalAgentEnv(agent: EvalAgent): NodeJS.ProcessEnv {
               ]
             : []),
           ...(process.env.CLAUDE_CODE_USE_VERTEX
-            ? [
-                "CLOUD_ML_REGION",
-                "ANTHROPIC_VERTEX_PROJECT_ID",
-                "GOOGLE_APPLICATION_CREDENTIALS",
-              ]
+            ? ["CLOUD_ML_REGION", "ANTHROPIC_VERTEX_PROJECT_ID", "GOOGLE_APPLICATION_CREDENTIALS"]
             : []),
           ...(process.env.CLAUDE_CODE_USE_FOUNDRY
             ? [
@@ -965,9 +947,7 @@ function resolveWindowsExecutable(bin: string): {
 } {
   if (process.platform !== "win32") return { command: bin, prefixArgs: [] };
   const pathEnv = process.env.PATH || process.env.Path || "";
-  const rawExts = (process.env.PATHEXT || ".EXE;.CMD;.BAT")
-    .split(";")
-    .filter(Boolean);
+  const rawExts = (process.env.PATHEXT || ".EXE;.CMD;.BAT").split(";").filter(Boolean);
   // Prefer .exe over .cmd/.bat so we spawn natively whenever possible
   const pathext = [
     ...rawExts.filter((e) => e.toLowerCase() === ".exe"),
@@ -1058,19 +1038,15 @@ export const defaultEvalAgentRunner: EvalAgentRunner = async ({
       if (child.exitCode !== null || child.signalCode !== null) return;
       try {
         if (process.platform === "win32" && child.pid) {
-          execFile(
-            "taskkill",
-            ["/T", "/F", "/PID", String(child.pid)],
-            (err) => {
-              if (err && child.exitCode === null && child.signalCode === null) {
-                try {
-                  child.kill();
-                } catch {
-                  // already exited
-                }
+          execFile("taskkill", ["/T", "/F", "/PID", String(child.pid)], (err) => {
+            if (err && child.exitCode === null && child.signalCode === null) {
+              try {
+                child.kill();
+              } catch {
+                // already exited
               }
-            },
-          );
+            }
+          });
         } else if (useDetached && child.pid) {
           process.kill(-child.pid, signal);
         } else {
@@ -1127,11 +1103,7 @@ export const defaultEvalAgentRunner: EvalAgentRunner = async ({
       settled = true;
       cleanup();
       if (timedOut) {
-        reject(
-          new Error(
-            `Agent "${bin}" timed out after ${Math.round(timeoutMs / 1000)}s.`,
-          ),
-        );
+        reject(new Error(`Agent "${bin}" timed out after ${Math.round(timeoutMs / 1000)}s.`));
         return;
       }
       if (code !== 0) {
@@ -1148,10 +1120,7 @@ export const defaultEvalAgentRunner: EvalAgentRunner = async ({
   });
 };
 
-async function stageIsolatedEvalWorkspace(
-  skill: SkillInfo,
-  agent: EvalAgent,
-): Promise<string> {
+async function stageIsolatedEvalWorkspace(skill: SkillInfo, agent: EvalAgent): Promise<string> {
   const tempWork = await fs.mkdtemp(path.join(os.tmpdir(), "skillctl-eval-"));
   try {
     // Stage the skill in an isolated workspace for standard (.agents/skills, .claude/skills)
@@ -1162,19 +1131,9 @@ async function stageIsolatedEvalWorkspace(
       resolveSafeChildPath(getProjectClaudeSkillsDir(tempWork), skill.name),
     ];
     if (agent === "gemini") {
-      destDirs.push(
-        resolveSafeChildPath(
-          path.join(tempWork, ".gemini", "skills"),
-          skill.name,
-        ),
-      );
+      destDirs.push(resolveSafeChildPath(path.join(tempWork, ".gemini", "skills"), skill.name));
     } else if (agent === "opencode") {
-      destDirs.push(
-        resolveSafeChildPath(
-          path.join(tempWork, ".opencode", "skills"),
-          skill.name,
-        ),
-      );
+      destDirs.push(resolveSafeChildPath(path.join(tempWork, ".opencode", "skills"), skill.name));
     }
     for (const dest of destDirs) {
       await copySkillDir(skill.dirPath, dest);
@@ -1243,7 +1202,7 @@ export async function runLiveEvalCases(
   );
   const runner = options.agentRunner ?? defaultEvalAgentRunner;
 
-  const results = new Array<EvalCaseRunResult>(evals.cases.length);
+  const results: EvalCaseRunResult[] = Array.from({ length: evals.cases.length });
   let nextIdx = 0;
 
   const worker = async (): Promise<void> => {
@@ -1290,14 +1249,16 @@ export async function runLiveEvalCases(
 }
 
 function escapeXml(raw: string): string {
-  return raw
-    // Strip illegal XML 1.0 control characters
-    .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&apos;");
+  return (
+    raw
+      // Strip illegal XML 1.0 control characters
+      .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&apos;")
+  );
 }
 
 function escapeMdCell(raw: string): string {
@@ -1354,9 +1315,7 @@ export function formatEvalJunitXml(summary: {
       );
     } else {
       suiteTests++;
-      casesXml.push(
-        `    <testcase classname="${escapeXml(r.skill)}" name="schema" />`,
-      );
+      casesXml.push(`    <testcase classname="${escapeXml(r.skill)}" name="schema" />`);
     }
 
     for (let i = 0; i < r.triggerChecks.length; i++) {
@@ -1424,10 +1383,7 @@ export function formatEvalMarkdown(summary: {
   ];
 
   if (summary.missing.length > 0) {
-    lines.push(
-      `> **Missing skills:** ${summary.missing.map((m) => mdCodeSpan(m)).join(", ")}`,
-      "",
-    );
+    lines.push(`> **Missing skills:** ${summary.missing.map((m) => mdCodeSpan(m)).join(", ")}`, "");
   }
 
   if (summary.results.length > 0) {
@@ -1437,19 +1393,10 @@ export function formatEvalMarkdown(summary: {
     );
     for (const r of summary.results) {
       const trigPassed = r.triggerChecks.filter((t) => t.passed).length;
-      const trigCol =
-        r.triggerChecks.length > 0
-          ? `${trigPassed}/${r.triggerChecks.length}`
-          : "—";
+      const trigCol = r.triggerChecks.length > 0 ? `${trigPassed}/${r.triggerChecks.length}` : "—";
       const casePassed = r.caseResults.filter((c) => c.passed).length;
-      const caseCol =
-        r.caseResults.length > 0
-          ? `${casePassed}/${r.caseResults.length}`
-          : "—";
-      const schemaCol =
-        r.schemaErrors.length === 0
-          ? "ok"
-          : `${r.schemaErrors.length} error(s)`;
+      const caseCol = r.caseResults.length > 0 ? `${casePassed}/${r.caseResults.length}` : "—";
+      const schemaCol = r.schemaErrors.length === 0 ? "ok" : `${r.schemaErrors.length} error(s)`;
       lines.push(
         `| ${mdCodeSpan(r.skill)} | ${r.passed ? "PASS" : "FAIL"} | ${schemaCol} | ${trigCol} | ${caseCol} |`,
       );
@@ -1465,14 +1412,10 @@ export function formatEvalMarkdown(summary: {
           lines.push(`- **Schema:** ${escapeMdCell(err)}`);
         }
         for (const t of r.triggerChecks.filter((x) => !x.passed)) {
-          lines.push(
-            `- **Trigger (${t.expected}):** ${escapeMdCell(t.prompt)}`,
-          );
+          lines.push(`- **Trigger (${t.expected}):** ${escapeMdCell(t.prompt)}`);
         }
         for (const c of r.caseResults.filter((x) => !x.passed)) {
-          lines.push(
-            `- **Case ${mdCodeSpan(c.name)}:** ${escapeMdCell(c.failures.join("; "))}`,
-          );
+          lines.push(`- **Case ${mdCodeSpan(c.name)}:** ${escapeMdCell(c.failures.join("; "))}`);
         }
         lines.push("");
       }

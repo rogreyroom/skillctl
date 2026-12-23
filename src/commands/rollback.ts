@@ -1,18 +1,8 @@
 import * as p from "@clack/prompts";
 import pc from "picocolors";
-import {
-  listAllBackedUpSkills,
-  listSkillBackups,
-  restoreSkillBackup,
-} from "../backups.js";
+import { listAllBackedUpSkills, listSkillBackups, restoreSkillBackup } from "../backups.js";
 import { isSafeSkillSegment } from "../paths.js";
-import {
-  badge,
-  icons,
-  isInteractiveTty,
-  sanitizeTerminalText,
-  sectionHeader,
-} from "../ui.js";
+import { badge, icons, isInteractiveTty, sanitizeTerminalText, sectionHeader } from "../ui.js";
 
 export interface RollbackCommandOptions {
   list?: boolean;
@@ -103,9 +93,7 @@ export async function runRollbackCommand(
     }
 
     if (backups.length === 0) {
-      console.log(
-        pc.yellow(`No snapshots found for "${sanitizeTerminalText(skillName)}".`),
-      );
+      console.log(pc.yellow(`No snapshots found for "${sanitizeTerminalText(skillName)}".`));
       return;
     }
 
@@ -113,9 +101,7 @@ export async function runRollbackCommand(
     for (let i = 0; i < backups.length; i++) {
       const b = backups[i]!;
       const latestTag = i === 0 ? ` ${badge("latest", "cyan")}` : "";
-      const commitTag = b.commit
-        ? ` @ ${sanitizeTerminalText(b.commit.slice(0, 7))}`
-        : "";
+      const commitTag = b.commit ? ` @ ${sanitizeTerminalText(b.commit.slice(0, 7))}` : "";
       const privTag = b.isPrivate ? ` ${badge("private", "yellow")}` : "";
       console.log(
         `  ${pc.bold(sanitizeTerminalText(b.id))}${latestTag}${privTag} ${pc.dim(`${sanitizeTerminalText(b.reason)} · ${sanitizeTerminalText(b.hash)}${commitTag}`)}`,

@@ -27,12 +27,7 @@ import {
   resolveSafeChildPath,
   writeFileAtomic,
 } from "./paths.js";
-import type {
-  AppConfig,
-  LibraryIndex,
-  SkillInfo,
-  SkillValidationIssue,
-} from "./types.js";
+import type { AppConfig, LibraryIndex, SkillInfo, SkillValidationIssue } from "./types.js";
 
 export const KEBAB_CASE_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 export const MAX_SKILL_NAME_LENGTH = 64;
@@ -57,9 +52,7 @@ export const DOCTOR_IGNORE_CODES = [
 
 export type DoctorIgnoreCode = (typeof DOCTOR_IGNORE_CODES)[number];
 
-export const VALIDATION_WARN_CODES = new Set<SkillValidationIssue["code"]>(
-  DOCTOR_IGNORE_CODES,
-);
+export const VALIDATION_WARN_CODES = new Set<SkillValidationIssue["code"]>(DOCTOR_IGNORE_CODES);
 
 const DOCTOR_IGNORE_CODE_SET = new Set<string>(DOCTOR_IGNORE_CODES);
 
@@ -67,7 +60,7 @@ export function isValidDoctorIgnoreCode(code: string): code is DoctorIgnoreCode 
   return DOCTOR_IGNORE_CODE_SET.has(code);
 }
 
-const YAML_INDICATOR_START_RE = /^["'|>\[{#&*!?\-:,\]}@`%]/;
+const YAML_INDICATOR_START_RE = /^["'|>[{#&*!?\-:,\]}@`%]/;
 
 /**
  * Safely repair an unambiguous single-line unquoted `description:` scalar that
@@ -78,9 +71,7 @@ const YAML_INDICATOR_START_RE = /^["'|>\[{#&*!?\-:,\]}@`%]/;
  * frontmatter with a string `description`; returns `null` for any ambiguous,
  * commented, indicator-prefixed, or multiline YAML so complex files are never corrupted.
  */
-export function tryFixSingleLineFrontmatterDescription(
-  content: string,
-): string | null {
+export function tryFixSingleLineFrontmatterDescription(content: string): string | null {
   const initial = parseSkillFrontmatter(content);
   if (initial.errorCode !== "invalid-frontmatter") return null;
 
@@ -90,9 +81,7 @@ export function tryFixSingleLineFrontmatterDescription(
   const prefix = content.slice(0, preamble.offset);
   const rest = content.slice(preamble.offset);
 
-  const fmMatch = rest.match(
-    /^---[ \t]*\r?\n([\s\S]*?)\r?\n(---|\.\.\.)(?=[ \t]*(?:\r?\n|$))/,
-  );
+  const fmMatch = rest.match(/^---[ \t]*\r?\n([\s\S]*?)\r?\n(---|\.\.\.)(?=[ \t]*(?:\r?\n|$))/);
   if (!fmMatch?.[1]) return null;
 
   const eol = fmMatch[0].includes("\r\n") ? "\r\n" : "\n";
@@ -208,9 +197,7 @@ export function createStarterIndex(): LibraryIndex {
   };
 }
 
-export async function ensureLibraryScaffold(
-  libraryPath: string,
-): Promise<void> {
+export async function ensureLibraryScaffold(libraryPath: string): Promise<void> {
   const skillsDir = getLibrarySkillsDir(libraryPath);
   const indexPath = getLibraryIndexPath(libraryPath);
   await fs.mkdir(skillsDir, { recursive: true });
@@ -271,9 +258,7 @@ skills:
 
 const FORBIDDEN_RECORD_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 
-export async function loadLibraryIndex(
-  libraryPath: string,
-): Promise<LibraryIndex> {
+export async function loadLibraryIndex(libraryPath: string): Promise<LibraryIndex> {
   const indexPath = getLibraryIndexPath(libraryPath);
   let raw: string;
   try {
@@ -299,20 +284,14 @@ export async function loadLibraryIndex(
     return createStarterIndex();
   }
   if (typeof parsedUnknown !== "object" || Array.isArray(parsedUnknown)) {
-    throw new Error(
-      `Invalid library index "${indexPath}": expected a YAML mapping.`,
-    );
+    throw new Error(`Invalid library index "${indexPath}": expected a YAML mapping.`);
   }
   const parsed = parsedUnknown as Partial<Omit<LibraryIndex, "groups">> & {
     groups?: Record<string, unknown>;
   };
   const groups: Record<string, string[]> = {};
   const groupMatch: Record<string, NonNullable<LibraryIndex["groupMatch"]>[string]> = {};
-  if (
-    parsed.groups &&
-    typeof parsed.groups === "object" &&
-    !Array.isArray(parsed.groups)
-  ) {
+  if (parsed.groups && typeof parsed.groups === "object" && !Array.isArray(parsed.groups)) {
     for (const [k, v] of Object.entries(parsed.groups as Record<string, unknown>)) {
       if (FORBIDDEN_RECORD_KEYS.has(k)) continue;
       if (Array.isArray(v)) {
@@ -324,10 +303,24 @@ export async function loadLibraryIndex(
           if (obj.match && typeof obj.match === "object" && !Array.isArray(obj.match)) {
             const m = obj.match as { deps?: unknown; files?: unknown };
             const deps = Array.isArray(m.deps)
-              ? [...new Set(m.deps.filter((d): d is string => typeof d === "string").map((s) => s.trim()).filter(Boolean))]
+              ? [
+                  ...new Set(
+                    m.deps
+                      .filter((d): d is string => typeof d === "string")
+                      .map((s) => s.trim())
+                      .filter(Boolean),
+                  ),
+                ]
               : [];
             const files = Array.isArray(m.files)
-              ? [...new Set(m.files.filter((f): f is string => typeof f === "string").map((s) => s.trim()).filter(Boolean))]
+              ? [
+                  ...new Set(
+                    m.files
+                      .filter((f): f is string => typeof f === "string")
+                      .map((s) => s.trim())
+                      .filter(Boolean),
+                  ),
+                ]
               : [];
             if (deps.length > 0 || files.length > 0) {
               groupMatch[k] = {
@@ -341,11 +334,7 @@ export async function loadLibraryIndex(
     }
   }
   const normalizedSkills: LibraryIndex["skills"] = {};
-  if (
-    parsed.skills &&
-    typeof parsed.skills === "object" &&
-    !Array.isArray(parsed.skills)
-  ) {
+  if (parsed.skills && typeof parsed.skills === "object" && !Array.isArray(parsed.skills)) {
     for (const [k, rawEntry] of Object.entries(parsed.skills)) {
       if (FORBIDDEN_RECORD_KEYS.has(k)) continue;
       if (!rawEntry || typeof rawEntry !== "object" || Array.isArray(rawEntry)) {
@@ -414,19 +403,14 @@ export async function loadLibraryIndex(
     }
   }
   return {
-    global: Array.isArray(parsed.global)
-      ? [...new Set(parsed.global.map(String))]
-      : [],
+    global: Array.isArray(parsed.global) ? [...new Set(parsed.global.map(String))] : [],
     ...(Object.keys(groups).length > 0 ? { groups } : {}),
     ...(Object.keys(groupMatch).length > 0 ? { groupMatch } : {}),
     skills: normalizedSkills,
   };
 }
 
-export async function saveLibraryIndex(
-  libraryPath: string,
-  index: LibraryIndex,
-): Promise<void> {
+export async function saveLibraryIndex(libraryPath: string, index: LibraryIndex): Promise<void> {
   await fs.mkdir(path.dirname(getLibraryIndexPath(libraryPath)), {
     recursive: true,
   });
@@ -462,9 +446,7 @@ export async function saveLibraryIndex(
       : undefined;
   const normalized = {
     global: [...new Set(index.global)].sort(),
-    ...(sortedGroups && Object.keys(sortedGroups).length > 0
-      ? { groups: sortedGroups }
-      : {}),
+    ...(sortedGroups && Object.keys(sortedGroups).length > 0 ? { groups: sortedGroups } : {}),
     skills: Object.fromEntries(
       Object.entries(index.skills)
         .filter(([k]) => !FORBIDDEN_RECORD_KEYS.has(k))
@@ -485,10 +467,7 @@ export async function saveLibraryIndex(
         }),
     ),
   };
-  await writeFileAtomic(
-    getLibraryIndexPath(libraryPath),
-    YAML.stringify(normalized),
-  );
+  await writeFileAtomic(getLibraryIndexPath(libraryPath), YAML.stringify(normalized));
 }
 
 export function skipLeadingPreamble(content: string): {
@@ -502,10 +481,7 @@ export function skipLeadingPreamble(content: string): {
     // Skip whitespace and blank lines
     while (
       i < len &&
-      (content[i] === " " ||
-        content[i] === "\t" ||
-        content[i] === "\r" ||
-        content[i] === "\n")
+      (content[i] === " " || content[i] === "\t" || content[i] === "\r" || content[i] === "\n")
     ) {
       i++;
     }
@@ -575,12 +551,8 @@ export function parseSkillFrontmatter(content: string): ParsedFrontmatter {
   let afterClosing = content.length;
   while (cursor <= content.length) {
     const lineEnd = content.indexOf("\n", cursor);
-    const rawLine =
-      lineEnd === -1 ? content.slice(cursor) : content.slice(cursor, lineEnd);
-    const line = (rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine).replace(
-      /[ \t]+$/,
-      "",
-    );
+    const rawLine = lineEnd === -1 ? content.slice(cursor) : content.slice(cursor, lineEnd);
+    const line = (rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine).replace(/[ \t]+$/, "");
     if (line === "---" || line === "...") {
       closingStart = cursor;
       afterClosing = lineEnd === -1 ? content.length : lineEnd + 1;
@@ -613,9 +585,7 @@ export function parseSkillFrontmatter(content: string): ParsedFrontmatter {
       const isDuplicate = /map keys must be unique|duplicate/i.test(msg);
       return {
         error: `Invalid YAML frontmatter: ${msg}`,
-        errorCode: isDuplicate
-          ? "duplicate-frontmatter-key"
-          : "invalid-frontmatter",
+        errorCode: isDuplicate ? "duplicate-frontmatter-key" : "invalid-frontmatter",
       };
     }
 
@@ -628,14 +598,10 @@ export function parseSkillFrontmatter(content: string): ParsedFrontmatter {
     }
 
     let metadata: Record<string, string> | undefined;
-    if (
-      data.metadata &&
-      typeof data.metadata === "object" &&
-      !Array.isArray(data.metadata)
-    ) {
-      const entries = Object.entries(
-        data.metadata as Record<string, unknown>,
-      ).filter(([, v]) => v !== null && v !== undefined);
+    if (data.metadata && typeof data.metadata === "object" && !Array.isArray(data.metadata)) {
+      const entries = Object.entries(data.metadata as Record<string, unknown>).filter(
+        ([, v]) => v !== null && v !== undefined,
+      );
       if (entries.length > 0) {
         metadata = Object.fromEntries(entries.map(([k, v]) => [k, String(v)]));
       }
@@ -660,21 +626,13 @@ export function parseSkillFrontmatter(content: string): ParsedFrontmatter {
     const extraEntries = Object.entries(data).filter(
       ([k]) => !STANDARD_FRONTMATTER_KEYS.has(k) && !FORBIDDEN_RECORD_KEYS.has(k),
     );
-    const extraKeys =
-      extraEntries.length > 0 ? Object.fromEntries(extraEntries) : undefined;
+    const extraKeys = extraEntries.length > 0 ? Object.fromEntries(extraEntries) : undefined;
 
     return {
       name: typeof data.name === "string" ? data.name.trim() : undefined,
-      description:
-        typeof data.description === "string"
-          ? data.description.trim()
-          : undefined,
-      license:
-        typeof data.license === "string" ? data.license.trim() : undefined,
-      compatibility:
-        typeof data.compatibility === "string"
-          ? data.compatibility.trim()
-          : undefined,
+      description: typeof data.description === "string" ? data.description.trim() : undefined,
+      license: typeof data.license === "string" ? data.license.trim() : undefined,
+      compatibility: typeof data.compatibility === "string" ? data.compatibility.trim() : undefined,
       allowedTools: allowedTools || undefined,
       metadata,
       ...(extraKeys ? { extraKeys } : {}),
@@ -815,9 +773,7 @@ async function checkScriptPermissions(
   }
 }
 
-export async function inspectSkillDir(
-  skillDir: string,
-): Promise<SkillInfo> {
+export async function inspectSkillDir(skillDir: string): Promise<SkillInfo> {
   const folderName = path.basename(skillDir);
   const skillMdPath = path.join(skillDir, "SKILL.md");
   const issues: SkillValidationIssue[] = [];
@@ -930,10 +886,7 @@ export async function inspectSkillDir(
     // Progressive disclosure: warn on bloated SKILL.md bodies
     const bLines = parsed.bodyLines ?? 0;
     const bTokens = estimateTokens(parsed.bodyChars ?? 0);
-    if (
-      bLines > RECOMMENDED_MAX_SKILL_BODY_LINES ||
-      bTokens > RECOMMENDED_MAX_SKILL_BODY_TOKENS
-    ) {
+    if (bLines > RECOMMENDED_MAX_SKILL_BODY_LINES || bTokens > RECOMMENDED_MAX_SKILL_BODY_TOKENS) {
       issues.push({
         code: "skill-body-too-large",
         message: `SKILL.md body is heavy (${bLines} lines, ~${bTokens} tokens; recommended <= ${RECOMMENDED_MAX_SKILL_BODY_LINES} lines / ${RECOMMENDED_MAX_SKILL_BODY_TOKENS} tokens). Offload deep docs to references/.`,
@@ -1007,10 +960,7 @@ export async function resolveSkillSourceDir(
   sourceLibrary?: string;
 } | null> {
   if (!isSafeSkillSegment(skillName)) return null;
-  const privateDir = resolveSafeChildPath(
-    getPrivateLibraryPath(config),
-    skillName,
-  );
+  const privateDir = resolveSafeChildPath(getPrivateLibraryPath(config), skillName);
   try {
     const stat = await fs.stat(privateDir);
     if (stat.isDirectory()) {
@@ -1020,10 +970,7 @@ export async function resolveSkillSourceDir(
     // not in private library
   }
 
-  const publicDir = resolveSafeChildPath(
-    getLibrarySkillsDir(config.libraryPath),
-    skillName,
-  );
+  const publicDir = resolveSafeChildPath(getLibrarySkillsDir(config.libraryPath), skillName);
   try {
     const stat = await fs.stat(publicDir);
     if (stat.isDirectory()) {
@@ -1035,10 +982,7 @@ export async function resolveSkillSourceDir(
 
   // Deterministic ordered secondary/team read-only overlay libraries
   for (const extraLib of config.extraLibraries ?? []) {
-    const extraDir = resolveSafeChildPath(
-      getLibrarySkillsDir(extraLib),
-      skillName,
-    );
+    const extraDir = resolveSafeChildPath(getLibrarySkillsDir(extraLib), skillName);
     try {
       const stat = await fs.stat(extraDir);
       if (stat.isDirectory()) {
@@ -1083,9 +1027,7 @@ export async function listLibrarySkills(
     }
 
     const candidates = entries.filter(
-      (entry) =>
-        !entry.name.startsWith(".") &&
-        (entry.isDirectory() || entry.isSymbolicLink()),
+      (entry) => !entry.name.startsWith(".") && (entry.isDirectory() || entry.isSymbolicLink()),
     );
 
     const inspected = await Promise.all(
@@ -1103,10 +1045,7 @@ export async function listLibrarySkills(
         } else if (realPrivateDir && entry.isSymbolicLink()) {
           try {
             const realEntry = await fs.realpath(fullPath);
-            if (
-              pathsEqual(realEntry, realPrivateDir) ||
-              isPathInside(realEntry, realPrivateDir)
-            ) {
+            if (pathsEqual(realEntry, realPrivateDir) || isPathInside(realEntry, realPrivateDir)) {
               info.isPrivate = true;
             }
           } catch {
@@ -1164,11 +1103,7 @@ export async function computeDirHash(dirPath: string): Promise<string> {
   let filesHashed = 0;
   let bytesHashed = 0;
 
-  async function walk(
-    currentDir: string,
-    relBase: string,
-    depth: number,
-  ): Promise<void> {
+  async function walk(currentDir: string, relBase: string, depth: number): Promise<void> {
     if (
       depth > MAX_HASH_DEPTH ||
       filesHashed >= MAX_HASH_FILES ||
@@ -1182,10 +1117,7 @@ export async function computeDirHash(dirPath: string): Promise<string> {
     entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 
     for (const entry of entries) {
-      if (
-        filesHashed >= MAX_HASH_FILES ||
-        bytesHashed >= MAX_HASH_TOTAL_BYTES
-      ) {
+      if (filesHashed >= MAX_HASH_FILES || bytesHashed >= MAX_HASH_TOTAL_BYTES) {
         hash.update(`truncated:${relBase}\n`);
         break;
       }
@@ -1245,10 +1177,7 @@ export async function computeDirHash(dirPath: string): Promise<string> {
  * (including through symlinked parent directories), and preserving the previous
  * destination if copying fails.
  */
-export async function copySkillDir(
-  sourceDir: string,
-  destDir: string,
-): Promise<string> {
+export async function copySkillDir(sourceDir: string, destDir: string): Promise<string> {
   const realSource = await fs.realpath(sourceDir);
   const srcStat = await fs.stat(realSource);
   if (!srcStat.isDirectory()) {
@@ -1256,9 +1185,7 @@ export async function copySkillDir(
   }
 
   const resolvedDest = path.resolve(destDir);
-  const parentReal = await resolvePathThroughExistingAncestor(
-    path.dirname(resolvedDest),
-  );
+  const parentReal = await resolvePathThroughExistingAncestor(path.dirname(resolvedDest));
   const destViaRealParent = path.join(parentReal, path.basename(resolvedDest));
   let destRealOrResolved = destViaRealParent;
   let destExists = false;
@@ -1385,12 +1312,8 @@ export async function discoverProjectUnmanagedSkills(
   );
   const managedRoots = [
     path.resolve(getLibrarySkillsDir(libraryPath)),
-    path.resolve(
-      privateLibraryPath ?? getDefaultPrivateLibraryPath(libraryPath),
-    ),
-    ...(extraLibraries ?? []).map((lib) =>
-      path.resolve(getLibrarySkillsDir(lib)),
-    ),
+    path.resolve(privateLibraryPath ?? getDefaultPrivateLibraryPath(libraryPath)),
+    ...(extraLibraries ?? []).map((lib) => path.resolve(getLibrarySkillsDir(lib))),
     path.resolve(getProjectTempSkillsDir(projectDir)),
     path.resolve(path.join(projectDir, "node_modules")),
   ];
@@ -1424,18 +1347,14 @@ export async function discoverProjectUnmanagedSkills(
           const rawTarget = await fs.readlink(fullPath);
           const resolved = path.resolve(path.dirname(fullPath), rawTarget);
           if (
-            managedRoots.some(
-              (root) => pathsEqual(resolved, root) || isPathInside(resolved, root),
-            )
+            managedRoots.some((root) => pathsEqual(resolved, root) || isPathInside(resolved, root))
           ) {
             continue;
           }
           const canonResolved = await resolvePathThroughExistingAncestor(resolved);
           if (
             canonicalManagedRoots.some(
-              (root) =>
-                pathsEqual(canonResolved, root) ||
-                isPathInside(canonResolved, root),
+              (root) => pathsEqual(canonResolved, root) || isPathInside(canonResolved, root),
             )
           ) {
             continue;
@@ -1450,11 +1369,7 @@ export async function discoverProjectUnmanagedSkills(
 
       const info = await inspectSkillDir(fullPath);
       const skillName = info.frontmatterName || info.name;
-      if (
-        !isSafeSkillSegment(skillName) ||
-        libraryNames.has(skillName) ||
-        found.has(skillName)
-      ) {
+      if (!isSafeSkillSegment(skillName) || libraryNames.has(skillName) || found.has(skillName)) {
         continue;
       }
 
@@ -1488,9 +1403,7 @@ export async function discoverGlobalUnmanagedSkills(
 ): Promise<GlobalUnmanagedSkill[]> {
   const managedRoots = [
     path.resolve(getLibrarySkillsDir(libraryPath)),
-    path.resolve(
-      privateLibraryPath ?? getDefaultPrivateLibraryPath(libraryPath),
-    ),
+    path.resolve(privateLibraryPath ?? getDefaultPrivateLibraryPath(libraryPath)),
   ];
   const canonicalManagedRoots = await Promise.all(
     managedRoots.map((root) => resolvePathThroughExistingAncestor(root)),
@@ -1534,18 +1447,14 @@ export async function discoverGlobalUnmanagedSkills(
           const rawTarget = await fs.readlink(fullPath);
           const resolved = path.resolve(path.dirname(fullPath), rawTarget);
           if (
-            managedRoots.some(
-              (root) => pathsEqual(resolved, root) || isPathInside(resolved, root),
-            )
+            managedRoots.some((root) => pathsEqual(resolved, root) || isPathInside(resolved, root))
           ) {
             continue;
           }
           const canonResolved = await resolvePathThroughExistingAncestor(resolved);
           if (
             canonicalManagedRoots.some(
-              (root) =>
-                pathsEqual(canonResolved, root) ||
-                isPathInside(canonResolved, root),
+              (root) => pathsEqual(canonResolved, root) || isPathInside(canonResolved, root),
             )
           ) {
             continue;
@@ -1574,8 +1483,7 @@ export async function discoverGlobalUnmanagedSkills(
   }
 
   return found.sort(
-    (a, b) =>
-      a.name.localeCompare(b.name) || a.agentLabel.localeCompare(b.agentLabel),
+    (a, b) => a.name.localeCompare(b.name) || a.agentLabel.localeCompare(b.agentLabel),
   );
 }
 
@@ -1614,10 +1522,7 @@ export async function importSkillDirToLibrary(
   skillName: string,
 ): Promise<string> {
   await ensureLibraryScaffold(libraryPath);
-  const destDir = resolveSafeChildPath(
-    getLibrarySkillsDir(libraryPath),
-    skillName,
-  );
+  const destDir = resolveSafeChildPath(getLibrarySkillsDir(libraryPath), skillName);
   await copySkillDir(sourceDir, destDir);
   return destDir;
 }

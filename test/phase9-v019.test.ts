@@ -142,9 +142,7 @@ describe("Phase 9 (v0.19.0): CLI parity, tags, offline mode, budget, route, and 
     expect(process.exitCode).toBeUndefined();
 
     // Inspect via `group match --json`
-    const matchRead = await captureConsole(() =>
-      runGroupMatchCommand("web-stack", { json: true }),
-    );
+    const matchRead = await captureConsole(() => runGroupMatchCommand("web-stack", { json: true }));
     const matchJson = JSON.parse(matchRead.stdout);
     expect(matchJson.group).toBe("web-stack");
     expect(matchJson.match).toEqual({
@@ -153,9 +151,7 @@ describe("Phase 9 (v0.19.0): CLI parity, tags, offline mode, budget, route, and 
     });
 
     // List via `group list --json`
-    const listRead = await captureConsole(() =>
-      runGroupListCommand({ json: true }),
-    );
+    const listRead = await captureConsole(() => runGroupListCommand({ json: true }));
     const listJson = JSON.parse(listRead.stdout);
     expect(listJson.count).toBe(1);
     expect(listJson.groups[0]).toEqual({
@@ -192,16 +188,14 @@ describe("Phase 9 (v0.19.0): CLI parity, tags, offline mode, budget, route, and 
     );
 
     // Before ignore: skill-body-too-large warning appears
-    const before = await captureConsole(() =>
-      runDoctorCommand(["heavy-skill"], { json: true }),
-    );
+    const before = await captureConsole(() => runDoctorCommand(["heavy-skill"], { json: true }));
     const beforeJson = JSON.parse(before.stdout);
-    expect(beforeJson.issues.some((i: { code: string }) => i.code === "skill-body-too-large")).toBe(true);
+    expect(beforeJson.issues.some((i: { code: string }) => i.code === "skill-body-too-large")).toBe(
+      true,
+    );
 
     // Reject wildcard
-    await captureConsole(() =>
-      runDoctorCommand(["heavy-skill"], { ignore: "*" }),
-    );
+    await captureConsole(() => runDoctorCommand(["heavy-skill"], { ignore: "*" }));
     expect(process.exitCode).toBe(1);
     process.exitCode = undefined;
 
@@ -226,9 +220,7 @@ describe("Phase 9 (v0.19.0): CLI parity, tags, offline mode, budget, route, and 
     });
 
     // After ignore: clean with allowlist, visible with --no-allowlist
-    const after = await captureConsole(() =>
-      runDoctorCommand(["heavy-skill"], { json: true }),
-    );
+    const after = await captureConsole(() => runDoctorCommand(["heavy-skill"], { json: true }));
     const afterJson = JSON.parse(after.stdout);
     expect(afterJson.warnCount).toBe(0);
     expect(afterJson.ignoredCount).toBe(1);
@@ -283,9 +275,7 @@ describe("Phase 9 (v0.19.0): CLI parity, tags, offline mode, budget, route, and 
     );
     const listJson = JSON.parse(listOut.stdout);
     expect(listJson.tag).toBe("frontend");
-    expect(listJson.skills.map((s: { name: string }) => s.name)).toEqual([
-      "react-hooks",
-    ]);
+    expect(listJson.skills.map((s: { name: string }) => s.name)).toEqual(["react-hooks"]);
     expect(listJson.skills[0].tags).toEqual(["frontend", "react-ui"]);
 
     // `search --tag database --json`
@@ -298,9 +288,7 @@ describe("Phase 9 (v0.19.0): CLI parity, tags, offline mode, budget, route, and 
     expect(searchJson.results[0].tags).toEqual(["backend", "database"]);
 
     // `info --json` includes tags & contextSize
-    const infoOut = await captureConsole(() =>
-      runInfoCommand("react-hooks", { json: true }),
-    );
+    const infoOut = await captureConsole(() => runInfoCommand("react-hooks", { json: true }));
     const infoJson = JSON.parse(infoOut.stdout);
     expect(infoJson.name).toBe("react-hooks");
     expect(infoJson.tags).toEqual(["frontend", "react-ui"]);
@@ -313,19 +301,13 @@ describe("Phase 9 (v0.19.0): CLI parity, tags, offline mode, budget, route, and 
       "team-guide",
       "Team coding conventions. Use when reviewing pull requests.",
     );
-    await captureConsole(() =>
-      runGlobalAddCommand(["team-guide"], {}),
-    );
-    const globalOut = await captureConsole(() =>
-      runGlobalListCommand({ json: true }),
-    );
+    await captureConsole(() => runGlobalAddCommand(["team-guide"], {}));
+    const globalOut = await captureConsole(() => runGlobalListCommand({ json: true }));
     const globalJson = JSON.parse(globalOut.stdout);
     expect(globalJson.count).toBe(1);
     expect(globalJson.skills).toEqual(["team-guide"]);
 
-    const raycastOut = await captureConsole(() =>
-      runRaycastStatusCommand({ json: true }),
-    );
+    const raycastOut = await captureConsole(() => runRaycastStatusCommand({ json: true }));
     const raycastJson = JSON.parse(raycastOut.stdout);
     expect(raycastJson.global).toEqual(["team-guide"]);
     expect(raycastJson.activeProject).toBeNull();
@@ -347,13 +329,7 @@ describe("Phase 9 (v0.19.0): CLI parity, tags, offline mode, budget, route, and 
     expect(JSON.parse(inSyncOut.stdout).driftedCount).toBe(0);
 
     // Mutate project copy to trigger drift
-    const projSkillMd = path.join(
-      projectDir,
-      ".agents",
-      "skills",
-      "copied-skill",
-      "SKILL.md",
-    );
+    const projSkillMd = path.join(projectDir, ".agents", "skills", "copied-skill", "SKILL.md");
     await fs.appendFile(projSkillMd, "\nExtra project note.\n", "utf8");
 
     const driftedOut = await captureConsole(() =>
@@ -437,11 +413,7 @@ describe("Phase 9 (v0.19.0): CLI parity, tags, offline mode, budget, route, and 
       Array.from({ length: 530 }, (_, i) => `Rule ${i + 1}: keep components pure.`).join("\n"),
     );
     await fs.mkdir(path.join(heavyDir, "references"), { recursive: true });
-    await fs.writeFile(
-      path.join(heavyDir, "references", "api.md"),
-      "A".repeat(4000),
-      "utf8",
-    );
+    await fs.writeFile(path.join(heavyDir, "references", "api.md"), "A".repeat(4000), "utf8");
 
     await createSkill(
       libraryPath,
@@ -461,47 +433,40 @@ describe("Phase 9 (v0.19.0): CLI parity, tags, offline mode, budget, route, and 
       runProjectAddCommand(["lean-project"], { dir: projectDir, link: true }),
     );
 
-    const budgetOut = await captureConsole(() =>
-      runBudgetCommand({ dir: projectDir, json: true }),
-    );
+    const budgetOut = await captureConsole(() => runBudgetCommand({ dir: projectDir, json: true }));
     expect(process.exitCode).toBeUndefined();
     const budgetJson = JSON.parse(budgetOut.stdout);
 
     expect(budgetJson.summary.skillCount).toBe(2);
     expect(budgetJson.summary.referencesTokens).toBe(1000);
-    expect(budgetJson.recommendations.splitCandidates.map((s: { name: string }) => s.name)).toEqual([
-      "heavy-global",
-    ]);
-    expect(budgetJson.recommendations.demoteFromGlobal.map((s: { name: string }) => s.name)).toEqual([
-      "heavy-global",
-    ]);
+    expect(budgetJson.recommendations.splitCandidates.map((s: { name: string }) => s.name)).toEqual(
+      ["heavy-global"],
+    );
+    expect(
+      budgetJson.recommendations.demoteFromGlobal.map((s: { name: string }) => s.name),
+    ).toEqual(["heavy-global"]);
     expect(budgetJson.recommendations.potentialGlobalTokenSavings).toBeGreaterThan(0);
 
     // Reject conflicting --global and --project
-    await captureConsole(() =>
-      runBudgetCommand({ global: true, project: true }),
-    );
+    await captureConsole(() => runBudgetCommand({ global: true, project: true }));
     expect(process.exitCode).toBe(1);
   });
 
   it("simulates prompt routing, negative-trigger exclusions, and ambiguity/collision warnings in `skillctl route`", async () => {
-    const sim = simulatePromptRouting(
-      "write playwright end to end browser tests for checkout",
-      [
-        {
-          name: "playwright-e2e",
-          description:
-            "Writes Playwright end-to-end browser tests for checkout flows. Do not use for Vitest unit tests.",
-          scopes: ["local:link"],
-        },
-        {
-          name: "vitest-unit",
-          description:
-            "Runs fast Vitest unit tests. Do not use for Playwright browser end-to-end testing.",
-          scopes: ["global"],
-        },
-      ],
-    );
+    const sim = simulatePromptRouting("write playwright end to end browser tests for checkout", [
+      {
+        name: "playwright-e2e",
+        description:
+          "Writes Playwright end-to-end browser tests for checkout flows. Do not use for Vitest unit tests.",
+        scopes: ["local:link"],
+      },
+      {
+        name: "vitest-unit",
+        description:
+          "Runs fast Vitest unit tests. Do not use for Playwright browser end-to-end testing.",
+        scopes: ["global"],
+      },
+    ]);
 
     expect(sim.matches[0]?.name).toBe("playwright-e2e");
     expect(sim.matches[0]?.matchedKeywords).toContain("playwright");
@@ -573,9 +538,7 @@ describe("Phase 9 (v0.19.0): CLI parity, tags, offline mode, budget, route, and 
 
   it("hardens Round 1 findings: eval --project, markdown HTML escaping, doctor --fix+--format github rejection, path non-leakage, library sync --offline, and input validation", async () => {
     // 1. `doctor --fix --format github` is rejected
-    await captureConsole(() =>
-      runDoctorCommand([], { fix: true, format: "github" }),
-    );
+    await captureConsole(() => runDoctorCommand([], { fix: true, format: "github" }));
     expect(process.exitCode).toBe(1);
     process.exitCode = undefined;
 
@@ -598,9 +561,7 @@ describe("Phase 9 (v0.19.0): CLI parity, tags, offline mode, budget, route, and 
     expect(process.exitCode).toBeUndefined();
 
     // 4. `library sync --offline` refuses network git pull
-    const libSyncOut = await captureConsole(() =>
-      runLibrarySyncCommand({ offline: true }),
-    );
+    const libSyncOut = await captureConsole(() => runLibrarySyncCommand({ offline: true }));
     expect(process.exitCode).toBe(1);
     expect(libSyncOut.stderr).toContain("--offline");
     process.exitCode = undefined;
@@ -611,18 +572,12 @@ describe("Phase 9 (v0.19.0): CLI parity, tags, offline mode, budget, route, and 
       "grp-skill",
       "Group test skill. Use when testing group match validation.",
     );
-    await captureConsole(() =>
-      runGroupAddCommand("val-grp", ["grp-skill"], {}),
-    );
-    await captureConsole(() =>
-      runGroupMatchCommand("val-grp", { files: "../etc/passwd" }),
-    );
+    await captureConsole(() => runGroupAddCommand("val-grp", ["grp-skill"], {}));
+    await captureConsole(() => runGroupMatchCommand("val-grp", { files: "../etc/passwd" }));
     expect(process.exitCode).toBe(1);
     process.exitCode = undefined;
 
-    await captureConsole(() =>
-      runGroupMatchCommand("val-grp", { deps: "   " }),
-    );
+    await captureConsole(() => runGroupMatchCommand("val-grp", { deps: "   " }));
     expect(process.exitCode).toBe(1);
     process.exitCode = undefined;
 
@@ -668,9 +623,7 @@ describe("Phase 9 (v0.19.0): CLI parity, tags, offline mode, budget, route, and 
     idx.skills["ignored-a"] = { doctorIgnore: ["description-too-short"] };
     await saveLibraryIndex(libraryPath, idx);
 
-    const docB = await captureConsole(() =>
-      runDoctorCommand(["clean-b"], { json: true }),
-    );
+    const docB = await captureConsole(() => runDoctorCommand(["clean-b"], { json: true }));
     expect(JSON.parse(docB.stdout).ignoredCount).toBe(0);
 
     // 2. `route` excludes 2-letter English stopwords ("in", "to", "of") while keeping 2-letter tech tokens ("go", "ci")
@@ -693,9 +646,7 @@ describe("Phase 9 (v0.19.0): CLI parity, tags, offline mode, budget, route, and 
     expect(sim.matches.map((m) => m.name)).toEqual(["go-ci"]);
 
     // 3. Whitespace-only --tag / --tags rejected
-    await captureConsole(() =>
-      runListCommand({ dir: projectDir, tag: "   " }),
-    );
+    await captureConsole(() => runListCommand({ dir: projectDir, tag: "   " }));
     expect(process.exitCode).toBe(1);
     process.exitCode = undefined;
 
@@ -710,18 +661,12 @@ describe("Phase 9 (v0.19.0): CLI parity, tags, offline mode, budget, route, and 
     process.exitCode = undefined;
 
     // 4. `diff <skill> --json` without project manifest sets exitCode = 1
-    await captureConsole(() =>
-      runDiffCommand("nonexistent", { dir: projectDir, json: true }),
-    );
+    await captureConsole(() => runDiffCommand("nonexistent", { dir: projectDir, json: true }));
     expect(process.exitCode).toBe(1);
     process.exitCode = undefined;
 
     // 5. `budget` & `route` inspect on-disk edited `--copy` skill instead of stale library version
-    await createSkill(
-      libraryPath,
-      "drifted-copy",
-      "Original library description about alpha.",
-    );
+    await createSkill(libraryPath, "drifted-copy", "Original library description about alpha.");
     await captureConsole(() =>
       runProjectAddCommand(["drifted-copy"], { dir: projectDir, copy: true }),
     );

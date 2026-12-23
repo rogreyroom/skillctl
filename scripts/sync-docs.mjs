@@ -24,10 +24,7 @@ const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
 const defaultDocsPath = path.join(rootDir, "docs", "index.html");
 
 function escapeHtmlText(str) {
-  return String(str)
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;");
+  return String(str).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
 function escapeJsString(str) {
@@ -36,13 +33,8 @@ function escapeJsString(str) {
 
 function replaceMarkedBlock(html, kind, name, replacement) {
   const startMarker =
-    kind === "html"
-      ? `<!-- sync-docs:start ${name} -->`
-      : `// sync-docs:start ${name}`;
-  const endMarker =
-    kind === "html"
-      ? `<!-- sync-docs:end ${name} -->`
-      : `// sync-docs:end ${name}`;
+    kind === "html" ? `<!-- sync-docs:start ${name} -->` : `// sync-docs:start ${name}`;
+  const endMarker = kind === "html" ? `<!-- sync-docs:end ${name} -->` : `// sync-docs:end ${name}`;
 
   const startIdx = html.indexOf(startMarker);
   if (startIdx === -1) {
@@ -143,8 +135,7 @@ function buildAuditRulesBlock(auditRuleCodes, auditRuleSeverities, existingDescs
     allEntries.push({ type: "comment", text: `      // ${label} (${codes.length})` });
     for (const code of codes) {
       const desc =
-        existingDescs.get(code) ??
-        `Static security rule <code>${escapeHtmlText(code)}</code>.`;
+        existingDescs.get(code) ?? `Static security rule <code>${escapeHtmlText(code)}</code>.`;
       allEntries.push({ type: "rule", code, sev, desc });
     }
   }
@@ -213,10 +204,14 @@ export function syncDocsHtml(html, { auditRuleCodes, auditRuleSeverities, cliCom
   const extraInDocs = docPrimary.filter((cmd) => !cliPrimarySet.has(cmd));
 
   if (duplicateInDocs.length > 0) {
-    errors.push(`Duplicate CLI command card(s) in docs/index.html: ${[...new Set(duplicateInDocs)].join(", ")}`);
+    errors.push(
+      `Duplicate CLI command card(s) in docs/index.html: ${[...new Set(duplicateInDocs)].join(", ")}`,
+    );
   }
   if (extraInDocs.length > 0) {
-    errors.push(`Stale CLI command card(s) in docs/index.html not in src/cli.ts: ${[...new Set(extraInDocs)].join(", ")}`);
+    errors.push(
+      `Stale CLI command card(s) in docs/index.html not in src/cli.ts: ${[...new Set(extraInDocs)].join(", ")}`,
+    );
   }
 
   if (missingInDocs.length > 0) {
@@ -225,7 +220,9 @@ export function syncDocsHtml(html, { auditRuleCodes, auditRuleSeverities, cliCom
     const sIdx = nextHtml.indexOf(cmdStartMarker);
     const eIdx = sIdx === -1 ? -1 : nextHtml.indexOf(cmdEndMarker, sIdx);
     if (sIdx === -1 || eIdx === -1) {
-      errors.push(`Missing CLI command(s) in docs/index.html (${missingInDocs.join(", ")}) and missing commands sync markers.`);
+      errors.push(
+        `Missing CLI command(s) in docs/index.html (${missingInDocs.join(", ")}) and missing commands sync markers.`,
+      );
     } else {
       const cmdBlock = nextHtml.slice(sIdx, eIdx);
       const closeBracketIdx = cmdBlock.lastIndexOf("];");
@@ -263,7 +260,9 @@ export function syncDocsHtml(html, { auditRuleCodes, auditRuleSeverities, cliCom
   const auditRulesRes = replaceMarkedBlock(nextHtml, "js", "audit-rules", auditRulesBlock);
   nextHtml = auditRulesRes.html;
   if (auditRulesRes.changed) {
-    changes.push(`audit-rules (${counts.total} rules: ${counts.critical}C/${counts.warn}W/${counts.info}I)`);
+    changes.push(
+      `audit-rules (${counts.total} rules: ${counts.critical}C/${counts.warn}W/${counts.info}I)`,
+    );
   }
 
   // 4. Sync security section kicker & stat counts
@@ -279,7 +278,9 @@ export function syncDocsHtml(html, { auditRuleCodes, auditRuleSeverities, cliCom
   const secStatsRes = replaceMarkedBlock(nextHtml, "html", "sec-stats-rules", secStatsReplacement);
   nextHtml = secStatsRes.html;
   if (secStatsRes.changed) {
-    changes.push(`sec-stats-rules (${counts.total}: ${counts.critical}/${counts.warn}/${counts.info})`);
+    changes.push(
+      `sec-stats-rules (${counts.total}: ${counts.critical}/${counts.warn}/${counts.info})`,
+    );
   }
 
   return {
@@ -302,11 +303,10 @@ export async function loadSourceMetadata() {
       "Compiled dist/ artifacts not found. Run `pnpm build` before running `pnpm sync-docs` or `pnpm check-docs`.",
     );
   }
-  const [{ AUDIT_RULE_CODES, AUDIT_RULE_SEVERITIES }, { createProgram }] =
-    await Promise.all([
-      import(pathToFileURL(distAuditPath).href),
-      import(pathToFileURL(distCliPath).href),
-    ]);
+  const [{ AUDIT_RULE_CODES, AUDIT_RULE_SEVERITIES }, { createProgram }] = await Promise.all([
+    import(pathToFileURL(distAuditPath).href),
+    import(pathToFileURL(distCliPath).href),
+  ]);
 
   const program = createProgram();
   const cliCommands = [];
@@ -334,8 +334,7 @@ async function main() {
   if (fileFlagIdx !== -1 && (!args[fileFlagIdx + 1] || args[fileFlagIdx + 1].startsWith("-"))) {
     throw new Error("Missing path argument for --file.");
   }
-  const docsPath =
-    fileFlagIdx !== -1 ? path.resolve(args[fileFlagIdx + 1]) : defaultDocsPath;
+  const docsPath = fileFlagIdx !== -1 ? path.resolve(args[fileFlagIdx + 1]) : defaultDocsPath;
 
   const meta = await loadSourceMetadata();
   const originalHtml = fs.readFileSync(docsPath, "utf8");
@@ -365,9 +364,7 @@ async function main() {
 
   if (result.changed) {
     fs.writeFileSync(docsPath, result.html, "utf8");
-    console.log(
-      `✓ Updated ${displayDocsPath}: ${result.changes.join(", ")}`,
-    );
+    console.log(`✓ Updated ${displayDocsPath}: ${result.changes.join(", ")}`);
   } else {
     console.log(
       `✓ ${displayDocsPath} already up to date (${result.counts.commands} commands, ${result.counts.rules.total} audit rules).`,

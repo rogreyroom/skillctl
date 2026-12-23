@@ -28,17 +28,9 @@ import {
   getProjectManifestPath,
   resolveProjectDir,
 } from "../paths.js";
-import {
-  badge,
-  icons,
-  isInteractiveTty,
-  sanitizeTerminalText,
-  sectionHeader,
-} from "../ui.js";
+import { badge, icons, isInteractiveTty, sanitizeTerminalText, sectionHeader } from "../ui.js";
 
-export async function runGlobalListCommand(
-  options: { json?: boolean } = {},
-): Promise<void> {
+export async function runGlobalListCommand(options: { json?: boolean } = {}): Promise<void> {
   const config = await loadConfig();
   const index = await loadLibraryIndex(config.libraryPath);
 
@@ -64,12 +56,7 @@ export async function runGlobalListCommand(
     return;
   }
 
-  console.log(
-    sectionHeader(
-      `Global skills (${index.global.length})`,
-      targets.join(" + "),
-    ),
-  );
+  console.log(sectionHeader(`Global skills (${index.global.length})`, targets.join(" + ")));
   if (index.global.length === 0) {
     console.log(pc.dim("  (none)\n"));
     return;
@@ -127,9 +114,7 @@ export async function runGlobalAddCommand(
     const expanded = expandSkillTargets(targets, index);
     if (expanded.unknownGroups.length > 0) {
       console.error(
-        pc.red(
-          `Unknown skill group(s) in index.yaml: ${expanded.unknownGroups.join(", ")}`,
-        ),
+        pc.red(`Unknown skill group(s) in index.yaml: ${expanded.unknownGroups.join(", ")}`),
       );
       process.exitCode = 1;
       return;
@@ -139,25 +124,17 @@ export async function runGlobalAddCommand(
 
   const missing = targets.filter((n) => !availableNames.has(n));
   if (missing.length > 0) {
-    console.error(
-      pc.red(`Unknown skill(s) not in library: ${missing.join(", ")}`),
-    );
+    console.error(pc.red(`Unknown skill(s) not in library: ${missing.join(", ")}`));
     process.exitCode = 1;
     return;
   }
 
   // Bidirectional duplicate check: global vs current + tracked projects
   const currentProjectDir = await resolveProjectDir();
-  const projectsToCheck = [
-    ...new Set([currentProjectDir, ...config.trackedProjects]),
-  ];
+  const projectsToCheck = [...new Set([currentProjectDir, ...config.trackedProjects])];
   const dupHits = await findProjectDuplicates(targets, projectsToCheck);
   if (dupHits.length > 0) {
-    console.log(
-      pc.yellow(
-        `Warning: found project duplicate(s) for newly global skill(s):`,
-      ),
-    );
+    console.log(pc.yellow(`Warning: found project duplicate(s) for newly global skill(s):`));
     for (const hit of dupHits) {
       console.log(`  • ${hit.skill} in ${hit.projectDir}`);
     }
@@ -187,12 +164,7 @@ export async function runGlobalAddCommand(
         for (const s of skills) {
           if (existing.shared?.skills[s]) delete existing.shared.skills[s];
           if (existing.local?.skills[s]) delete existing.local.skills[s];
-          await removeProjectSkillFiles(
-            projectDir,
-            s,
-            useClaude,
-            config.extraTargets?.project,
-          );
+          await removeProjectSkillFiles(projectDir, s, useClaude, config.extraTargets?.project);
         }
         if (existing.shared) {
           await saveProjectManifest(projectDir, existing.shared);
@@ -223,11 +195,7 @@ export async function runGlobalAddCommand(
   const result = await syncGlobal(config, index);
   await syncRaycast(config, index);
 
-  console.log(
-    pc.green(
-      `Global skills updated (${result.linked.length} linked globally).`,
-    ),
-  );
+  console.log(pc.green(`Global skills updated (${result.linked.length} linked globally).`));
 }
 
 export async function runGlobalRmCommand(skillNames: string[]): Promise<void> {
@@ -262,9 +230,7 @@ export async function runGlobalRmCommand(skillNames: string[]): Promise<void> {
     const expanded = expandSkillTargets(targets, index);
     if (expanded.unknownGroups.length > 0) {
       console.error(
-        pc.red(
-          `Unknown skill group(s) in index.yaml: ${expanded.unknownGroups.join(", ")}`,
-        ),
+        pc.red(`Unknown skill group(s) in index.yaml: ${expanded.unknownGroups.join(", ")}`),
       );
       process.exitCode = 1;
       return;
@@ -297,8 +263,6 @@ export async function runGlobalSyncCommand(): Promise<void> {
     ),
   );
   if (result.missing.length > 0) {
-    console.log(
-      pc.yellow(`Missing in library: ${result.missing.join(", ")}`),
-    );
+    console.log(pc.yellow(`Missing in library: ${result.missing.join(", ")}`));
   }
 }

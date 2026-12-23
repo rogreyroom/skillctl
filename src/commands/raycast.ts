@@ -1,26 +1,12 @@
 import path from "node:path";
 import pc from "picocolors";
-import {
-  loadConfig,
-  loadMergedProjectManifest,
-  saveConfig,
-} from "../config.js";
-import {
-  expandSkillTargets,
-  listLibrarySkills,
-  loadLibraryIndex,
-} from "../library.js";
+import { loadConfig, loadMergedProjectManifest, saveConfig } from "../config.js";
+import { expandSkillTargets, listLibrarySkills, loadLibraryIndex } from "../library.js";
 import { syncRaycast } from "../linker.js";
-import {
-  getPrivateLibraryPath,
-  getRaycastSkillsDir,
-  resolveProjectDir,
-} from "../paths.js";
+import { getPrivateLibraryPath, getRaycastSkillsDir, resolveProjectDir } from "../paths.js";
 import { renderCard, sanitizeTerminalText } from "../ui.js";
 
-export async function runRaycastUseCommand(
-  projectArg?: string,
-): Promise<void> {
+export async function runRaycastUseCommand(projectArg?: string): Promise<void> {
   const projectDir = await resolveProjectDir(projectArg);
   const { merged: manifest } = await loadMergedProjectManifest(projectDir);
   if (!manifest) {
@@ -44,19 +30,13 @@ export async function runRaycastUseCommand(
 
   const result = await syncRaycast(config, index);
   console.log(
-    pc.green(
-      `Raycast active project set to ${path.basename(projectDir)} (${projectDir})`,
-    ),
+    pc.green(`Raycast active project set to ${path.basename(projectDir)} (${projectDir})`),
   );
   console.log(
     `  Linked in ${pc.dim(getRaycastSkillsDir())}: ${result.linked.length > 0 ? result.linked.join(", ") : pc.dim("(none)")}`,
   );
   if (result.skippedGlobal && result.skippedGlobal.length > 0) {
-    console.log(
-      pc.dim(
-        `  Skipped (already global): ${result.skippedGlobal.join(", ")}`,
-      ),
-    );
+    console.log(pc.dim(`  Skipped (already global): ${result.skippedGlobal.join(", ")}`));
   }
 }
 
@@ -75,9 +55,7 @@ export async function runRaycastClearCommand(): Promise<void> {
   );
 }
 
-export async function runRaycastAddCommand(
-  skillNames: string[],
-): Promise<void> {
+export async function runRaycastAddCommand(skillNames: string[]): Promise<void> {
   const config = await loadConfig();
   const index = await loadLibraryIndex(config.libraryPath);
   const librarySkills = await listLibrarySkills(
@@ -91,9 +69,7 @@ export async function runRaycastAddCommand(
   const expanded = expandSkillTargets(skillNames, index);
   if (expanded.unknownGroups.length > 0) {
     console.error(
-      pc.red(
-        `Unknown skill group(s) in index.yaml: ${expanded.unknownGroups.join(", ")}`,
-      ),
+      pc.red(`Unknown skill group(s) in index.yaml: ${expanded.unknownGroups.join(", ")}`),
     );
     process.exitCode = 1;
     return;
@@ -102,9 +78,7 @@ export async function runRaycastAddCommand(
 
   const missing = targets.filter((n) => !available.has(n));
   if (missing.length > 0) {
-    console.error(
-      pc.red(`Unknown skill(s) not in library: ${missing.join(", ")}`),
-    );
+    console.error(pc.red(`Unknown skill(s) not in library: ${missing.join(", ")}`));
     process.exitCode = 1;
     return;
   }
@@ -126,9 +100,7 @@ export async function runRaycastAddCommand(
   await saveConfig(config);
   const result = await syncRaycast(config, index);
   console.log(
-    pc.green(
-      `Raycast skills synced (${result.linked.length} linked in ${getRaycastSkillsDir()}).`,
-    ),
+    pc.green(`Raycast skills synced (${result.linked.length} linked in ${getRaycastSkillsDir()}).`),
   );
 }
 
@@ -147,9 +119,7 @@ export async function runRaycastRmCommand(skillNames: string[]): Promise<void> {
   }
   const removeSet = new Set(expanded.resolved);
 
-  config.raycast.pinned = config.raycast.pinned.filter(
-    (name) => !removeSet.has(name),
-  );
+  config.raycast.pinned = config.raycast.pinned.filter((name) => !removeSet.has(name));
   await saveConfig(config);
 
   const result = await syncRaycast(config, index);
@@ -160,9 +130,7 @@ export async function runRaycastRmCommand(skillNames: string[]): Promise<void> {
   );
 }
 
-export async function runRaycastStatusCommand(
-  options: { json?: boolean } = {},
-): Promise<void> {
+export async function runRaycastStatusCommand(options: { json?: boolean } = {}): Promise<void> {
   const config = await loadConfig();
   const index = await loadLibraryIndex(config.libraryPath);
 
@@ -186,9 +154,7 @@ export async function runRaycastStatusCommand(
     ["Folder", pc.dim(getRaycastSkillsDir())],
     [
       "Active project",
-      config.raycast.activeProject
-        ? pc.cyan(config.raycast.activeProject)
-        : pc.dim("(none)"),
+      config.raycast.activeProject ? pc.cyan(config.raycast.activeProject) : pc.dim("(none)"),
     ],
     [
       "Pinned skills",

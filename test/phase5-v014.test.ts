@@ -12,11 +12,7 @@ import {
 } from "../src/backups.js";
 import { createDefaultConfig, loadMergedProjectManifest, saveConfig } from "../src/config.js";
 import { detectProjectGroups, detectProjectSkills } from "../src/detect.js";
-import {
-  ensureLibraryScaffold,
-  loadLibraryIndex,
-  saveLibraryIndex,
-} from "../src/library.js";
+import { ensureLibraryScaffold, loadLibraryIndex, saveLibraryIndex } from "../src/library.js";
 import {
   getLibraryIndexPath,
   getLibrarySkillsDir,
@@ -156,10 +152,7 @@ describe("Phase 5 (v0.14.0): Snapshots & Rollback, Outdated, Split, Group Match,
     expect(restoreOldPayload.backup.id).toBe(createdIds[2]);
     expect(restoreOldPayload.preRollbackBackupId).toBeTruthy();
 
-    const restoredContent = await fs.readFile(
-      path.join(skillDir, "SKILL.md"),
-      "utf8",
-    );
+    const restoredContent = await fs.readFile(path.join(skillDir, "SKILL.md"), "utf8");
     expect(restoredContent).toContain("Version 3.");
 
     // Undo rollback by restoring the pre-rollback snapshot
@@ -211,10 +204,7 @@ describe("Phase 5 (v0.14.0): Snapshots & Rollback, Outdated, Split, Group Match,
 
     // Rollback brings back Local v1
     await runRollbackCommand("synced-skill", { json: true });
-    const syncedMd = await fs.readFile(
-      path.join(pubSkillsDir, "synced-skill", "SKILL.md"),
-      "utf8",
-    );
+    const syncedMd = await fs.readFile(path.join(pubSkillsDir, "synced-skill", "SKILL.md"), "utf8");
     expect(syncedMd).toContain("Local v1.");
 
     // 2. Promote snapshot
@@ -229,11 +219,7 @@ describe("Phase 5 (v0.14.0): Snapshots & Rollback, Outdated, Split, Group Match,
       copy: true,
       quiet: true,
     });
-    const projCopyMd = path.join(
-      getProjectAgentsSkillsDir(projectDir),
-      "promo-skill",
-      "SKILL.md",
-    );
+    const projCopyMd = path.join(getProjectAgentsSkillsDir(projectDir), "promo-skill", "SKILL.md");
     await fs.writeFile(
       projCopyMd,
       `---\nname: promo-skill\ndescription: Edited in project for promote test.\n---\n\n# Promo\n\nProject edit.\n`,
@@ -368,14 +354,8 @@ describe("Phase 5 (v0.14.0): Snapshots & Rollback, Outdated, Split, Group Match,
     const updatePayload = JSON.parse(updateCap.logs.join("\n"));
     expect(updatePayload.updated).toEqual(["web-one"]);
 
-    const webMd = await fs.readFile(
-      path.join(pubSkillsDir, "web-one", "SKILL.md"),
-      "utf8",
-    );
-    const otherMd = await fs.readFile(
-      path.join(pubSkillsDir, "other-one", "SKILL.md"),
-      "utf8",
-    );
+    const webMd = await fs.readFile(path.join(pubSkillsDir, "web-one", "SKILL.md"), "utf8");
+    const otherMd = await fs.readFile(path.join(pubSkillsDir, "other-one", "SKILL.md"), "utf8");
     expect(webMd).toContain("Upstream v2.");
     expect(otherMd).toContain("Local v1.");
 
@@ -541,10 +521,7 @@ describe("Phase 5 (v0.14.0): Snapshots & Rollback, Outdated, Split, Group Match,
     // `init --yes --link` installs both skills from the matched @nuxt-stack bundle
     await runInitCommand({ dir: projectDir, yes: true, link: true });
     const merged = await loadMergedProjectManifest(projectDir);
-    expect(Object.keys(merged.merged?.skills ?? {}).sort()).toEqual([
-      "nuxt-core",
-      "vue-patterns",
-    ]);
+    expect(Object.keys(merged.merged?.skills ?? {}).sort()).toEqual(["nuxt-core", "vue-patterns"]);
   });
 
   it("warns about similar existing library skills during find and install", async () => {
@@ -706,7 +683,9 @@ describe("Phase 5 (v0.14.0): Snapshots & Rollback, Outdated, Split, Group Match,
     await fs.mkdir(path.join(skillDir, "scripts"), { recursive: true });
     await fs.mkdir(path.join(skillDir, "assets"), { recursive: true });
     await fs.writeFile(path.join(skillDir, "references", "other.md"), "# Other\n", "utf8");
-    await fs.writeFile(path.join(skillDir, "scripts", "check.sh"), "#!/bin/sh\necho ok\n", { mode: 0o755 });
+    await fs.writeFile(path.join(skillDir, "scripts", "check.sh"), "#!/bin/sh\necho ok\n", {
+      mode: 0o755,
+    });
     await fs.writeFile(path.join(skillDir, "assets", "diagram.png"), "PNG", "utf8");
 
     const crlfSkillMd = [
@@ -719,7 +698,7 @@ describe("Phase 5 (v0.14.0): Snapshots & Rollback, Outdated, Split, Group Match,
       "",
       "## Setup Local",
       "",
-      "Read [other doc](references/other.md#top), run [check](scripts/check.sh), and view ![arch](assets/diagram.png \"Arch\").",
+      'Read [other doc](references/other.md#top), run [check](scripts/check.sh), and view ![arch](assets/diagram.png "Arch").',
       "External [site](https://example.com/docs) and [anchor](#local) stay unchanged.",
       "Inline code `[keep](scripts/check.sh)` stays unchanged.",
       "",

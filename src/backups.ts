@@ -8,11 +8,7 @@ import {
   loadLibraryIndex,
   saveLibraryIndex,
 } from "./library.js";
-import {
-  copySkillDir,
-  ensurePrivateLibraryIgnored,
-  pathExists,
-} from "./linker.js";
+import { copySkillDir, ensurePrivateLibraryIgnored, pathExists } from "./linker.js";
 import {
   getBackupsRootDir,
   getLibrarySkillsDir,
@@ -39,7 +35,7 @@ export type BackupReason =
 export interface SkillBackupMeta {
   id: string;
   skill: string;
-  reason: BackupReason | string;
+  reason: BackupReason | (string & {});
   createdAt: string;
   isPrivate: boolean;
   hash: string;
@@ -55,7 +51,7 @@ export interface SkillBackupInfo extends SkillBackupMeta {
 
 export interface CreateSkillBackupOptions {
   skill: string;
-  reason: BackupReason | string;
+  reason: BackupReason | (string & {});
   isPrivate?: boolean;
   commit?: string;
   source?: string;
@@ -175,9 +171,7 @@ export async function createSkillBackup(
       isPrivate: Boolean(options.isPrivate),
       hash,
       ...(options.commit ? { commit: options.commit } : {}),
-      ...(options.source
-        ? { source: redactUrlCredentials(options.source) }
-        : {}),
+      ...(options.source ? { source: redactUrlCredentials(options.source) } : {}),
       ...(options.renamedTo ? { renamedTo: options.renamedTo } : {}),
     };
     await writeFileAtomic(metaPath, JSON.stringify(meta, null, 2) + "\n");
@@ -191,9 +185,7 @@ export async function createSkillBackup(
   }
 }
 
-export async function listSkillBackups(
-  skillName: string,
-): Promise<SkillBackupInfo[]> {
+export async function listSkillBackups(skillName: string): Promise<SkillBackupInfo[]> {
   if (!isSafeSkillSegment(skillName)) return [];
   const skillBackupsDir = getSkillBackupsDir(skillName);
   let entries;
@@ -236,14 +228,10 @@ export async function listSkillBackups(
               : (await fs.stat(backupDir)).mtime.toISOString(),
           isPrivate: Boolean(parsed.isPrivate),
           hash:
-            typeof parsed.hash === "string"
-              ? parsed.hash
-              : await computeDirHash(backupSkillDir),
+            typeof parsed.hash === "string" ? parsed.hash : await computeDirHash(backupSkillDir),
           ...(typeof parsed.commit === "string" ? { commit: parsed.commit } : {}),
           ...(typeof parsed.source === "string" ? { source: parsed.source } : {}),
-          ...(typeof parsed.renamedTo === "string"
-            ? { renamedTo: parsed.renamedTo }
-            : {}),
+          ...(typeof parsed.renamedTo === "string" ? { renamedTo: parsed.renamedTo } : {}),
         };
       }
     } catch {
@@ -322,9 +310,7 @@ export async function restoreSkillBackup(
     throw new Error(`No snapshots found for skill "${skillName}".`);
   }
 
-  const target = backupId
-    ? backups.find((b) => b.id === backupId)
-    : backups[0];
+  const target = backupId ? backups.find((b) => b.id === backupId) : backups[0];
   if (!target) {
     throw new Error(
       `Snapshot "${backupId}" not found for skill "${skillName}". Available: ${backups.map((b) => b.id).join(", ")}`,
@@ -345,21 +331,16 @@ export async function restoreSkillBackup(
   );
   const destBase = isPrivate ? privateLibraryDir : librarySkillsDir;
   const destDir = resolveSafeChildPath(destBase, skillName);
-  const shadowedPublicDir =
-    isPrivate && existingPublic ? existingPublicPath : undefined;
+  const shadowedPublicDir = isPrivate && existingPublic ? existingPublicPath : undefined;
 
   // Guard against mutating a symlinked or non-directory library entry
   try {
     const destStat = await fs.lstat(destDir);
     if (destStat.isSymbolicLink()) {
-      throw new Error(
-        `Refusing to overwrite symlinked skill "${skillName}" at ${destDir}.`,
-      );
+      throw new Error(`Refusing to overwrite symlinked skill "${skillName}" at ${destDir}.`);
     }
     if (!destStat.isDirectory()) {
-      throw new Error(
-        `Refusing to overwrite non-directory entry "${skillName}" at ${destDir}.`,
-      );
+      throw new Error(`Refusing to overwrite non-directory entry "${skillName}" at ${destDir}.`);
     }
   } catch (err) {
     if ((err as NodeJS.ErrnoException)?.code !== "ENOENT") {

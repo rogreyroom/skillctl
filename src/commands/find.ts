@@ -1,16 +1,10 @@
 import * as p from "@clack/prompts";
 import pc from "picocolors";
-import {
-  findSimilarLibrarySkills,
-  type SimilarSkillMatch,
-} from "../collisions.js";
+import { findSimilarLibrarySkills, type SimilarSkillMatch } from "../collisions.js";
 import { configExists, loadConfig } from "../config.js";
 import { listLibrarySkills } from "../library.js";
 import { getPrivateLibraryPath } from "../paths.js";
-import {
-  checkSkillTyposquatting,
-  isTrustedGitHubOwner,
-} from "../provenance.js";
+import { checkSkillTyposquatting, isTrustedGitHubOwner } from "../provenance.js";
 import {
   badge,
   formatSkillRow,
@@ -69,10 +63,7 @@ function getRegistryBaseUrl(): string {
       parsed.hostname === "127.0.0.1" ||
       parsed.hostname === "::1" ||
       parsed.hostname === "[::1]";
-    if (
-      parsed.protocol !== "https:" &&
-      !(parsed.protocol === "http:" && isLocalHost)
-    ) {
+    if (parsed.protocol !== "https:" && !(parsed.protocol === "http:" && isLocalHost)) {
       return DEFAULT_REGISTRY_BASE;
     }
     const cleanPath = parsed.pathname.replace(/\/+$/, "");
@@ -96,10 +87,7 @@ export async function searchRemoteSkills(
   if (process.env.SKILLCTL_OFFLINE === "1") {
     throw new Error("Offline mode (SKILLCTL_OFFLINE=1): remote registry queries are disabled.");
   }
-  if (
-    options.limit !== undefined &&
-    (!Number.isFinite(options.limit) || options.limit < 1)
-  ) {
+  if (options.limit !== undefined && (!Number.isFinite(options.limit) || options.limit < 1)) {
     throw new Error("Invalid --limit value. Must be a positive integer.");
   }
   const base = getRegistryBaseUrl();
@@ -184,9 +172,7 @@ export async function searchRemoteSkills(
     const source = typeof item.source === "string" ? item.source.trim() : "";
     const id = typeof item.id === "string" && item.id.trim() ? item.id.trim() : `${source}/${name}`;
     const installs =
-      typeof item.installs === "number" && Number.isFinite(item.installs)
-        ? item.installs
-        : 0;
+      typeof item.installs === "number" && Number.isFinite(item.installs) ? item.installs : 0;
 
     if (!name || !source) continue;
 
@@ -231,9 +217,7 @@ export async function runFindCommand(
     return;
   }
 
-  const isOffline = Boolean(
-    options.offline || process.env.SKILLCTL_OFFLINE === "1",
-  );
+  const isOffline = Boolean(options.offline || process.env.SKILLCTL_OFFLINE === "1");
   if (isOffline) {
     const msg =
       "Offline mode (--offline): cannot query remote skill registry. Use `skillctl search <query>` to search your local library.";
@@ -306,20 +290,12 @@ export async function runFindCommand(
   const hiddenUntrustedCount = options.includeUntrusted
     ? 0
     : rawResults.filter((r) => !r.isGitHubRepo).length;
-  let results = options.includeUntrusted
-    ? rawResults
-    : rawResults.filter((r) => r.isGitHubRepo);
+  let results = options.includeUntrusted ? rawResults : rawResults.filter((r) => r.isGitHubRepo);
 
   const enriched = results.map((r) => {
-    const owner = r.isGitHubRepo ? r.source.split("/")[0] ?? null : null;
-    const isTrustedOwner = owner
-      ? isTrustedGitHubOwner(owner, trustedOwners)
-      : false;
-    const typosquatWarning = checkSkillTyposquatting(
-      r.name,
-      owner,
-      trustedOwners,
-    );
+    const owner = r.isGitHubRepo ? (r.source.split("/")[0] ?? null) : null;
+    const isTrustedOwner = owner ? isTrustedGitHubOwner(owner, trustedOwners) : false;
+    const typosquatWarning = checkSkillTyposquatting(r.name, owner, trustedOwners);
     return {
       ...r,
       isTrustedOwner,
@@ -328,9 +304,7 @@ export async function runFindCommand(
     };
   });
 
-  const visibleResults = options.trustedOnly
-    ? enriched.filter((r) => r.isTrustedOwner)
-    : enriched;
+  const visibleResults = options.trustedOnly ? enriched.filter((r) => r.isTrustedOwner) : enriched;
 
   if (options.json) {
     console.log(
@@ -342,17 +316,14 @@ export async function runFindCommand(
           hiddenUntrustedCount,
           installCountsUnverified: true,
           results: visibleResults.map((r) => {
-            const safeInstallable =
-              r.isGitHubRepo && SAFE_REMOTE_SKILL_RE.test(r.name);
+            const safeInstallable = r.isGitHubRepo && SAFE_REMOTE_SKILL_RE.test(r.name);
             const similar = similarByCandidate.get(r.name) ?? [];
             return {
               ...r,
               installCommand: safeInstallable
                 ? `skillctl install ${r.source} --skill ${r.name}`
                 : null,
-              tryCommand: safeInstallable
-                ? `skillctl try ${r.source} --skill ${r.name}`
-                : null,
+              tryCommand: safeInstallable ? `skillctl try ${r.source} --skill ${r.name}` : null,
               ...(similar.length > 0
                 ? {
                     similarInLibrary: similar.map((s) => ({
@@ -381,9 +352,7 @@ export async function runFindCommand(
   );
 
   if (visibleResults.length === 0) {
-    console.log(
-      `  ${pc.yellow("No matching skills found in the remote registry.")}`,
-    );
+    console.log(`  ${pc.yellow("No matching skills found in the remote registry.")}`);
     if (hiddenUntrustedCount > 0) {
       console.log(
         pc.dim(
@@ -447,9 +416,7 @@ export async function runFindCommand(
   }
 
   const visibleSimilarCount = new Set(
-    visibleResults
-      .filter((r) => similarByCandidate.has(r.name))
-      .map((r) => r.name),
+    visibleResults.filter((r) => similarByCandidate.has(r.name)).map((r) => r.name),
   ).size;
   if (visibleSimilarCount > 0) {
     console.log(
@@ -466,9 +433,7 @@ export async function runFindCommand(
   if (options.install || options.try) {
     const modeLabel = options.try ? "try" : "install";
     if (installable.length === 0) {
-      console.log(
-        `\n  ${pc.yellow("No directly installable GitHub skills in these results.")}\n`,
-      );
+      console.log(`\n  ${pc.yellow("No directly installable GitHub skills in these results.")}\n`);
       return;
     }
     if (!isInteractiveTty()) {

@@ -1,0 +1,18 @@
+{
+  "$schema": "./node_modules/oxfmt/configuration_schema.json",
+  "printWidth": 100,
+  "semi": true,
+  "singleQuote": false,
+  "trailingComma": "all",
+  "ignorePatterns": [
+    "dist/**",
+    "docs/**",
+    "skills/**",
+    ".github/**",
+    ".plans/**",
+    "pnpm-lock.yaml",
+    "package.json",
+    "action.yml",
+    "*.md"
+  ]
+}

@@ -18,16 +18,8 @@ import {
   resolveSafeChildPath,
   writeFileAtomic,
 } from "../paths.js";
-import {
-  icons,
-  isInteractiveTty,
-  sanitizeTerminalText,
-  sectionHeader,
-} from "../ui.js";
-import {
-  parseMarkdownSections,
-  type ParsedMarkdownSection,
-} from "./extract.js";
+import { icons, isInteractiveTty, sanitizeTerminalText, sectionHeader } from "../ui.js";
+import { parseMarkdownSections, type ParsedMarkdownSection } from "./extract.js";
 
 export interface SplitCommandOptions {
   section?: string | string[];
@@ -46,8 +38,7 @@ export interface SplitSectionPlan {
   content: string;
 }
 
-const ALREADY_SPLIT_BODY_RE =
-  /^See \[references\/[^\]]+\]\(references\/[^)]+\)\.?$/;
+const ALREADY_SPLIT_BODY_RE = /^See \[references\/[^\]]+\]\(references\/[^)]+\)\.?$/;
 
 function isAlreadySplitSection(section: ParsedMarkdownSection): boolean {
   return ALREADY_SPLIT_BODY_RE.test(section.body.trim());
@@ -103,24 +94,16 @@ function rewriteSingleRelativeLinkTarget(rawTarget: string): string {
   const suffix = suffixIdx === -1 ? "" : dest.slice(suffixIdx);
   if (!pathPart) return rawTarget;
 
-  const normalizedFromSkillRoot = path.posix.normalize(
-    pathPart.replace(/\\/g, "/"),
-  );
-  if (
-    normalizedFromSkillRoot === ".." ||
-    normalizedFromSkillRoot.startsWith("../")
-  ) {
+  const normalizedFromSkillRoot = path.posix.normalize(pathPart.replace(/\\/g, "/"));
+  if (normalizedFromSkillRoot === ".." || normalizedFromSkillRoot.startsWith("../")) {
     return rawTarget;
   }
 
-  const rewritten =
-    path.posix.relative("references", normalizedFromSkillRoot) || ".";
+  const rewritten = path.posix.relative("references", normalizedFromSkillRoot) || ".";
   const trimmedStart = rawTarget.indexOf(trimmed);
   const leadingWs = rawTarget.slice(0, trimmedStart);
   const trailingWs = rawTarget.slice(trimmedStart + trimmed.length);
-  const formattedDest = wrapped
-    ? `<${rewritten}${suffix}>`
-    : `${rewritten}${suffix}`;
+  const formattedDest = wrapped ? `<${rewritten}${suffix}>` : `${rewritten}${suffix}`;
   return `${leadingWs}${formattedDest}${rest}${trailingWs}`;
 }
 
@@ -151,8 +134,7 @@ function rewriteMarkdownLinksInLine(line: string): string {
         const idx = line.indexOf(closeMarker, searchIdx);
         if (idx === -1) break;
         const beforeOk = idx === 0 || line[idx - 1] !== "`";
-        const afterOk =
-          idx + tickCount >= len || line[idx + tickCount] !== "`";
+        const afterOk = idx + tickCount >= len || line[idx + tickCount] !== "`";
         if (beforeOk && afterOk) {
           foundClose = idx;
           break;
@@ -232,10 +214,7 @@ function rewriteMarkdownLinksInLine(line: string): string {
  * Rewrite relative markdown links when moving a section body from `<skill>/SKILL.md`
  * into `<skill>/references/<slug>.md`, skipping fenced and inline code blocks.
  */
-export function rewriteRelativeLinksForReferencesDir(
-  markdown: string,
-  eol: string = "\n",
-): string {
+export function rewriteRelativeLinksForReferencesDir(markdown: string, eol: string = "\n"): string {
   const lines = markdown.split(/\r?\n/);
   const result: string[] = [];
   let inFence: { char: "`" | "~"; len: number } | null = null;
@@ -256,9 +235,7 @@ export function rewriteRelativeLinksForReferencesDir(
       result.push(rewriteMarkdownLinksInLine(line));
     } else {
       result.push(line);
-      const closeRe = new RegExp(
-        `^ {0,3}${inFence.char}{${inFence.len},}\\s*$`,
-      );
+      const closeRe = new RegExp(`^ {0,3}${inFence.char}{${inFence.len},}\\s*$`);
       if (closeRe.test(line)) {
         inFence = null;
       }
@@ -329,9 +306,7 @@ export async function runSplitCommand(
         fail("No skills found in your library.");
         return;
       }
-      const sorted = [...skills].sort(
-        (a, b) => (b.bodyLines ?? 0) - (a.bodyLines ?? 0),
-      );
+      const sorted = [...skills].sort((a, b) => (b.bodyLines ?? 0) - (a.bodyLines ?? 0));
       const chosen = await p.select({
         message: "Select a skill to split sections into references/:",
         options: sorted.map((s) => ({
@@ -395,9 +370,7 @@ export async function runSplitCommand(
     (s) => s.level === 2 && s.body.length > 0 && !isAlreadySplitSection(s),
   );
   if (h2Sections.length === 0) {
-    fail(
-      `No splittable ## sections found in ${sanitizeTerminalText(skillName)}/SKILL.md.`,
-    );
+    fail(`No splittable ## sections found in ${sanitizeTerminalText(skillName)}/SKILL.md.`);
     return;
   }
 
@@ -432,9 +405,7 @@ export async function runSplitCommand(
       const picked = matches[0]!;
       pickedByStart.set(picked.startLine, picked);
     }
-    chosenSections = [...pickedByStart.values()].sort(
-      (a, b) => a.startLine - b.startLine,
-    );
+    chosenSections = [...pickedByStart.values()].sort((a, b) => a.startLine - b.startLine);
   } else if (!options.json && isInteractiveTty()) {
     const selected = await p.multiselect({
       message: `Select ## section(s) from ${sanitizeTerminalText(skillName)}/SKILL.md to move into references/:`,
@@ -561,9 +532,7 @@ export async function runSplitCommand(
     });
   }
 
-  const estimatedAfterLines = dryRun
-    ? countBodyLines(updatedSkillMd)
-    : (afterInfo.bodyLines ?? 0);
+  const estimatedAfterLines = dryRun ? countBodyLines(updatedSkillMd) : (afterInfo.bodyLines ?? 0);
 
   if (options.json) {
     console.log(
@@ -587,9 +556,7 @@ export async function runSplitCommand(
   }
 
   if (dryRun) {
-    console.log(
-      sectionHeader(`Dry Run: Split ${sanitizeTerminalText(skillName)}`),
-    );
+    console.log(sectionHeader(`Dry Run: Split ${sanitizeTerminalText(skillName)}`));
     for (const plan of plans) {
       console.log(
         `  ${pc.cyan("→")} ## ${sanitizeTerminalText(plan.heading)} ${pc.dim(`→ ${plan.relPath} (~${plan.tokens} tokens, ${plan.lines} lines)`)}`,
@@ -612,9 +579,7 @@ export async function runSplitCommand(
     );
   }
   console.log(
-    pc.dim(
-      `  SKILL.md body lines: ${beforeInfo.bodyLines ?? 0} → ${afterInfo.bodyLines ?? 0}`,
-    ),
+    pc.dim(`  SKILL.md body lines: ${beforeInfo.bodyLines ?? 0} → ${afterInfo.bodyLines ?? 0}`),
   );
   if (backupId) {
     console.log(

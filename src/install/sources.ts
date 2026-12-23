@@ -3,12 +3,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import {
-  expandHome,
-  isPathInside,
-  isSafeSkillSegment,
-  pathsEqual,
-} from "../paths.js";
+import { expandHome, isPathInside, isSafeSkillSegment, pathsEqual } from "../paths.js";
 import { sanitizeTerminalText } from "../ui.js";
 
 const execFileAsync = promisify(execFile);
@@ -137,11 +132,7 @@ export async function discoverRepoPlugins(
   const plugins: RepoPluginInfo[] = [];
 
   // 1. .claude-plugin/marketplace.json (Anthropic, Emil Kowalski, Matt Pocock, etc.)
-  const marketplacePath = path.join(
-    resolvedRoot,
-    ".claude-plugin",
-    "marketplace.json",
-  );
+  const marketplacePath = path.join(resolvedRoot, ".claude-plugin", "marketplace.json");
   try {
     const raw = await fs.readFile(marketplacePath, "utf8");
     const parsed = JSON.parse(raw) as {
@@ -157,28 +148,19 @@ export async function discoverRepoPlugins(
       for (const entry of parsed.plugins) {
         if (typeof entry.name !== "string" || !entry.name.trim()) continue;
         const pluginName = entry.name.trim();
-        const desc =
-          typeof entry.description === "string"
-            ? entry.description.trim()
-            : undefined;
+        const desc = typeof entry.description === "string" ? entry.description.trim() : undefined;
         let skillDirs: string[] = [];
 
         if (Array.isArray(entry.skills) && entry.skills.length > 0) {
           for (const rel of entry.skills) {
             if (typeof rel !== "string") continue;
             const candidate = path.resolve(resolvedRoot, rel);
-            if (
-              !pathsEqual(candidate, resolvedRoot) &&
-              !isPathInside(candidate, resolvedRoot)
-            ) {
+            if (!pathsEqual(candidate, resolvedRoot) && !isPathInside(candidate, resolvedRoot)) {
               continue;
             }
             try {
               const realCandidate = await fs.realpath(candidate);
-              if (
-                !pathsEqual(realCandidate, realRoot) &&
-                !isPathInside(realCandidate, realRoot)
-              ) {
+              if (!pathsEqual(realCandidate, realRoot) && !isPathInside(realCandidate, realRoot)) {
                 continue;
               }
               await fs.access(path.join(realCandidate, "SKILL.md"));
@@ -192,16 +174,10 @@ export async function discoverRepoPlugins(
             typeof entry.source === "string"
               ? path.resolve(resolvedRoot, entry.source)
               : resolvedRoot;
-          if (
-            pathsEqual(srcBase, resolvedRoot) ||
-            isPathInside(srcBase, resolvedRoot)
-          ) {
+          if (pathsEqual(srcBase, resolvedRoot) || isPathInside(srcBase, resolvedRoot)) {
             try {
               const realSrcBase = await fs.realpath(srcBase);
-              if (
-                pathsEqual(realSrcBase, realRoot) ||
-                isPathInside(realSrcBase, realRoot)
-              ) {
+              if (pathsEqual(realSrcBase, realRoot) || isPathInside(realSrcBase, realRoot)) {
                 skillDirs = await findSkillDirsRecursive(realSrcBase, {
                   includeDeprecated,
                 });
@@ -246,9 +222,7 @@ export async function discoverRepoPlugins(
             plugins.push({
               name: parsed.name.trim(),
               description:
-                typeof parsed.description === "string"
-                  ? parsed.description.trim()
-                  : undefined,
+                typeof parsed.description === "string" ? parsed.description.trim() : undefined,
               skillDirs,
             });
           }
@@ -354,7 +328,7 @@ export function parseGitSource(source: string): ParsedGitSource | null {
     };
   }
 
-  if (/^https?:\/\//.test(source) || /^git@/.test(source)) {
+  if (/^https?:\/\//.test(source) || source.startsWith("git@")) {
     return { repoUrl: source };
   }
   // GitHub shorthand: owner/repo
@@ -367,10 +341,8 @@ export function parseGitSource(source: string): ParsedGitSource | null {
   return null;
 }
 
-const NPM_PKG_SPEC_RE =
-  /^(?:@[a-z0-9_.-]+\/)?[a-z0-9_.-]+(?:@[a-z0-9_.~^-]+)?$/i;
-const SCOPED_NPM_PKG_RE =
-  /^@[a-z0-9_.-]+\/[a-z0-9_.-]+(?:@[a-z0-9_.~^-]+)?$/i;
+const NPM_PKG_SPEC_RE = /^(?:@[a-z0-9_.-]+\/)?[a-z0-9_.-]+(?:@[a-z0-9_.~^-]+)?$/i;
+const SCOPED_NPM_PKG_RE = /^@[a-z0-9_.-]+\/[a-z0-9_.-]+(?:@[a-z0-9_.~^-]+)?$/i;
 
 /**
  * Detect npm CLI skill installer specs:
@@ -396,9 +368,7 @@ export function parseNpmInstallSource(source: string): string | null {
  * allowing accidental local subdirectories to shadow remote `owner/repo` shorthand,
  * URLs, or `npm:` specs.
  */
-export async function resolveLocalSkillSource(
-  source: string,
-): Promise<string | null> {
+export async function resolveLocalSkillSource(source: string): Promise<string | null> {
   const trimmed = source.trim();
   if (!trimmed) return null;
 
@@ -440,10 +410,5 @@ export async function resolveLocalSkillSource(
 }
 
 export function getBundledSkillsDir(): string {
-  return path.resolve(
-    path.dirname(fileURLToPath(import.meta.url)),
-    "..",
-    "..",
-    "skills",
-  );
+  return path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "skills");
 }

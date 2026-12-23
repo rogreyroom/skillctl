@@ -37,12 +37,7 @@ import {
 
 export type SkillTemplate = "basic" | "workflow" | "scripted" | "reference";
 
-const VALID_TEMPLATES = new Set<SkillTemplate>([
-  "basic",
-  "workflow",
-  "scripted",
-  "reference",
-]);
+const VALID_TEMPLATES = new Set<SkillTemplate>(["basic", "workflow", "scripted", "reference"]);
 
 export interface NewSkillOptions {
   description?: string;
@@ -132,9 +127,7 @@ export async function runNewSkillCommand(
   const skillDir = path.join(getLibrarySkillsDir(config.libraryPath), name);
   const privateSkillDir = path.join(getPrivateLibraryPath(config), name);
   if (await pathExists(skillDir)) {
-    console.error(
-      pc.red(`Skill "${sanitizeTerminalText(name)}" already exists at ${skillDir}.`),
-    );
+    console.error(pc.red(`Skill "${sanitizeTerminalText(name)}" already exists at ${skillDir}.`));
     process.exitCode = 1;
     return;
   }
@@ -197,9 +190,7 @@ export async function runNewSkillCommand(
   }
 
   let includeScripts = Boolean(options.withScripts || template === "scripted");
-  let includeReferences = Boolean(
-    options.withReferences || template === "reference",
-  );
+  let includeReferences = Boolean(options.withReferences || template === "reference");
   let includeAssets = Boolean(options.withAssets);
 
   if (
@@ -244,9 +235,7 @@ export async function runNewSkillCommand(
         message: 'Description (third person — what it does + "Use when..."):',
         placeholder: "Processes ... Use when working with ...",
         validate: (val) =>
-          !val || !val.trim()
-            ? "Description is required for agents and Raycast."
-            : undefined,
+          !val || !val.trim() ? "Description is required for agents and Raycast." : undefined,
       });
       if (p.isCancel(answer)) {
         p.cancel("Cancelled.");
@@ -273,9 +262,7 @@ export async function runNewSkillCommand(
     name,
     description,
     ...(options.license?.trim() ? { license: options.license.trim() } : {}),
-    ...(options.compatibility?.trim()
-      ? { compatibility: options.compatibility.trim() }
-      : {}),
+    ...(options.compatibility?.trim() ? { compatibility: options.compatibility.trim() } : {}),
   };
   const frontmatterYaml = YAML.stringify(frontmatterObj).trimEnd();
 
@@ -512,7 +499,7 @@ export async function runSearchCommand(
     if (tagFilter && !tags.includes(tagFilter)) {
       return false;
     }
-    const groups = skill.isReadOnly ? [] : skillGroups.get(skill.name) ?? [];
+    const groups = skill.isReadOnly ? [] : (skillGroups.get(skill.name) ?? []);
     const haystack = [
       skill.name,
       skill.description ?? "",
@@ -541,9 +528,7 @@ export async function runSearchCommand(
             private: Boolean(s.isPrivate),
             global: globalSet.has(s.name),
             groups: skillGroups.get(s.name) ?? [],
-            tags: Object.hasOwn(index.skills, s.name)
-              ? index.skills[s.name]?.tags ?? []
-              : [],
+            tags: Object.hasOwn(index.skills, s.name) ? (index.skills[s.name]?.tags ?? []) : [],
           })),
         },
         null,
@@ -555,9 +540,7 @@ export async function runSearchCommand(
 
   if (matches.length === 0) {
     const tagSuffix = tagFilter ? ` with tag #${sanitizeTerminalText(tagFilter)}` : "";
-    console.log(
-      pc.yellow(`No skills matching "${sanitizeTerminalText(query)}"${tagSuffix}.`),
-    );
+    console.log(pc.yellow(`No skills matching "${sanitizeTerminalText(query)}"${tagSuffix}.`));
     return;
   }
 
@@ -567,10 +550,7 @@ export async function runSearchCommand(
       `${matches.length} match(es)`,
     ),
   );
-  const nameWidth = Math.min(
-    30,
-    Math.max(14, ...matches.map((s) => s.name.length)),
-  );
+  const nameWidth = Math.min(30, Math.max(14, ...matches.map((s) => s.name.length)));
   for (const skill of matches) {
     const badges: string[] = [];
     if (skill.isPrivate) badges.push(badge("private", "yellow"));
@@ -579,7 +559,7 @@ export async function runSearchCommand(
       badges.push(badge(g, "magenta"));
     }
     const ownTags = Object.hasOwn(index.skills, skill.name)
-      ? index.skills[skill.name]?.tags ?? []
+      ? (index.skills[skill.name]?.tags ?? [])
       : [];
     for (const t of ownTags) {
       badges.push(badge(`#${t}`, "dim"));
@@ -624,9 +604,7 @@ export async function runInfoCommand(
       options: skills.map((s) => ({
         value: s.name,
         label: sanitizeTerminalText(s.name),
-        hint: s.description
-          ? sanitizeTerminalText(s.description).slice(0, 60)
-          : undefined,
+        hint: s.description ? sanitizeTerminalText(s.description).slice(0, 60) : undefined,
       })),
     });
     if (p.isCancel(chosen)) {
@@ -639,16 +617,12 @@ export async function runInfoCommand(
   const skill = skills.find((s) => s.name === targetName);
 
   if (!skill) {
-    console.error(
-      pc.red(`Skill "${sanitizeTerminalText(targetName)}" not found in library.`),
-    );
+    console.error(pc.red(`Skill "${sanitizeTerminalText(targetName)}" not found in library.`));
     process.exitCode = 1;
     return;
   }
 
-  const entry = Object.hasOwn(index.skills, targetName)
-    ? index.skills[targetName]
-    : undefined;
+  const entry = Object.hasOwn(index.skills, targetName) ? index.skills[targetName] : undefined;
   const isGlobal = index.global.includes(targetName);
   const isRaycastPinned = config.raycast.pinned.includes(targetName);
   const groups = Object.entries(index.groups ?? {})
@@ -748,9 +722,7 @@ export async function runInfoCommand(
       : []),
     [
       "Description",
-      skill.description
-        ? sanitizeTerminalText(skill.description)
-        : pc.yellow("(missing)"),
+      skill.description ? sanitizeTerminalText(skill.description) : pc.yellow("(missing)"),
     ],
     ["Global", isGlobal ? badge("global", "cyan") : pc.dim("no")],
   ];
@@ -788,9 +760,7 @@ export async function runInfoCommand(
     rows.push(["Tags", tags.map((t) => badge(`#${sanitizeTerminalText(t)}`, "dim")).join(" ")]);
   }
   if (entry?.source || entry?.pinned) {
-    const commitSuffix = entry.commit
-      ? ` ${pc.dim(`@${entry.commit.slice(0, 7)}`)}`
-      : "";
+    const commitSuffix = entry.commit ? ` ${pc.dim(`@${entry.commit.slice(0, 7)}`)}` : "";
     const pinSuffix = entry.pinned
       ? ` ${badge(entry.ref ? `pinned:${sanitizeTerminalText(entry.ref)}` : "pinned", "cyan")}`
       : "";
@@ -882,9 +852,7 @@ export async function runEditCommand(skillName?: string): Promise<void> {
   if (!targetName) {
     if (!isInteractiveTty()) {
       console.error(
-        pc.red(
-          "Provide a skill name (`skillctl edit <skill>`) in non-interactive mode.",
-        ),
+        pc.red("Provide a skill name (`skillctl edit <skill>`) in non-interactive mode."),
       );
       process.exitCode = 1;
       return;
@@ -906,11 +874,7 @@ export async function runEditCommand(skillName?: string): Promise<void> {
 
   const skill = skills.find((s) => s.name === targetName);
   if (!skill) {
-    console.error(
-      pc.red(
-        `Skill "${sanitizeTerminalText(targetName)}" not found in library.`,
-      ),
-    );
+    console.error(pc.red(`Skill "${sanitizeTerminalText(targetName)}" not found in library.`));
     process.exitCode = 1;
     return;
   }
@@ -944,9 +908,7 @@ export async function runEditCommand(skillName?: string): Promise<void> {
     child.on("exit", (code) => resolve(code ?? 0));
   });
   if (exitCode !== 0) {
-    console.error(
-      pc.yellow(`Editor "${sanitizeTerminalText(bin)}" exited with code ${exitCode}.`),
-    );
+    console.error(pc.yellow(`Editor "${sanitizeTerminalText(bin)}" exited with code ${exitCode}.`));
     process.exitCode = 1;
   }
 
@@ -956,16 +918,10 @@ export async function runEditCommand(skillName?: string): Promise<void> {
   });
   const updated = await inspectSkillDir(skill.dirPath);
   if (updated.issues.length === 0) {
-    console.log(
-      `${icons.ok} ${pc.green(`${updated.name}/SKILL.md is valid.`)}`,
-    );
+    console.log(`${icons.ok} ${pc.green(`${updated.name}/SKILL.md is valid.`)}`);
   } else {
-    const hasErrors = updated.issues.some(
-      (i) => !VALIDATION_WARN_CODES.has(i.code),
-    );
-    console.log(
-      `${icons.warn} ${pc.yellow(`Validation issues in ${updated.name}/SKILL.md:`)}`,
-    );
+    const hasErrors = updated.issues.some((i) => !VALIDATION_WARN_CODES.has(i.code));
+    console.log(`${icons.warn} ${pc.yellow(`Validation issues in ${updated.name}/SKILL.md:`)}`);
     for (const issue of updated.issues) {
       const isWarn = VALIDATION_WARN_CODES.has(issue.code);
       const icon = isWarn ? icons.warn : icons.err;
@@ -978,10 +934,12 @@ export async function runEditCommand(skillName?: string): Promise<void> {
   }
 }
 
-export async function runLibrarySyncCommand(options: {
-  push?: boolean;
-  offline?: boolean;
-} = {}): Promise<void> {
+export async function runLibrarySyncCommand(
+  options: {
+    push?: boolean;
+    offline?: boolean;
+  } = {},
+): Promise<void> {
   if (isOfflineMode(options.offline)) {
     console.error(
       pc.red(
@@ -1006,11 +964,9 @@ export async function runLibrarySyncCommand(options: {
 
   console.log(pc.dim(`Pulling latest changes in ${config.libraryPath}...`));
   try {
-    const { stdout } = await execFileAsync(
-      "git",
-      ["pull", "--rebase", "--autostash"],
-      { cwd: config.libraryPath },
-    );
+    const { stdout } = await execFileAsync("git", ["pull", "--rebase", "--autostash"], {
+      cwd: config.libraryPath,
+    });
     if (stdout.trim()) {
       console.log(pc.dim(stdout.trim()));
     }
@@ -1066,10 +1022,7 @@ export async function runLibraryExportPluginCommand(
   const config = await loadConfig();
   const libraryDir = config.libraryPath;
   const index = await loadLibraryIndex(libraryDir);
-  const allSkills = await listLibrarySkills(
-    libraryDir,
-    getPrivateLibraryPath(config),
-  );
+  const allSkills = await listLibrarySkills(libraryDir, getPrivateLibraryPath(config));
   const skills = allSkills.filter((s) => !s.isPrivate);
   const skippedPrivateCount = allSkills.length - skills.length;
 
@@ -1145,8 +1098,8 @@ export async function runLibraryExportPluginCommand(
     },
   ];
 
-  for (const [groupName, members] of Object.entries(index.groups ?? {}).sort(
-    ([a], [b]) => a.localeCompare(b),
+  for (const [groupName, members] of Object.entries(index.groups ?? {}).sort(([a], [b]) =>
+    a.localeCompare(b),
   )) {
     const validMembers = members.filter((m) => availableNames.has(m)).sort();
     if (validMembers.length === 0) continue;
@@ -1176,25 +1129,13 @@ export async function runLibraryExportPluginCommand(
     skills: "./skills",
   };
 
-  const marketplacePath = path.join(
-    libraryDir,
-    ".claude-plugin",
-    "marketplace.json",
-  );
+  const marketplacePath = path.join(libraryDir, ".claude-plugin", "marketplace.json");
   const pluginPath = path.join(libraryDir, "plugin.json");
 
   if (!options.dryRun) {
     await fs.mkdir(path.dirname(marketplacePath), { recursive: true });
-    await fs.writeFile(
-      marketplacePath,
-      JSON.stringify(marketplaceJson, null, 2) + "\n",
-      "utf8",
-    );
-    await fs.writeFile(
-      pluginPath,
-      JSON.stringify(pluginJson, null, 2) + "\n",
-      "utf8",
-    );
+    await fs.writeFile(marketplacePath, JSON.stringify(marketplaceJson, null, 2) + "\n", "utf8");
+    await fs.writeFile(pluginPath, JSON.stringify(pluginJson, null, 2) + "\n", "utf8");
   }
 
   if (options.json) {

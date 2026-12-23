@@ -3,11 +3,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { applyAuditIgnore, auditSkillDir } from "../audit.js";
 import { simulatePromptRouting } from "../commands/route.js";
-import {
-  loadConfig,
-  loadMergedProjectManifest,
-  normalizeProjectTargetPath,
-} from "../config.js";
+import { loadConfig, loadMergedProjectManifest, normalizeProjectTargetPath } from "../config.js";
 import { discoverWorkspaceDirs } from "../detect.js";
 import {
   computeDirHash,
@@ -81,7 +77,8 @@ export const MCP_TOOLS = [
         },
         includePrivate: {
           type: "boolean",
-          description: "Include private skills metadata (default: true unless server started with --no-private).",
+          description:
+            "Include private skills metadata (default: true unless server started with --no-private).",
         },
       },
       additionalProperties: false,
@@ -120,8 +117,7 @@ export const MCP_TOOLS = [
         },
         file: {
           type: "string",
-          description:
-            'Optional relative file path: "SKILL.md" (default) or "references/<path>".',
+          description: 'Optional relative file path: "SKILL.md" (default) or "references/<path>".',
         },
       },
       required: ["name"],
@@ -171,8 +167,7 @@ export const MCP_TOOLS = [
         },
         all: {
           type: "boolean",
-          description:
-            "Evaluate against all library skills instead of only active skills.",
+          description: "Evaluate against all library skills instead of only active skills.",
         },
         dir: {
           type: "string",
@@ -196,8 +191,7 @@ export const MCP_TOOLS = [
         },
         noAllowlist: {
           type: "boolean",
-          description:
-            "Bypass per-skill auditIgnore allowlist in index.yaml (default: false).",
+          description: "Bypass per-skill auditIgnore allowlist in index.yaml (default: false).",
         },
       },
       required: ["name"],
@@ -210,10 +204,7 @@ const ALLOWED_ARGS_BY_TOOL: Record<string, Set<string>> = Object.fromEntries(
   MCP_TOOLS.map((t) => [t.name, new Set(Object.keys(t.inputSchema.properties))]),
 );
 
-function assertAllowedToolArgs(
-  toolName: string,
-  args: Record<string, unknown>,
-): void {
+function assertAllowedToolArgs(toolName: string, args: Record<string, unknown>): void {
   const allowed = ALLOWED_ARGS_BY_TOOL[toolName];
   if (!allowed) return;
   for (const key of Object.keys(args)) {
@@ -237,10 +228,7 @@ function readOptionalBooleanArg(
   return args[key] as boolean;
 }
 
-function readOptionalStringArg(
-  args: Record<string, unknown>,
-  key: string,
-): string | undefined {
+function readOptionalStringArg(args: Record<string, unknown>, key: string): string | undefined {
   if (!Object.hasOwn(args, key) || args[key] === undefined) {
     return undefined;
   }
@@ -303,9 +291,7 @@ async function readBoundedRegularFile(
   }
 
   const flags =
-    fsConstants.O_RDONLY |
-    (fsConstants.O_NOFOLLOW ?? 0) |
-    (fsConstants.O_NONBLOCK ?? 0);
+    fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0) | (fsConstants.O_NONBLOCK ?? 0);
   let fh;
   try {
     fh = await fs.open(realTarget, flags);
@@ -317,8 +303,7 @@ async function readBoundedRegularFile(
     const truncated = st.size > maxBytesBig;
     const toRead = truncated ? MAX_MCP_READ_BYTES : Number(st.size);
     const buf = Buffer.allocUnsafe(toRead);
-    const { bytesRead } =
-      toRead > 0 ? await fh.read(buf, 0, toRead, 0) : { bytesRead: 0 };
+    const { bytesRead } = toRead > 0 ? await fh.read(buf, 0, toRead, 0) : { bytesRead: 0 };
     let sliceEnd = bytesRead;
     if (truncated && sliceEnd > 0) {
       // Avoid splitting a multi-byte UTF-8 sequence into U+FFFD at the truncation boundary
@@ -460,19 +445,12 @@ export async function readSkillFileSafe(
       throw new Error(`Overlay skill "${skillName}" resolves outside its library root.`);
     }
   }
-  const effectivePrivate = await isResolvedSkillPrivate(
-    config,
-    index,
-    skillName,
-    resolved,
-  );
+  const effectivePrivate = await isResolvedSkillPrivate(config, index, skillName, resolved);
   if (options.noPrivate && effectivePrivate) {
     throw new Error(`Skill "${skillName}" is private and hidden (--no-private).`);
   }
 
-  const normalized = validateAllowedRelativeSkillFile(
-    requestedFile ?? "SKILL.md",
-  );
+  const normalized = validateAllowedRelativeSkillFile(requestedFile ?? "SKILL.md");
 
   let readResult: { content: string; truncated: boolean; bytesRead: number };
   if (normalized === "SKILL.md") {
@@ -495,9 +473,7 @@ export async function readSkillFileSafe(
   }
 
   const availableReferences =
-    normalized === "SKILL.md"
-      ? await listSkillReferenceFiles(resolved.dir)
-      : undefined;
+    normalized === "SKILL.md" ? await listSkillReferenceFiles(resolved.dir) : undefined;
 
   return {
     name: skillName,
@@ -507,15 +483,11 @@ export async function readSkillFileSafe(
     ...(resolved.sourceLibrary ? { sourceLibrary: resolved.sourceLibrary } : {}),
     content: readResult.content,
     truncated: readResult.truncated,
-    ...(availableReferences && availableReferences.length > 0
-      ? { availableReferences }
-      : {}),
+    ...(availableReferences && availableReferences.length > 0 ? { availableReferences } : {}),
   };
 }
 
-function parseSkillResourceUri(
-  uri: string,
-): { skillName: string; relFile: string } | null {
+function parseSkillResourceUri(uri: string): { skillName: string; relFile: string } | null {
   if (!uri.startsWith("skill://")) return null;
   const rest = uri.slice("skill://".length);
   const slashIdx = rest.indexOf("/");
@@ -541,10 +513,7 @@ function isPlainRecord(val: unknown): val is Record<string, unknown> {
   return Boolean(val) && typeof val === "object" && !Array.isArray(val);
 }
 
-async function resolveToolProjectDir(
-  dirArg: unknown,
-  ctx: McpServerContext,
-): Promise<string> {
+async function resolveToolProjectDir(dirArg: unknown, ctx: McpServerContext): Promise<string> {
   if (dirArg !== undefined && typeof dirArg !== "string") {
     throw new Error('Argument "dir" must be a string.');
   }
@@ -568,13 +537,8 @@ async function resolveToolProjectDir(
         fs.realpath(path.resolve(ctx.defaultProjectDir)),
         fs.realpath(resolved),
       ]);
-      if (
-        !pathsEqual(realResolved, realBase) &&
-        !isPathInside(realResolved, realBase)
-      ) {
-        throw new Error(
-          `Access denied: directory "${dirArg}" is outside pinned project root.`,
-        );
+      if (!pathsEqual(realResolved, realBase) && !isPathInside(realResolved, realBase)) {
+        throw new Error(`Access denied: directory "${dirArg}" is outside pinned project root.`);
       }
       return realResolved;
     }
@@ -607,11 +571,7 @@ async function handleToolCall(
       );
     }
     const scope = rawScope ?? "all";
-    const requestedIncludePrivate = readOptionalBooleanArg(
-      args,
-      "includePrivate",
-      true,
-    );
+    const requestedIncludePrivate = readOptionalBooleanArg(args, "includePrivate", true);
     const includePrivate = !ctx.noPrivate && requestedIncludePrivate;
     const rawTag = readOptionalStringArg(args, "tag")?.trim();
     if (rawTag && !isValidTag(rawTag)) {
@@ -643,17 +603,13 @@ async function handleToolCall(
         return false;
       }
       if (scope === "global" && !globalSet.has(s.name)) return false;
-      if (
-        scope === "project" &&
-        !globalSet.has(s.name) &&
-        !projectSkillNames.has(s.name)
-      ) {
+      if (scope === "project" && !globalSet.has(s.name) && !projectSkillNames.has(s.name)) {
         return false;
       }
       if (rawTag) {
         const tags =
           !s.isReadOnly && Object.hasOwn(index.skills, s.name)
-            ? index.skills[s.name]?.tags ?? []
+            ? (index.skills[s.name]?.tags ?? [])
             : [];
         if (!tags.includes(rawTag)) return false;
       }
@@ -672,7 +628,7 @@ async function handleToolCall(
         global: globalSet.has(s.name),
         tags:
           !s.isReadOnly && Object.hasOwn(index.skills, s.name)
-            ? index.skills[s.name]?.tags ?? []
+            ? (index.skills[s.name]?.tags ?? [])
             : [],
         estimatedTokens: s.estimatedTokens ?? 0,
         hasReferences: Boolean(s.hasReferences),
@@ -693,11 +649,7 @@ async function handleToolCall(
     }
 
     const skills = (
-      await listLibrarySkills(
-        config.libraryPath,
-        privateLibraryPath,
-        config.extraLibraries,
-      )
+      await listLibrarySkills(config.libraryPath, privateLibraryPath, config.extraLibraries)
     ).filter((s) => !ctx.noPrivate || !s.isPrivate);
 
     const needle = query.toLowerCase();
@@ -712,12 +664,10 @@ async function handleToolCall(
 
     const matches = skills.filter((s) => {
       const entry =
-        !s.isReadOnly && Object.hasOwn(index.skills, s.name)
-          ? index.skills[s.name]
-          : undefined;
+        !s.isReadOnly && Object.hasOwn(index.skills, s.name) ? index.skills[s.name] : undefined;
       const tags = entry?.tags ?? [];
       if (rawTag && !tags.includes(rawTag)) return false;
-      const groups = s.isReadOnly ? [] : skillGroups.get(s.name) ?? [];
+      const groups = s.isReadOnly ? [] : (skillGroups.get(s.name) ?? []);
       const haystack = [
         s.name,
         s.description ?? "",
@@ -741,9 +691,9 @@ async function handleToolCall(
         isReadOnly: Boolean(s.isReadOnly),
         tags:
           !s.isReadOnly && Object.hasOwn(index.skills, s.name)
-            ? index.skills[s.name]?.tags ?? []
+            ? (index.skills[s.name]?.tags ?? [])
             : [],
-        groups: s.isReadOnly ? [] : skillGroups.get(s.name) ?? [],
+        groups: s.isReadOnly ? [] : (skillGroups.get(s.name) ?? []),
       })),
     };
   }
@@ -761,23 +711,19 @@ async function handleToolCall(
       privateLibraryPath,
       config.extraLibraries,
     );
-    const privateNames = new Set(
-      allLibrarySkills.filter((s) => s.isPrivate).map((s) => s.name),
-    );
+    const privateNames = new Set(allLibrarySkills.filter((s) => s.isPrivate).map((s) => s.name));
     for (const [k, v] of Object.entries(index.skills)) {
       if (v?.private) privateNames.add(k);
     }
-    const librarySkills = allLibrarySkills.filter(
-      (s) => !ctx.noPrivate || !s.isPrivate,
-    );
+    const librarySkills = allLibrarySkills.filter((s) => !ctx.noPrivate || !s.isPrivate);
     const skillMap = new Map(librarySkills.map((s) => [s.name, s]));
     const existing = await loadMergedProjectManifest(projectDir);
     const isHiddenPrivate = (name: string): boolean =>
       Boolean(
         ctx.noPrivate &&
-          (privateNames.has(name) ||
-            existing.shared?.skills[name]?.private ||
-            existing.local?.skills[name]?.private),
+        (privateNames.has(name) ||
+          existing.shared?.skills[name]?.private ||
+          existing.local?.skills[name]?.private),
       );
 
     const sharedNames = Object.keys(existing.shared?.skills ?? {})
@@ -786,9 +732,7 @@ async function handleToolCall(
     const localNames = Object.keys(existing.local?.skills ?? {})
       .filter((n) => !isHiddenPrivate(n))
       .sort();
-    const globalNames = index.global
-      .filter((n) => !isHiddenPrivate(n))
-      .sort();
+    const globalNames = index.global.filter((n) => !isHiddenPrivate(n)).sort();
 
     const activeNames = new Set([...globalNames, ...sharedNames, ...localNames]);
     let descChars = 0;
@@ -848,20 +792,12 @@ async function handleToolCall(
       privateLibraryPath,
       config.extraLibraries,
     );
-    const privateNames = new Set(
-      allLibrarySkills.filter((s) => s.isPrivate).map((s) => s.name),
-    );
+    const privateNames = new Set(allLibrarySkills.filter((s) => s.isPrivate).map((s) => s.name));
     for (const [k, v] of Object.entries(index.skills)) {
       if (v?.private) privateNames.add(k);
     }
-    const librarySkills = allLibrarySkills.filter(
-      (s) => !ctx.noPrivate || !s.isPrivate,
-    );
-    const result = await analyzeProjectSuggestions(
-      projectDir,
-      config,
-      librarySkills,
-    );
+    const librarySkills = allLibrarySkills.filter((s) => !ctx.noPrivate || !s.isPrivate);
+    const result = await analyzeProjectSuggestions(projectDir, config, librarySkills);
     if (ctx.noPrivate) {
       try {
         const existing = await loadMergedProjectManifest(projectDir);
@@ -890,11 +826,7 @@ async function handleToolCall(
     const useAll = readOptionalBooleanArg(args, "all", false);
     const projectDir = await resolveToolProjectDir(args.dir, ctx);
     const librarySkills = (
-      await listLibrarySkills(
-        config.libraryPath,
-        privateLibraryPath,
-        config.extraLibraries,
-      )
+      await listLibrarySkills(config.libraryPath, privateLibraryPath, config.extraLibraries)
     ).filter((s) => !ctx.noPrivate || !s.isPrivate);
     const skillMap = new Map(librarySkills.map((s) => [s.name, s]));
 
@@ -962,12 +894,7 @@ async function handleToolCall(
         throw new Error(`Overlay skill "${name}" resolves outside its library root.`);
       }
     }
-    const effectivePrivate = await isResolvedSkillPrivate(
-      config,
-      index,
-      name,
-      resolved,
-    );
+    const effectivePrivate = await isResolvedSkillPrivate(config, index, name, resolved);
     if (ctx.noPrivate && effectivePrivate) {
       throw new Error(`Skill "${name}" is private and hidden (--no-private).`);
     }
@@ -992,10 +919,7 @@ async function handleToolCall(
 
     // Never apply primary index.yaml auditIgnore to read-only overlay skills or tampered skills
     const allowlist =
-      !noAllowlist &&
-      !resolved.isReadOnly &&
-      !isTampered &&
-      Object.hasOwn(index.skills, name)
+      !noAllowlist && !resolved.isReadOnly && !isTampered && Object.hasOwn(index.skills, name)
         ? index.skills[name]?.auditIgnore
         : undefined;
     const report = applyAuditIgnore(raw, allowlist);
@@ -1032,9 +956,7 @@ async function handleToolCall(
 
 function isValidJsonRpcId(val: unknown): val is string | number | null {
   return (
-    val === null ||
-    typeof val === "string" ||
-    (typeof val === "number" && Number.isFinite(val))
+    val === null || typeof val === "string" || (typeof val === "number" && Number.isFinite(val))
   );
 }
 
@@ -1046,11 +968,7 @@ export async function handleMcpMessage(
   rawMsg: unknown,
   ctx: McpServerContext = {},
 ): Promise<JsonRpcResponse | null> {
-  if (
-    !isPlainRecord(rawMsg) ||
-    rawMsg.jsonrpc !== "2.0" ||
-    typeof rawMsg.method !== "string"
-  ) {
+  if (!isPlainRecord(rawMsg) || rawMsg.jsonrpc !== "2.0" || typeof rawMsg.method !== "string") {
     return {
       jsonrpc: "2.0",
       id: null,
@@ -1099,9 +1017,9 @@ export async function handleMcpMessage(
         typeof params.protocolVersion === "string"
           ? params.protocolVersion
           : SUPPORTED_PROTOCOL_VERSIONS[0];
-      const protocolVersion = (
-        SUPPORTED_PROTOCOL_VERSIONS as readonly string[]
-      ).includes(requestedVersion)
+      const protocolVersion = (SUPPORTED_PROTOCOL_VERSIONS as readonly string[]).includes(
+        requestedVersion,
+      )
         ? requestedVersion
         : SUPPORTED_PROTOCOL_VERSIONS[0];
 
@@ -1181,8 +1099,7 @@ export async function handleMcpMessage(
             content: [
               {
                 type: "text",
-                text:
-                  toolErr instanceof Error ? toolErr.message : String(toolErr),
+                text: toolErr instanceof Error ? toolErr.message : String(toolErr),
               },
             ],
           },
@@ -1195,11 +1112,7 @@ export async function handleMcpMessage(
       const privateLibraryPath = getPrivateLibraryPath(config);
       const index = await loadLibraryIndex(config.libraryPath);
       const librarySkills = (
-        await listLibrarySkills(
-          config.libraryPath,
-          privateLibraryPath,
-          config.extraLibraries,
-        )
+        await listLibrarySkills(config.libraryPath, privateLibraryPath, config.extraLibraries)
       ).filter((s) => !ctx.noPrivate || !s.isPrivate);
       const skillMap = new Map(librarySkills.map((s) => [s.name, s]));
       const projectDir = await resolveProjectDir(ctx.defaultProjectDir);
@@ -1217,8 +1130,7 @@ export async function handleMcpMessage(
             isSafeSkillSegment(n) &&
             skillMap.has(n) &&
             (!ctx.noPrivate ||
-              (!existing.shared?.skills[n]?.private &&
-                !existing.local?.skills[n]?.private)),
+              (!existing.shared?.skills[n]?.private && !existing.local?.skills[n]?.private)),
         )
         .sort();
 
@@ -1291,9 +1203,7 @@ export async function handleMcpMessage(
  * Run the local stdio JSON-RPC 2.0 MCP server on `process.stdin` / `process.stdout`.
  * Enforces `MAX_MCP_MESSAGE_BYTES`, bounded concurrency, and clean EPIPE/signal teardown.
  */
-export async function startMcpStdioServer(
-  ctx: McpServerContext = {},
-): Promise<void> {
+export async function startMcpStdioServer(ctx: McpServerContext = {}): Promise<void> {
   let stdinEnded = false;
   let outputClosed = false;
   let stdinPausedForBackpressure = false;

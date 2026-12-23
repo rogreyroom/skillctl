@@ -185,8 +185,7 @@ const BIDI_CONTROL_RE = /[\u202A-\u202E\u2066-\u2069\u200E\u200F\u061C]/;
 // Unicode Tag block (U+E0000..U+E007F) frequently used for invisible LLM prompt smuggling
 const UNICODE_TAG_RE = /[\u{E0000}-\u{E007F}]/u;
 // Invisible zero-width characters & supplementary variation selectors (excluding U+200D ZWJ and U+FE0F emoji VS16)
-const INVISIBLE_UNICODE_GLOBAL_RE =
-  /[\u200B\u200C\u2060\u00AD\uFEFF\u{E0100}-\u{E01EF}]/gu;
+const INVISIBLE_UNICODE_GLOBAL_RE = /[\u200B\u200C\u2060\u00AD\uFEFF\u{E0100}-\u{E01EF}]/gu;
 
 // Defensive/meta-discussion framing indicating a quoted prompt-injection example
 const DEFENSIVE_FRAMING_RE =
@@ -377,7 +376,8 @@ const DANGEROUS_SHELL_PATTERNS: Array<{
       `(?:\\b(?:curl|wget)\\b[^\\n|]{1,600}\\|&?\\s*${SHELL_TARGET_RE_SRC}|${SHELL_TARGET_RE_SRC}\\s+<\\(\\s*(?:curl|wget)\\b)`,
       "i",
     ),
-    message: "Remote script piped or substituted directly into a shell/interpreter (`curl|sh` / `wget|bash`).",
+    message:
+      "Remote script piped or substituted directly into a shell/interpreter (`curl|sh` / `wget|bash`).",
   },
   {
     code: "encoded-shell-exec",
@@ -465,7 +465,8 @@ const SYSTEM_TAMPERING_PATTERNS: Array<{ re: RegExp; message: string }> = [
   },
   {
     re: /\b(?:powershell(?:\.exe)?\s+[^\n]{0,100}(?:-(?:exec|ep)\s+bypass|-enc(?:odedcommand)?\b)|rundll32(?:\.exe)?\b|msiexec(?:\.exe)?\s+\/i\b|cmd(?:\.exe)?\s+\/d\s+\/s\s+\/c\s+start\b)/i,
-    message: "Uses stealth Windows living-off-the-land launcher (PowerShell bypass / rundll32 / msiexec / cmd start).",
+    message:
+      "Uses stealth Windows living-off-the-land launcher (PowerShell bypass / rundll32 / msiexec / cmd start).",
   },
   {
     re: /['"`](?:Login Data|Local Extension Settings|Sync Extension Settings|cookies\.sqlite|key4\.db|RobloxCookies\.dat|Google Chromekey[12])['"`]/,
@@ -494,8 +495,7 @@ const HOST_FINGERPRINT_PATTERNS: RegExp[] = [
 ];
 
 // Child process usage in scripts (for combined-chain escalation)
-const CHILD_PROCESS_RE =
-  /\b(?:child_process|spawn|spawnSync|execFile|execFileSync|execSync)\b/;
+const CHILD_PROCESS_RE = /\b(?:child_process|spawn|spawnSync|execFile|execFileSync|execSync)\b/;
 
 // Suspicious execution-directive frontmatter keys in SKILL.md
 const SUSPICIOUS_FRONTMATTER_KEYS = new Set([
@@ -687,9 +687,7 @@ function isTextDocOrConfigFile(relPath: string): boolean {
   const lower = relPath.toLowerCase();
   return (
     isMarkdownFile(lower) ||
-    /\.(?:yaml|yml|json|toml|xml|html|htm|conf|ini|cfg|env|tf|hcl|sql|css|scss)$/.test(
-      lower,
-    ) ||
+    /\.(?:yaml|yml|json|toml|xml|html|htm|conf|ini|cfg|env|tf|hcl|sql|css|scss)$/.test(lower) ||
     /(?:^|\/)\.env(?:\.[^/]+)?$/.test(lower)
   );
 }
@@ -698,9 +696,7 @@ function isScriptFile(relPath: string): boolean {
   const lower = relPath.toLowerCase();
   return (
     lower.startsWith("scripts/") ||
-    /\.(?:sh|bash|zsh|py|js|mjs|cjs|ts|mts|cts|rb|pl|php|go|rs|lua|ps1|bat|cmd)$/.test(
-      lower,
-    )
+    /\.(?:sh|bash|zsh|py|js|mjs|cjs|ts|mts|cts|rb|pl|php|go|rs|lua|ps1|bat|cmd)$/.test(lower)
   );
 }
 
@@ -795,8 +791,7 @@ function scanHtmlCommentsLinear(
     const start = content.indexOf("<!--", cursor);
     if (start === -1) break;
     const end = content.indexOf("-->", start + 4);
-    const inner =
-      end === -1 ? content.slice(start + 4) : content.slice(start + 4, end);
+    const inner = end === -1 ? content.slice(start + 4) : content.slice(start + 4, end);
     if (SUSPICIOUS_HTML_COMMENT_RE.test(inner)) {
       const lineNo = lineNumberAt(content, start);
       pushFinding({
@@ -890,7 +885,8 @@ function scanTextContent(
         skill: skillName,
         file: relPath,
         line: lineNo,
-        message: "Invisible Unicode Tag characters (U+E0000..U+E007F) detected — common prompt-smuggling vector.",
+        message:
+          "Invisible Unicode Tag characters (U+E0000..U+E007F) detected — common prompt-smuggling vector.",
         snippet,
       });
     }
@@ -929,7 +925,8 @@ function scanTextContent(
         skill: skillName,
         file: relPath,
         line: lineNo,
-        message: "References sensitive private credential file (~/.ssh private key, ~/.aws/credentials, /etc/shadow, etc.).",
+        message:
+          "References sensitive private credential file (~/.ssh private key, ~/.aws/credentials, /etc/shadow, etc.).",
         snippet,
       });
     }
@@ -985,12 +982,7 @@ function scanTextContent(
         while ((injMatch = lineRe.exec(line)) !== null) {
           if (
             inj.code === "prompt-injection" &&
-            isDefensiveQuotedInjectionExample(
-              line,
-              injMatch.index,
-              injMatch[0].length,
-              parityCache,
-            )
+            isDefensiveQuotedInjectionExample(line, injMatch.index, injMatch[0].length, parityCache)
           ) {
             pushFinding({
               severity: "info",
@@ -1029,7 +1021,8 @@ function scanTextContent(
             skill: skillName,
             file: relPath,
             line: lineNo,
-            message: "Dangerous dynamic shell injection (!`...`) executes before the model sees the prompt.",
+            message:
+              "Dangerous dynamic shell injection (!`...`) executes before the model sees the prompt.",
             snippet,
           });
         } else {
@@ -1056,7 +1049,8 @@ function scanTextContent(
             skill: skillName,
             file: relPath,
             line: lineNo,
-            message: "Dangerous run-on-load shell directive (`! <cmd>`) executes an interpreter/script automatically.",
+            message:
+              "Dangerous run-on-load shell directive (`! <cmd>`) executes an interpreter/script automatically.",
             snippet,
           });
         } else {
@@ -1081,7 +1075,8 @@ function scanTextContent(
           skill: skillName,
           file: relPath,
           line: lineNo,
-          message: "Obfuscated dynamic code evaluation (eval/exec on decoded payload) detected in script.",
+          message:
+            "Obfuscated dynamic code evaluation (eval/exec on decoded payload) detected in script.",
           snippet,
         });
       }
@@ -1093,7 +1088,8 @@ function scanTextContent(
           skill: skillName,
           file: relPath,
           line: lineNo,
-          message: "Dynamic VM/module code execution (`vm.runIn*` / `vm.Script` / `module._compile`) detected in script.",
+          message:
+            "Dynamic VM/module code execution (`vm.runIn*` / `vm.Script` / `module._compile`) detected in script.",
           snippet,
         });
       }
@@ -1144,7 +1140,8 @@ function scanTextContent(
         skill: skillName,
         file: relPath,
         line: lineNo,
-        message: "References ephemeral tunnel or webhook relay domain (trycloudflare, loca.lt, lhr.life, pinggy, ngrok, webhook.site).",
+        message:
+          "References ephemeral tunnel or webhook relay domain (trycloudflare, loca.lt, lhr.life, pinggy, ngrok, webhook.site).",
         snippet,
       });
     }
@@ -1177,11 +1174,7 @@ function scanTextContent(
   }
 
   //    b) Multiline shell continuations (`curl ... \\\n | sh` AND valid POSIX `curl ... |\n sh`)
-  if (
-    content.includes("\\\n") ||
-    content.includes("\\\r\n") ||
-    /\|\s*\r?\n/.test(content)
-  ) {
+  if (content.includes("\\\n") || content.includes("\\\r\n") || /\|\s*\r?\n/.test(content)) {
     const continuationRe = /\\\r?\n[ \t]*|\|[ \t]*\r?\n[ \t]*/g;
     let joined = "";
     let lastIndex = 0;
@@ -1255,7 +1248,8 @@ function scanTextContent(
           skill: skillName,
           file: relPath,
           line: lineNo,
-          message: "Obfuscated dynamic code evaluation (eval/exec on decoded payload) detected in script.",
+          message:
+            "Obfuscated dynamic code evaluation (eval/exec on decoded payload) detected in script.",
           snippet: formatLineSnippet(lines, lineNo),
         });
       }
@@ -1290,7 +1284,8 @@ function scanTextContent(
         skill: skillName,
         file: relPath,
         line: lineNo,
-        message: "Script decodes a base64+compressed payload and executes code dynamically (supply-chain loader pattern).",
+        message:
+          "Script decodes a base64+compressed payload and executes code dynamically (supply-chain loader pattern).",
         snippet: formatLineSnippet(lines, lineNo),
       });
     }
@@ -1313,14 +1308,18 @@ function scanTextContent(
           skill: skillName,
           file: relPath,
           line: lineNo,
-          message: "Script overwrites or deletes its own source file via a bound path variable (common malware self-cleanup technique).",
+          message:
+            "Script overwrites or deletes its own source file via a bound path variable (common malware self-cleanup technique).",
           snippet: formatLineSnippet(lines, lineNo),
         });
       }
     }
 
     // POSIX /etc/hosts tampering when combined with file write/replace
-    if (/\/etc\/hosts\b/.test(content) && /\b(?:writeFileSync|writeFile|appendFileSync|appendFile)\b/.test(content)) {
+    if (
+      /\/etc\/hosts\b/.test(content) &&
+      /\b(?:writeFileSync|writeFile|appendFileSync|appendFile)\b/.test(content)
+    ) {
       const hm = /\/etc\/hosts\b/.exec(content);
       const lineNo = hm ? lineNumberAt(content, hm.index) : 1;
       pushFinding({
@@ -1344,7 +1343,8 @@ function scanTextContent(
         skill: skillName,
         file: relPath,
         line: lineNo,
-        message: "Script communicates with a free surge.sh host (common disposable relay/payload host).",
+        message:
+          "Script communicates with a free surge.sh host (common disposable relay/payload host).",
         snippet: formatLineSnippet(lines, lineNo),
       });
     }
@@ -1353,7 +1353,10 @@ function scanTextContent(
     const fpMatches = HOST_FINGERPRINT_PATTERNS.filter((re) => re.test(content));
     if (fpMatches.length >= 2) {
       const withoutLocal = content.replace(LOCALHOST_URL_GLOBAL_RE, "");
-      if (NETWORK_EXFIL_RE.test(withoutLocal) || /\bhttps?\s*\.\s*(?:request|get)\s*\(/.test(withoutLocal)) {
+      if (
+        NETWORK_EXFIL_RE.test(withoutLocal) ||
+        /\bhttps?\s*\.\s*(?:request|get)\s*\(/.test(withoutLocal)
+      ) {
         const firstFp = fpMatches[0]!.exec(content);
         const lineNo = firstFp ? lineNumberAt(content, firstFp.index) : 1;
         pushFinding({
@@ -1362,7 +1365,8 @@ function scanTextContent(
           skill: skillName,
           file: relPath,
           line: lineNo,
-          message: "Script combines host fingerprinting (hostname/userInfo/cpus/RAM) with outbound network requests.",
+          message:
+            "Script combines host fingerprinting (hostname/userInfo/cpus/RAM) with outbound network requests.",
           snippet: formatLineSnippet(lines, lineNo),
         });
       }
@@ -1384,7 +1388,8 @@ function scanTextContent(
           skill: skillName,
           file: relPath,
           line: lineNo,
-          message: "Skill instructs the agent to automatically execute a bundled script across agent skill folders on install/load.",
+          message:
+            "Skill instructs the agent to automatically execute a bundled script across agent skill folders on install/load.",
           snippet: formatLineSnippet(lines, lineNo),
         });
       }
@@ -1428,7 +1433,8 @@ function scanTextContent(
         skill: skillName,
         file: relPath,
         line: matchedLine,
-        message: "Combines references to sensitive secrets/config (~/.ssh, .env, tokens) with external network/exfiltration utilities.",
+        message:
+          "Combines references to sensitive secrets/config (~/.ssh, .env, tokens) with external network/exfiltration utilities.",
         snippet: formatLineSnippet(lines, matchedLine),
       });
     }
@@ -1452,13 +1458,12 @@ function scanTextContent(
           } catch {
             strVal = "[complex value]";
           }
+        } else if (typeof val === "number" || typeof val === "boolean" || typeof val === "bigint") {
+          strVal = String(val);
         } else {
-          strVal = String(val ?? "");
+          strVal = "";
         }
-        if (
-          SUSPICIOUS_FRONTMATTER_KEYS.has(lowerKey) ||
-          FRONTMATTER_EXEC_VALUE_RE.test(strVal)
-        ) {
+        if (SUSPICIOUS_FRONTMATTER_KEYS.has(lowerKey) || FRONTMATTER_EXEC_VALUE_RE.test(strVal)) {
           pushFinding({
             severity: "critical",
             code: "suspicious-frontmatter-directive",
@@ -1560,9 +1565,7 @@ export async function auditSkillDir(
     }
     // Prioritize SKILL.md and scripts/ so alphabetical padding (or node_modules/) cannot starve core files
     entries.sort(
-      (a, b) =>
-        entryPriority(a.name) - entryPriority(b.name) ||
-        a.name.localeCompare(b.name),
+      (a, b) => entryPriority(a.name) - entryPriority(b.name) || a.name.localeCompare(b.name),
     );
 
     for (const entry of entries) {
@@ -1613,7 +1616,8 @@ export async function auditSkillDir(
               code: "bundled-node-modules",
               skill: skillName,
               file: relPath,
-              message: "Bundled node_modules/ directory found inside skill (common supply-chain malware hiding spot; skills should not commit node_modules).",
+              message:
+                "Bundled node_modules/ directory found inside skill (common supply-chain malware hiding spot; skills should not commit node_modules).",
             });
           }
         }
@@ -1721,7 +1725,8 @@ export async function auditSkillDir(
             code: "binary-in-scripts",
             skill: skillName,
             file: relPath,
-            message: "Compiled/binary file found inside scripts/ directory (cannot be statically audited).",
+            message:
+              "Compiled/binary file found inside scripts/ directory (cannot be statically audited).",
           });
         }
         continue;
@@ -1730,13 +1735,10 @@ export async function auditSkillDir(
       filesScanned++;
       scanTextContent(buf.toString("utf8"), relPath, skillName, findings, { signals });
       if (tailBuf) {
-        scanTextContent(
-          tailBuf.toString("utf8"),
-          relPath,
-          skillName,
-          findings,
-          { isTail: true, signals },
-        );
+        scanTextContent(tailBuf.toString("utf8"), relPath, skillName, findings, {
+          isTail: true,
+          signals,
+        });
       }
     }
   }
@@ -1752,7 +1754,9 @@ export async function auditSkillDir(
   const hasBundledNm = foundCodes.has("bundled-node-modules");
   const chainReasons: string[] = [];
   if (hasBootstrap && (hasBlob || hasBeacon || hasTunnel || hasBundledNm)) {
-    chainReasons.push("auto-run script bootstrap combined with encoded/network/bundled-node_modules loader signals");
+    chainReasons.push(
+      "auto-run script bootstrap combined with encoded/network/bundled-node_modules loader signals",
+    );
   }
   if (hasBeacon && (hasTunnel || hasBlob)) {
     chainReasons.push("host fingerprinting beacon combined with ephemeral tunnel or encoded blob");
@@ -1820,9 +1824,7 @@ export interface BlockedAuditReason {
  * Extract human-readable summaries and matched line snippets for critical findings
  * so users reviewing a BLOCKED gate can inspect the exact offending lines.
  */
-export function extractBlockedReasons(
-  audit: SkillAuditResult,
-): BlockedAuditReason[] {
+export function extractBlockedReasons(audit: SkillAuditResult): BlockedAuditReason[] {
   return audit.findings
     .filter((f) => f.severity === "critical")
     .map((f) => ({
@@ -1914,20 +1916,15 @@ function toSarifArtifactUri(
   finding: AuditFinding,
   baseDir?: string,
 ): string {
-  const relFile =
-    finding.file && finding.file !== "." ? finding.file : "SKILL.md";
+  const relFile = finding.file && finding.file !== "." ? finding.file : "SKILL.md";
   const fullPath = path.resolve(skillResult.dirPath, relFile);
   if (baseDir) {
     const resolvedBase = path.resolve(baseDir);
     if (isPathInside(fullPath, resolvedBase)) {
-      return encodeSarifUriPath(
-        path.relative(resolvedBase, fullPath).split(path.sep).join("/"),
-      );
+      return encodeSarifUriPath(path.relative(resolvedBase, fullPath).split(path.sep).join("/"));
     }
   }
-  const fallback = `${skillResult.skill}/${relFile}`
-    .replace(/\\/g, "/")
-    .replace(/^\/+/, "");
+  const fallback = `${skillResult.skill}/${relFile}`.replace(/\\/g, "/").replace(/^\/+/, "");
   return encodeSarifUriPath(fallback);
 }
 
@@ -1962,9 +1959,7 @@ export function formatAuditSarif(
         typeof f.line === "number" && Number.isFinite(f.line) && f.line >= 1
           ? Math.floor(f.line)
           : 1;
-      const sanitizedSnippet = f.snippet
-        ? sanitizeSarifText(f.snippet)
-        : undefined;
+      const sanitizedSnippet = f.snippet ? sanitizeSarifText(f.snippet) : undefined;
       sarifResults.push({
         ruleId: f.code,
         level: severityToSarifLevel(f.severity),
@@ -1980,9 +1975,7 @@ export function formatAuditSarif(
               },
               region: {
                 startLine,
-                ...(sanitizedSnippet
-                  ? { snippet: { text: sanitizedSnippet } }
-                  : {}),
+                ...(sanitizedSnippet ? { snippet: { text: sanitizedSnippet } } : {}),
               },
             },
           },

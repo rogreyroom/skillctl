@@ -4,13 +4,7 @@ import { isOfflineMode } from "../library.js";
 import { startMcpStdioServer } from "../mcp/server.js";
 import { sanitizeTerminalText } from "../ui.js";
 
-export const MCP_CLIENTS = [
-  "claude",
-  "cursor",
-  "codex",
-  "windsurf",
-  "gemini",
-] as const;
+export const MCP_CLIENTS = ["claude", "cursor", "codex", "windsurf", "gemini"] as const;
 export type McpClient = (typeof MCP_CLIENTS)[number];
 
 export function isValidMcpClient(val: string): val is McpClient {
@@ -81,11 +75,13 @@ export function buildMcpClientConfig(opts: {
   };
 }
 
-export async function runMcpCommand(options: {
-  dir?: string;
-  offline?: boolean;
-  private?: boolean; // Commander --no-private sets private: false
-} = {}): Promise<void> {
+export async function runMcpCommand(
+  options: {
+    dir?: string;
+    offline?: boolean;
+    private?: boolean; // Commander --no-private sets private: false
+  } = {},
+): Promise<void> {
   const offline = isOfflineMode(options.offline);
   await startMcpStdioServer({
     ...(options.dir ? { defaultProjectDir: path.resolve(options.dir) } : {}),
@@ -94,12 +90,14 @@ export async function runMcpCommand(options: {
   });
 }
 
-export async function runMcpConfigCommand(options: {
-  client?: string;
-  dir?: string;
-  offline?: boolean;
-  private?: boolean;
-} = {}): Promise<void> {
+export async function runMcpConfigCommand(
+  options: {
+    client?: string;
+    dir?: string;
+    offline?: boolean;
+    private?: boolean;
+  } = {},
+): Promise<void> {
   let client: McpClient | undefined;
   if (options.client !== undefined) {
     const normalized = options.client.trim().toLowerCase();

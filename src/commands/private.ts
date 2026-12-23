@@ -2,11 +2,7 @@ import fs from "node:fs/promises";
 import * as p from "@clack/prompts";
 import pc from "picocolors";
 import { loadConfig } from "../config.js";
-import {
-  listLibrarySkills,
-  loadLibraryIndex,
-  saveLibraryIndex,
-} from "../library.js";
+import { listLibrarySkills, loadLibraryIndex, saveLibraryIndex } from "../library.js";
 import {
   copySkillDir,
   ensurePrivateLibraryIgnored,
@@ -29,14 +25,16 @@ import {
   sectionHeader,
 } from "../ui.js";
 
-export async function runPrivateListCommand(options: {
-  json?: boolean;
-} = {}): Promise<void> {
+export async function runPrivateListCommand(
+  options: {
+    json?: boolean;
+  } = {},
+): Promise<void> {
   const config = await loadConfig();
   const privateDir = getPrivateLibraryPath(config);
-  const skills = (
-    await listLibrarySkills(config.libraryPath, privateDir)
-  ).filter((s) => s.isPrivate);
+  const skills = (await listLibrarySkills(config.libraryPath, privateDir)).filter(
+    (s) => s.isPrivate,
+  );
 
   if (options.json) {
     console.log(
@@ -59,18 +57,13 @@ export async function runPrivateListCommand(options: {
   console.log(sectionHeader(`Private Skills (${skills.length})`, privateDir));
   if (skills.length === 0) {
     console.log(
-      pc.dim(
-        "  (none — install with `skillctl install <source> --private` or `--token=...`)",
-      ),
+      pc.dim("  (none — install with `skillctl install <source> --private` or `--token=...`)"),
     );
     console.log("");
     return;
   }
 
-  const nameWidth = Math.min(
-    30,
-    Math.max(14, ...skills.map((s) => s.name.length)),
-  );
+  const nameWidth = Math.min(30, Math.max(14, ...skills.map((s) => s.name.length)));
   for (const skill of skills) {
     console.log(
       formatSkillRow({
@@ -146,9 +139,7 @@ export async function runPrivateAddCommand(skillNames: string[]): Promise<void> 
     } else if (await pathExists(privPath)) {
       moved.push(name);
     } else {
-      console.error(
-        pc.red(`Skill "${sanitizeTerminalText(name)}" not found in library.`),
-      );
+      console.error(pc.red(`Skill "${sanitizeTerminalText(name)}" not found in library.`));
       process.exitCode = 1;
       continue;
     }
@@ -215,9 +206,7 @@ export async function runPrivateRmCommand(skillNames: string[]): Promise<void> {
   const moved: string[] = [];
   for (const name of targets) {
     if (!isSafeSkillSegment(name)) {
-      console.error(
-        pc.red(`Invalid skill name "${sanitizeTerminalText(name)}".`),
-      );
+      console.error(pc.red(`Invalid skill name "${sanitizeTerminalText(name)}".`));
       process.exitCode = 1;
       continue;
     }
@@ -231,9 +220,7 @@ export async function runPrivateRmCommand(skillNames: string[]): Promise<void> {
     } else if (await pathExists(pubPath)) {
       moved.push(name);
     } else {
-      console.error(
-        pc.red(`Private skill "${sanitizeTerminalText(name)}" not found.`),
-      );
+      console.error(pc.red(`Private skill "${sanitizeTerminalText(name)}" not found.`));
       process.exitCode = 1;
       continue;
     }
@@ -247,13 +234,7 @@ export async function runPrivateRmCommand(skillNames: string[]): Promise<void> {
     await saveLibraryIndex(config.libraryPath, index);
     await syncGlobal(config, index);
     await syncRaycast(config, index);
-    console.log(
-      `${icons.ok} ${pc.green(`Moved back to public library: ${moved.join(", ")}`)}`,
-    );
-    console.log(
-      pc.dim(
-        "  Tip: run `skillctl sync --all` to refresh tracked project symlinks.",
-      ),
-    );
+    console.log(`${icons.ok} ${pc.green(`Moved back to public library: ${moved.join(", ")}`)}`);
+    console.log(pc.dim("  Tip: run `skillctl sync --all` to refresh tracked project symlinks."));
   }
 }

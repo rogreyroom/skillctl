@@ -1,0 +1,67 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["typescript", "unicorn", "oxc", "node"],
+  "options": {
+    "typeAware": true,
+    "typeCheck": true
+  },
+  "env": {
+    "node": true,
+    "es2022": true
+  },
+  "ignorePatterns": ["dist/**", "docs/**", "skills/**", "node_modules/**"],
+  "categories": {
+    "correctness": "error"
+  },
+  "rules": {
+    "eslint/eqeqeq": ["error", "smart"],
+    "eslint/no-control-regex": "off",
+    "eslint/no-eval": "error",
+    "eslint/no-implied-eval": "error",
+    "eslint/no-new-func": "error",
+    "eslint/no-unused-vars": [
+      "error",
+      {
+        "argsIgnorePattern": "^_",
+        "varsIgnorePattern": "^_",
+        "caughtErrorsIgnorePattern": "^_"
+      }
+    ],
+    "typescript/await-thenable": "error",
+    "typescript/ban-ts-comment": "error",
+    "typescript/no-floating-promises": "error",
+    "typescript/no-for-in-array": "error",
+    "typescript/no-misused-promises": "error",
+    "unicorn/no-useless-fallback-in-spread": "off",
+    "unicorn/no-useless-spread": "off"
+  },
+  "overrides": [
+    {
+      "files": ["src/audit.ts"],
+      "rules": {
+        "eslint/no-misleading-character-class": "off"
+      }
+    },
+    {
+      "files": ["src/**/*.ts"],
+      "rules": {
+        "eslint/no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "node:child_process",
+                "importNames": ["exec", "execSync"],
+                "message": "Use execFile, execFileSync, spawn, or spawnSync with explicit argument arrays (shell: false) to prevent command injection and Windows .cmd shim issues."
+              },
+              {
+                "name": "child_process",
+                "message": "Import from 'node:child_process' and use execFile / spawn instead of exec / execSync."
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

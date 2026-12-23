@@ -15,7 +15,7 @@ const SYNC_SCRIPT = path.join(ROOT_DIR, "scripts", "sync-docs.mjs");
 function getCliCommandsMeta() {
   const program = createProgram();
   return program.commands
-    .filter((cmd) => !Boolean((cmd as unknown as { _hidden?: boolean })._hidden))
+    .filter((cmd) => !(cmd as unknown as { _hidden?: boolean })._hidden)
     .map((cmd) => ({
       name: cmd.name(),
       aliases: cmd.aliases(),
@@ -61,12 +61,20 @@ describe("Phase 7 (v0.16.0): Docs Sync Script & Drift Detection", () => {
 
     // 1. Drift in rule count kicker & stat card is detected and repaired
     const totalRules = AUDIT_RULE_CODES.length;
-    const critRules = AUDIT_RULE_CODES.filter((c) => AUDIT_RULE_SEVERITIES[c] === "critical").length;
+    const critRules = AUDIT_RULE_CODES.filter(
+      (c) => AUDIT_RULE_SEVERITIES[c] === "critical",
+    ).length;
     const warnRules = AUDIT_RULE_CODES.filter((c) => AUDIT_RULE_SEVERITIES[c] === "warn").length;
     const infoRules = AUDIT_RULE_CODES.filter((c) => AUDIT_RULE_SEVERITIES[c] === "info").length;
     const driftedCountHtml = originalHtml
-      .replace(`05 // ${totalRules} static rules · 100% local`, "05 // 99 static rules · 100% local")
-      .replace(`${critRules} CRITICAL · ${warnRules} WARN · ${infoRules} INFO`, "1 CRITICAL · 1 WARN · 1 INFO");
+      .replace(
+        `05 // ${totalRules} static rules · 100% local`,
+        "05 // 99 static rules · 100% local",
+      )
+      .replace(
+        `${critRules} CRITICAL · ${warnRules} WARN · ${infoRules} INFO`,
+        "1 CRITICAL · 1 WARN · 1 INFO",
+      );
     const repaired = syncDocsHtml(driftedCountHtml, {
       auditRuleCodes: AUDIT_RULE_CODES,
       auditRuleSeverities: AUDIT_RULE_SEVERITIES,

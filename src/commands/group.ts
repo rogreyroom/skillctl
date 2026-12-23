@@ -73,9 +73,7 @@ function parseValidatedMatchList(
     }
     if (
       kind === "files" &&
-      (item.startsWith("/") ||
-        item.startsWith("\\") ||
-        item.split(/[\\/]/).includes(".."))
+      (item.startsWith("/") || item.startsWith("\\") || item.split(/[\\/]/).includes(".."))
     ) {
       return {
         items: [],
@@ -86,14 +84,10 @@ function parseValidatedMatchList(
   return { items };
 }
 
-export async function runGroupListCommand(
-  options: { json?: boolean } = {},
-): Promise<void> {
+export async function runGroupListCommand(options: { json?: boolean } = {}): Promise<void> {
   const config = await loadConfig();
   const index = await loadLibraryIndex(config.libraryPath);
-  const groups = Object.entries(index.groups ?? {}).sort(([a], [b]) =>
-    a.localeCompare(b),
-  );
+  const groups = Object.entries(index.groups ?? {}).sort(([a], [b]) => a.localeCompare(b));
 
   if (options.json) {
     console.log(
@@ -105,7 +99,7 @@ export async function runGroupListCommand(
             skills,
             match:
               index.groupMatch && Object.hasOwn(index.groupMatch, name)
-                ? index.groupMatch[name] ?? null
+                ? (index.groupMatch[name] ?? null)
                 : null,
           })),
         },
@@ -118,11 +112,7 @@ export async function runGroupListCommand(
 
   console.log(sectionHeader(`Skill groups (${groups.length})`, "index.yaml"));
   if (groups.length === 0) {
-    console.log(
-      pc.dim(
-        "  (none — create one with `skillctl group add <name> <skills...>`)\n",
-      ),
-    );
+    console.log(pc.dim("  (none — create one with `skillctl group add <name> <skills...>`)\n"));
     return;
   }
 
@@ -171,17 +161,10 @@ export async function runGroupAddCommand(
   }
 
   const hasMatchMutation =
-    options.deps !== undefined ||
-    options.files !== undefined ||
-    Boolean(options.clearMatch);
+    options.deps !== undefined || options.files !== undefined || Boolean(options.clearMatch);
 
-  if (
-    options.clearMatch &&
-    (options.deps !== undefined || options.files !== undefined)
-  ) {
-    console.error(
-      pc.red("Cannot combine --clear-match with --deps or --files."),
-    );
+  if (options.clearMatch && (options.deps !== undefined || options.files !== undefined)) {
+    console.error(pc.red("Cannot combine --clear-match with --deps or --files."));
     process.exitCode = 1;
     return;
   }
@@ -262,18 +245,14 @@ export async function runGroupAddCommand(
   const missing = targets.filter((n) => !available.has(n));
   if (missing.length > 0) {
     console.error(
-      pc.red(
-        `Unknown skill(s) not in library: ${missing.map(sanitizeTerminalText).join(", ")}`,
-      ),
+      pc.red(`Unknown skill(s) not in library: ${missing.map(sanitizeTerminalText).join(", ")}`),
     );
     process.exitCode = 1;
     return;
   }
 
   index.groups = index.groups ?? {};
-  index.groups[groupName] = [
-    ...new Set([...(existingMembers ?? []), ...targets]),
-  ].sort();
+  index.groups[groupName] = [...new Set([...(existingMembers ?? []), ...targets])].sort();
 
   if (options.clearMatch) {
     if (index.groupMatch) {
@@ -352,9 +331,7 @@ export async function runGroupMatchCommand(
 
   const doClear = Boolean(options.clear || options.clearMatch);
   if (doClear && (options.deps !== undefined || options.files !== undefined)) {
-    console.error(
-      pc.red("Cannot combine --clear / --clear-match with --deps or --files."),
-    );
+    console.error(pc.red("Cannot combine --clear / --clear-match with --deps or --files."));
     process.exitCode = 1;
     return;
   }
@@ -384,17 +361,12 @@ export async function runGroupMatchCommand(
   const index = await loadLibraryIndex(config.libraryPath);
   const members = getGroupMembers(index.groups, groupName);
   if (!members) {
-    console.error(
-      pc.red(
-        `Group "@${sanitizeTerminalText(groupName)}" not found in index.yaml.`,
-      ),
-    );
+    console.error(pc.red(`Group "@${sanitizeTerminalText(groupName)}" not found in index.yaml.`));
     process.exitCode = 1;
     return;
   }
 
-  const isMutation =
-    doClear || parsedDeps !== undefined || parsedFiles !== undefined;
+  const isMutation = doClear || parsedDeps !== undefined || parsedFiles !== undefined;
 
   if (doClear) {
     if (index.groupMatch) {
@@ -431,7 +403,7 @@ export async function runGroupMatchCommand(
 
   const rule =
     index.groupMatch && Object.hasOwn(index.groupMatch, groupName)
-      ? index.groupMatch[groupName] ?? null
+      ? (index.groupMatch[groupName] ?? null)
       : null;
 
   if (options.json) {
@@ -451,9 +423,7 @@ export async function runGroupMatchCommand(
   }
 
   if (doClear) {
-    console.log(
-      `${icons.ok} ${pc.green(`Cleared auto-detection match rules for @${groupName}.`)}`,
-    );
+    console.log(`${icons.ok} ${pc.green(`Cleared auto-detection match rules for @${groupName}.`)}`);
     return;
   }
 
@@ -480,21 +450,14 @@ export async function runGroupMatchCommand(
   }
 }
 
-export async function runGroupRmCommand(
-  rawGroupName: string,
-  skillNames: string[],
-): Promise<void> {
+export async function runGroupRmCommand(rawGroupName: string, skillNames: string[]): Promise<void> {
   const groupName = rawGroupName.replace(/^@/, "");
   const config = await loadConfig();
   const index = await loadLibraryIndex(config.libraryPath);
   const members = getGroupMembers(index.groups, groupName);
 
   if (!members) {
-    console.error(
-      pc.red(
-        `Group "@${sanitizeTerminalText(groupName)}" not found in index.yaml.`,
-      ),
-    );
+    console.error(pc.red(`Group "@${sanitizeTerminalText(groupName)}" not found in index.yaml.`));
     process.exitCode = 1;
     return;
   }
@@ -516,9 +479,7 @@ export async function runGroupRmCommand(
   const nextMembers = members.filter((m) => !removeSet.has(m));
   if (nextMembers.length === members.length) {
     console.log(
-      pc.yellow(
-        `None of the specified skill(s) were in @${sanitizeTerminalText(groupName)}.`,
-      ),
+      pc.yellow(`None of the specified skill(s) were in @${sanitizeTerminalText(groupName)}.`),
     );
     return;
   }

@@ -18,11 +18,7 @@ import {
   type EvalAgentRunner,
   type SkillEvalReport,
 } from "../evals.js";
-import {
-  discoverProjectUnmanagedSkills,
-  inspectSkillDir,
-  listLibrarySkills,
-} from "../library.js";
+import { discoverProjectUnmanagedSkills, inspectSkillDir, listLibrarySkills } from "../library.js";
 import { pathExists } from "../linker.js";
 import {
   getPrivateLibraryPath,
@@ -32,13 +28,7 @@ import {
   resolveProjectDir,
   resolveSafeChildPath,
 } from "../paths.js";
-import {
-  badge,
-  icons,
-  isInteractiveTty,
-  sanitizeTerminalText,
-  sectionHeader,
-} from "../ui.js";
+import { badge, icons, isInteractiveTty, sanitizeTerminalText, sectionHeader } from "../ui.js";
 
 export type EvalOutputFormat = "text" | "json" | "junit" | "markdown";
 
@@ -48,7 +38,7 @@ export interface EvalCommandOptions {
   agent?: string;
   timeout?: number;
   concurrency?: number;
-  format?: EvalOutputFormat | string;
+  format?: EvalOutputFormat | (string & {});
   strict?: boolean;
   ci?: boolean;
   json?: boolean;
@@ -60,23 +50,16 @@ export async function runEvalInitCommand(
   options: { overwrite?: boolean; json?: boolean } = {},
 ): Promise<void> {
   const config = await loadConfig();
-  const skills = await listLibrarySkills(
-    config.libraryPath,
-    getPrivateLibraryPath(config),
-  );
+  const skills = await listLibrarySkills(config.libraryPath, getPrivateLibraryPath(config));
 
   let targetName = skillName?.trim();
   if (!targetName) {
     if (options.json || !isInteractiveTty()) {
-      console.error(
-        pc.red("Specify a skill name: `skillctl eval init <skill>`"),
-      );
+      console.error(pc.red("Specify a skill name: `skillctl eval init <skill>`"));
       process.exitCode = 1;
       return;
     }
-    const candidates = options.overwrite
-      ? skills
-      : skills.filter((s) => !s.hasEvals);
+    const candidates = options.overwrite ? skills : skills.filter((s) => !s.hasEvals);
     if (candidates.length === 0) {
       console.log(
         skills.length === 0
@@ -108,20 +91,14 @@ export async function runEvalInitCommand(
 
   const skill = skills.find((s) => s.name === targetName);
   if (!skill) {
-    console.error(
-      pc.red(`Skill "${sanitizeTerminalText(targetName)}" not found in library.`),
-    );
+    console.error(pc.red(`Skill "${sanitizeTerminalText(targetName)}" not found in library.`));
     process.exitCode = 1;
     return;
   }
 
   const existing = await findEvalsFile(skill.dirPath);
   if (existing && !options.overwrite) {
-    console.error(
-      pc.red(
-        `${existing} already exists (pass --overwrite to replace).`,
-      ),
-    );
+    console.error(pc.red(`${existing} already exists (pass --overwrite to replace).`));
     process.exitCode = 1;
     return;
   }
@@ -133,9 +110,7 @@ export async function runEvalInitCommand(
     console.log(JSON.stringify({ created: targetPath, skill: skill.name }, null, 2));
     return;
   }
-  console.log(
-    `${icons.ok} ${pc.green(`Created starter evals at ${targetPath}`)}`,
-  );
+  console.log(`${icons.ok} ${pc.green(`Created starter evals at ${targetPath}`)}`);
   console.log(
     pc.dim(
       `  Validate with \`skillctl eval ${sanitizeTerminalText(skill.name)}\` or run live with \`--agent claude|codex|gemini|opencode\`.`,
@@ -165,12 +140,7 @@ export async function runEvalCommand(
   let outputFormat: EvalOutputFormat = options.json ? "json" : "text";
   if (options.format !== undefined) {
     const normFmt = String(options.format).trim().toLowerCase();
-    if (
-      normFmt !== "text" &&
-      normFmt !== "json" &&
-      normFmt !== "junit" &&
-      normFmt !== "markdown"
-    ) {
+    if (normFmt !== "text" && normFmt !== "json" && normFmt !== "junit" && normFmt !== "markdown") {
       console.error(
         pc.red(
           `Invalid --format "${sanitizeTerminalText(String(options.format))}". Expected: text, json, junit, markdown.`,
@@ -180,9 +150,7 @@ export async function runEvalCommand(
       return;
     }
     if (options.json && normFmt !== "json") {
-      console.error(
-        pc.red(`Cannot combine --json with --format ${normFmt}.`),
-      );
+      console.error(pc.red(`Cannot combine --json with --format ${normFmt}.`));
       process.exitCode = 1;
       return;
     }
@@ -220,8 +188,7 @@ export async function runEvalCommand(
     process.exitCode = 1;
     return;
   }
-  const timeoutMs =
-    options.timeout !== undefined ? Math.round(options.timeout * 1000) : 60_000;
+  const timeoutMs = options.timeout !== undefined ? Math.round(options.timeout * 1000) : 60_000;
   const isStrict = Boolean(options.strict || options.ci);
 
   const config = await loadConfig();
@@ -288,9 +255,7 @@ export async function runEvalCommand(
         projectMap.set(u.name, u.info);
       }
     }
-    candidateSkills = [...projectMap.values()].sort((a, b) =>
-      a.name.localeCompare(b.name),
-    );
+    candidateSkills = [...projectMap.values()].sort((a, b) => a.name.localeCompare(b.name));
   }
 
   const missing: string[] = [];
@@ -308,18 +273,12 @@ export async function runEvalCommand(
   if (targets.length === 0 && missing.length === 0) {
     if (outputFormat === "json") {
       console.log(
-        JSON.stringify(
-          { passed: true, evaluated: 0, missing: [], results: [] },
-          null,
-          2,
-        ),
+        JSON.stringify({ passed: true, evaluated: 0, missing: [], results: [] }, null, 2),
       );
       return;
     }
     if (outputFormat === "junit") {
-      console.log(
-        formatEvalJunitXml({ results: [], missing: [], strict: isStrict }),
-      );
+      console.log(formatEvalJunitXml({ results: [], missing: [], strict: isStrict }));
       return;
     }
     if (outputFormat === "markdown") {
@@ -362,9 +321,7 @@ export async function runEvalCommand(
       continue;
     }
 
-    const triggerChecks = loaded.evals
-      ? evaluateTriggersHeuristic(skill, loaded.evals)
-      : [];
+    const triggerChecks = loaded.evals ? evaluateTriggersHeuristic(skill, loaded.evals) : [];
     const caseResults =
       loaded.evals && loaded.errors.length === 0 && agent
         ? await runLiveEvalCases(skill, loaded.evals, {
@@ -378,9 +335,7 @@ export async function runEvalCommand(
     const triggerFails = triggerChecks.filter((t) => !t.passed).length;
     const caseFails = caseResults.filter((c) => !c.passed).length;
     const passed =
-      loaded.errors.length === 0 &&
-      caseFails === 0 &&
-      (!isStrict || triggerFails === 0);
+      loaded.errors.length === 0 && caseFails === 0 && (!isStrict || triggerFails === 0);
 
     results.push({
       skill: skill.name,
@@ -392,13 +347,10 @@ export async function runEvalCommand(
     });
   }
 
-  const overallPassed =
-    missing.length === 0 && results.every((r) => r.passed);
+  const overallPassed = missing.length === 0 && results.every((r) => r.passed);
 
   if (outputFormat === "junit") {
-    console.log(
-      formatEvalJunitXml({ results, missing, strict: isStrict }),
-    );
+    console.log(formatEvalJunitXml({ results, missing, strict: isStrict }));
     if (!overallPassed) process.exitCode = 1;
     return;
   }
@@ -473,9 +425,7 @@ export async function runEvalCommand(
     }
     for (const c of r.caseResults) {
       const cIcon = c.passed ? icons.ok : icons.err;
-      console.log(
-        `    ${cIcon} case ${pc.bold(sanitizeTerminalText(c.name))}`,
-      );
+      console.log(`    ${cIcon} case ${pc.bold(sanitizeTerminalText(c.name))}`);
       for (const fail of c.failures) {
         console.log(`      ${pc.red("•")} ${sanitizeTerminalText(fail)}`);
       }

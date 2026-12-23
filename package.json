@@ -56,13 +56,16 @@
   "scripts": {
     "build": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && tsc",
     "dev": "tsx src/cli.ts",
+    "lint": "oxlint",
+    "format": "oxfmt",
+    "format:check": "oxfmt --check",
     "test": "vitest run",
     "sync-docs": "node scripts/sync-docs.mjs",
     "check-docs": "node scripts/sync-docs.mjs --check",
     "smoke-test": "node scripts/smoke-test.mjs",
     "typecheck": "tsc --noEmit",
     "release": "node scripts/release.mjs",
-    "prepublishOnly": "pnpm typecheck && pnpm build && pnpm test"
+    "prepublishOnly": "pnpm lint && pnpm format:check && pnpm typecheck && pnpm build && pnpm test"
   },
   "engines": {
     "node": ">=20"
@@ -76,6 +79,9 @@
   },
   "devDependencies": {
     "@types/node": "^26.6.11",
+    "oxfmt": "^0.84.0",
+    "oxlint": "^1.99.0",
+    "tsrs": "^7.1.0",
     "tsx": "^4.19.3",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2"

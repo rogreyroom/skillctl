@@ -13,11 +13,7 @@ import {
   trackProject,
 } from "../config.js";
 import { runSetupCommand } from "./setup.js";
-import {
-  detectProjectGroups,
-  detectProjectSkills,
-  scanProjectFacts,
-} from "../detect.js";
+import { detectProjectGroups, detectProjectSkills, scanProjectFacts } from "../detect.js";
 import { findGlobalDuplicates } from "../duplicates.js";
 import {
   discoverProjectUnmanagedSkills,
@@ -42,11 +38,7 @@ import {
   resolveWorkspaceProjectDir,
 } from "../paths.js";
 import { isInteractiveTty, sanitizeTerminalText } from "../ui.js";
-import type {
-  GitIgnoreTarget,
-  InstallMode,
-  ProjectManifest,
-} from "../types.js";
+import type { GitIgnoreTarget, InstallMode, ProjectManifest } from "../types.js";
 
 export interface InitOptions {
   copy?: boolean;
@@ -66,19 +58,10 @@ export async function runInitCommand(options: InitOptions): Promise<void> {
   let projectDir: string;
   if (options.workspace) {
     try {
-      const resolved = await resolveWorkspaceProjectDir(
-        options.dir,
-        options.workspace,
-      );
+      const resolved = await resolveWorkspaceProjectDir(options.dir, options.workspace);
       projectDir = resolved.workspaceDir;
     } catch (err) {
-      console.error(
-        pc.red(
-          sanitizeTerminalText(
-            err instanceof Error ? err.message : String(err),
-          ),
-        ),
-      );
+      console.error(pc.red(sanitizeTerminalText(err instanceof Error ? err.message : String(err))));
       process.exitCode = 1;
       return;
     }
@@ -113,8 +96,7 @@ export async function runInitCommand(options: InitOptions): Promise<void> {
   // Zero-friction first run: guide new users through setup automatically
   if (!options.yes && !(await configExists())) {
     const runSetup = await p.confirm({
-      message:
-        "skillctl isn't configured yet. Run first-time setup now?",
+      message: "skillctl isn't configured yet. Run first-time setup now?",
       initialValue: true,
     });
     if (p.isCancel(runSetup)) {
@@ -188,11 +170,7 @@ export async function runInitCommand(options: InitOptions): Promise<void> {
             );
             continue;
           }
-          await importSkillDirToLibrary(
-            item.sourcePath,
-            config.libraryPath,
-            item.name,
-          );
+          await importSkillDirToLibrary(item.sourcePath, config.libraryPath, item.name);
           savedOk.push(name);
         }
         if (savedOk.length > 0) {
@@ -201,8 +179,7 @@ export async function runInitCommand(options: InitOptions): Promise<void> {
           );
 
           const disposition = await p.select({
-            message:
-              "What should happen to those saved skill(s) in this project?",
+            message: "What should happen to those saved skill(s) in this project?",
             options: [
               {
                 value: "keep-repo",
@@ -280,14 +257,10 @@ export async function runInitCommand(options: InitOptions): Promise<void> {
     : options.link
       ? "link"
       : undefined;
-  const privateSkillSet = new Set(
-    librarySkills.filter((s) => s.isPrivate).map((s) => s.name),
-  );
+  const privateSkillSet = new Set(librarySkills.filter((s) => s.isPrivate).map((s) => s.name));
 
   if (options.yes) {
-    const selected = matches
-      .map((m) => m.skill)
-      .filter((name) => !globalSet.has(name));
+    const selected = matches.map((m) => m.skill).filter((name) => !globalSet.has(name));
 
     const sharedManifest: ProjectManifest = {
       ...(existing.shared ?? {}),
@@ -340,9 +313,7 @@ export async function runInitCommand(options: InitOptions): Promise<void> {
     }
     await trackProject(config, projectDir);
     const result = await syncProject(projectDir, config, undefined, {
-      ...(switchedToLinkNames.size > 0
-        ? { replaceRealDirSkills: switchedToLinkNames }
-        : {}),
+      ...(switchedToLinkNames.size > 0 ? { replaceRealDirSkills: switchedToLinkNames } : {}),
     });
     console.log(
       pc.green(
@@ -375,9 +346,7 @@ export async function runInitCommand(options: InitOptions): Promise<void> {
   }
 
   const nonGlobalSkills = librarySkills.filter((s) => !globalSet.has(s.name));
-  const preselected = new Set<string>(
-    existing.merged ? Object.keys(existing.merged.skills) : [],
-  );
+  const preselected = new Set<string>(existing.merged ? Object.keys(existing.merged.skills) : []);
   for (const m of matches) {
     if (!globalSet.has(m.skill)) {
       preselected.add(m.skill);
@@ -408,9 +377,7 @@ export async function runInitCommand(options: InitOptions): Promise<void> {
       if (skill.description) {
         const cleanDesc = sanitizeTerminalText(skill.description);
         if (cleanDesc) {
-          hintParts.push(
-            cleanDesc.length > 60 ? cleanDesc.slice(0, 57) + "..." : cleanDesc,
-          );
+          hintParts.push(cleanDesc.length > 60 ? cleanDesc.slice(0, 57) + "..." : cleanDesc);
         }
       }
       return {
@@ -432,9 +399,7 @@ export async function runInitCommand(options: InitOptions): Promise<void> {
 
   const dups = findGlobalDuplicates(selectedNames, index);
   if (dups.length > 0) {
-    p.log.warn(
-      `Already active globally (will skip duplicates): ${dups.join(", ")}`,
-    );
+    p.log.warn(`Already active globally (will skip duplicates): ${dups.join(", ")}`);
   }
   const filteredNames = selectedNames.filter((n) => !globalSet.has(n));
 
@@ -466,10 +431,7 @@ export async function runInitCommand(options: InitOptions): Promise<void> {
           },
         ],
         initialValue:
-          importedModes.size > 0 &&
-          [...importedModes.values()].includes("copy")
-            ? "mixed"
-            : "link",
+          importedModes.size > 0 && [...importedModes.values()].includes("copy") ? "mixed" : "link",
       });
       if (p.isCancel(strategy)) {
         p.cancel("Init cancelled.");
@@ -482,13 +444,10 @@ export async function runInitCommand(options: InitOptions): Promise<void> {
         for (const n of filteredNames) skillModes.set(n, "copy");
       } else {
         const preShared = filteredNames.filter(
-          (n) =>
-            importedModes.get(n) === "copy" ||
-            existing.shared?.skills[n]?.mode === "copy",
+          (n) => importedModes.get(n) === "copy" || existing.shared?.skills[n]?.mode === "copy",
         );
         const sharedChoice = await p.multiselect({
-          message:
-            "Select skills to COMMIT to the repo (unselected stay personal & git-excluded):",
+          message: "Select skills to COMMIT to the repo (unselected stay personal & git-excluded):",
           options: filteredNames.map((n) => ({
             value: n,
             label: n,
@@ -511,10 +470,7 @@ export async function runInitCommand(options: InitOptions): Promise<void> {
   // Safety guardrail: private skills can never be copied into a shared git repo
   const forcedLocalPrivate: string[] = [];
   for (const [skillName, mode] of skillModes) {
-    if (
-      mode === "copy" &&
-      (privateSkillSet.has(skillName) || index.skills[skillName]?.private)
-    ) {
+    if (mode === "copy" && (privateSkillSet.has(skillName) || index.skills[skillName]?.private)) {
       skillModes.set(skillName, "link");
       forcedLocalPrivate.push(skillName);
     }
@@ -547,8 +503,7 @@ export async function runInitCommand(options: InitOptions): Promise<void> {
         },
       ],
       initialValue:
-        existing.merged?.gitIgnore ??
-        (existing.merged?.gitExclude === false ? "none" : "exclude"),
+        existing.merged?.gitIgnore ?? (existing.merged?.gitExclude === false ? "none" : "exclude"),
     });
     if (p.isCancel(ignoreChoice)) {
       p.cancel("Init cancelled.");
@@ -624,9 +579,7 @@ export async function runInitCommand(options: InitOptions): Promise<void> {
   // Remove any previously managed skills that the user deselected
   const useClaudeFinal = Boolean(claudeAnswer);
   const projectTempDir = getProjectTempSkillsDir(projectDir);
-  for (const [prevName, prevEntry] of Object.entries(
-    existing.merged?.skills ?? {},
-  )) {
+  for (const [prevName, prevEntry] of Object.entries(existing.merged?.skills ?? {})) {
     if (!skillModes.has(prevName)) {
       await removeProjectSkillFiles(
         projectDir,
@@ -663,9 +616,7 @@ export async function runInitCommand(options: InitOptions): Promise<void> {
 
   await trackProject(config, projectDir);
   const result = await syncProject(projectDir, config, undefined, {
-    ...(convertedToLinkNames.size > 0
-      ? { replaceRealDirSkills: convertedToLinkNames }
-      : {}),
+    ...(convertedToLinkNames.size > 0 ? { replaceRealDirSkills: convertedToLinkNames } : {}),
   });
   const afterSync = await loadMergedProjectManifest(projectDir);
   if (!afterSync.merged) {
@@ -674,10 +625,8 @@ export async function runInitCommand(options: InitOptions): Promise<void> {
   }
 
   const parts: string[] = [];
-  if (result.linked.length > 0)
-    parts.push(`${result.linked.length} personal (linked)`);
-  if (result.copied.length > 0)
-    parts.push(`${result.copied.length} repo (copied)`);
+  if (result.linked.length > 0) parts.push(`${result.linked.length} personal (linked)`);
+  if (result.copied.length > 0) parts.push(`${result.copied.length} repo (copied)`);
   if (result.removed.length > 0) parts.push(`${result.removed.length} removed`);
 
   p.outro(

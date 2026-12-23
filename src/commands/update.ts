@@ -39,11 +39,7 @@ import {
   loadLibraryIndex,
   saveLibraryIndex,
 } from "../library.js";
-import {
-  copySkillDir,
-  ensurePrivateLibraryIgnored,
-  pathExists,
-} from "../linker.js";
+import { copySkillDir, ensurePrivateLibraryIgnored, pathExists } from "../linker.js";
 import {
   getGlobalAgentsSkillsDir,
   getGlobalClaudeSkillsDir,
@@ -56,13 +52,7 @@ import {
   redactUrlCredentials,
   resolveSafeChildPath,
 } from "../paths.js";
-import {
-  badge,
-  icons,
-  isInteractiveTty,
-  sanitizeTerminalText,
-  sectionHeader,
-} from "../ui.js";
+import { badge, icons, isInteractiveTty, sanitizeTerminalText, sectionHeader } from "../ui.js";
 import {
   collectOutdatedDetails,
   type LsRemoteRunner,
@@ -76,9 +66,7 @@ const MAX_DIFF_FILES = 500;
 const MAX_DIFF_FILE_BYTES = 5 * 1024 * 1024;
 const MAX_DIFF_TOTAL_BYTES = 25 * 1024 * 1024;
 
-async function collectRelativeFiles(
-  rootDir: string,
-): Promise<Map<string, string>> {
+async function collectRelativeFiles(rootDir: string): Promise<Map<string, string>> {
   const out = new Map<string, string>();
   let totalBytes = 0;
 
@@ -191,12 +179,7 @@ async function diffSkillDirs(
   };
 }
 
-export type InteractiveUpdateAction =
-  | "update"
-  | "pin"
-  | "skip"
-  | "diff"
-  | "cancel";
+export type InteractiveUpdateAction = "update" | "pin" | "skip" | "diff" | "cancel";
 
 export type InteractiveUpdatePromptFn = (ctx: {
   detail: OutdatedSkillDetail;
@@ -275,9 +258,7 @@ export async function previewUpstreamSkillDiff(opts: {
             "Private npm installer requires --token or SKILLCTL_INSTALL_TOKEN to preview diff.",
           );
         }
-        tempDir = await fs.mkdtemp(
-          path.join(os.tmpdir(), "skillctl-diff-preview-"),
-        );
+        tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "skillctl-diff-preview-"));
         const workDir = path.join(tempDir, "workspace");
         await fs.mkdir(workDir, { recursive: true });
         const runner = opts.npmInstallerRunner ?? defaultRunNpmSkillInstaller;
@@ -294,9 +275,7 @@ export async function previewUpstreamSkillDiff(opts: {
         if (!parsed) {
           return emptyFail("Unrecognized upstream source format.");
         }
-        tempDir = await fs.mkdtemp(
-          path.join(os.tmpdir(), "skillctl-diff-preview-"),
-        );
+        tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "skillctl-diff-preview-"));
         const cloneArgs = [...SAFE_GIT_CLONE_PREFIX, "clone", "--depth", "1"];
         if (parsed.branch) {
           cloneArgs.push("--branch", parsed.branch);
@@ -306,23 +285,15 @@ export async function previewUpstreamSkillDiff(opts: {
           timeout: 30_000,
           env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
         });
-        searchRoot = parsed.subpath
-          ? path.resolve(tempDir, parsed.subpath)
-          : tempDir;
-        if (
-          !pathsEqual(searchRoot, tempDir) &&
-          !isPathInside(searchRoot, tempDir)
-        ) {
+        searchRoot = parsed.subpath ? path.resolve(tempDir, parsed.subpath) : tempDir;
+        if (!pathsEqual(searchRoot, tempDir) && !isPathInside(searchRoot, tempDir)) {
           return emptyFail("Unsafe subpath in upstream source.");
         }
         const [realTemp, realSearch] = await Promise.all([
           fs.realpath(tempDir),
           fs.realpath(searchRoot),
         ]);
-        if (
-          !pathsEqual(realSearch, realTemp) &&
-          !isPathInside(realSearch, realTemp)
-        ) {
+        if (!pathsEqual(realSearch, realTemp) && !isPathInside(realSearch, realTemp)) {
           return emptyFail("Unsafe symlink subpath resolves outside repository.");
         }
       }
@@ -385,8 +356,8 @@ export async function previewUpstreamSkillDiff(opts: {
     };
   } catch (err) {
     return emptyFail(
-      redactUrlCredentials(err instanceof Error ? err.message : String(err))
-        .split("\n")[0] ?? "Failed to preview upstream diff.",
+      redactUrlCredentials(err instanceof Error ? err.message : String(err)).split("\n")[0] ??
+        "Failed to preview upstream diff.",
     );
   } finally {
     if (tempDir) {
@@ -400,9 +371,7 @@ async function defaultInteractiveUpdatePrompt(ctx: {
   canPin: boolean;
   hasDiffPreview: boolean;
 }): Promise<InteractiveUpdateAction> {
-  const shortLocal = ctx.detail.localCommit
-    ? ctx.detail.localCommit.slice(0, 7)
-    : "none";
+  const shortLocal = ctx.detail.localCommit ? ctx.detail.localCommit.slice(0, 7) : "none";
   const options: Array<{
     value: InteractiveUpdateAction;
     label: string;
@@ -460,9 +429,7 @@ export async function runUpdateCommand(
 
   if (options.interactive) {
     if (options.json) {
-      console.error(
-        pc.red("Cannot combine --interactive (-i) with --json on `skillctl update`."),
-      );
+      console.error(pc.red("Cannot combine --interactive (-i) with --json on `skillctl update`."));
       process.exitCode = 1;
       return;
     }
@@ -504,9 +471,7 @@ export async function runUpdateCommand(
   const resolveGroupMembers = (rawGroup: string): string[] | null => {
     const groupName = rawGroup.trim().replace(/^@/, "");
     const members =
-      index.groups && Object.hasOwn(index.groups, groupName)
-        ? index.groups[groupName]
-        : undefined;
+      index.groups && Object.hasOwn(index.groups, groupName) ? index.groups[groupName] : undefined;
     if (!Array.isArray(members)) {
       failMissingGroup(groupName);
       return null;
@@ -533,14 +498,11 @@ export async function runUpdateCommand(
     }
   }
   requestedNames = [...new Set(expandedNames)];
-  const hasExplicitSelection =
-    skillNames.length > 0 || options.group !== undefined;
+  const hasExplicitSelection = skillNames.length > 0 || options.group !== undefined;
 
   if (options.interactive) {
     console.log(
-      pc.dim(
-        `Checking upstream commits via git ls-remote${dryRun ? " (dry-run)" : ""}...`,
-      ),
+      pc.dim(`Checking upstream commits via git ls-remote${dryRun ? " (dry-run)" : ""}...`),
     );
     const { details: outdatedDetails } = await collectOutdatedDetails({
       ...(hasExplicitSelection ? { skillNames: requestedNames } : {}),
@@ -567,17 +529,14 @@ export async function runUpdateCommand(
 
     const pinnedIgnored = outdatedDetails.filter(
       (d) =>
-        Boolean(d.pinned) &&
-        (!options.force || (d.status === "pinned" && !d.hasNewerUpstream)),
+        Boolean(d.pinned) && (!options.force || (d.status === "pinned" && !d.hasNewerUpstream)),
     );
     const remoteErrors = outdatedDetails.filter((d) => d.status === "error");
 
-    if (remoteErrors.length > 0) {
-      for (const errItem of remoteErrors) {
-        console.error(
-          `  ${badge("ERROR", "red")} ${pc.bold(sanitizeTerminalText(errItem.name))} ${pc.dim(sanitizeTerminalText(errItem.note ?? "failed to query remote"))}`,
-        );
-      }
+    for (const errItem of remoteErrors) {
+      console.error(
+        `  ${badge("ERROR", "red")} ${pc.bold(sanitizeTerminalText(errItem.name))} ${pc.dim(sanitizeTerminalText(errItem.note ?? "failed to query remote"))}`,
+      );
     }
 
     if (changeable.length === 0) {
@@ -617,10 +576,7 @@ export async function runUpdateCommand(
     }
 
     console.log(
-      sectionHeader(
-        "Interactive Upstream Updater",
-        `${changeable.length} changeable skill(s)`,
-      ),
+      sectionHeader("Interactive Upstream Updater", `${changeable.length} changeable skill(s)`),
     );
     if (pinnedIgnored.length > 0) {
       console.log(
@@ -648,14 +604,10 @@ export async function runUpdateCommand(
             : badge("CHECK", "dim");
 
       console.log("");
-      console.log(
-        `  ${statusBadge} ${safeName} ${pc.dim(`${shortLocal} → ${shortRemote}`)}`,
-      );
+      console.log(`  ${statusBadge} ${safeName} ${pc.dim(`${shortLocal} → ${shortRemote}`)}`);
       console.log(`    ${pc.dim("Source:")} ${sanitizeTerminalText(item.source)}`);
       if (item.compareUrl) {
-        console.log(
-          `    ${pc.dim("Compare:")} ${pc.cyan(sanitizeTerminalText(item.compareUrl))}`,
-        );
+        console.log(`    ${pc.dim("Compare:")} ${pc.cyan(sanitizeTerminalText(item.compareUrl))}`);
       }
       if (item.note) {
         console.log(`    ${pc.dim(sanitizeTerminalText(item.note))}`);
@@ -723,25 +675,19 @@ export async function runUpdateCommand(
               console.log(`      ${pc.green("+")} ${sanitizeTerminalText(f)}`);
             }
             if (preview.added.length > 8) {
-              console.log(
-                `      ${pc.dim(`...and ${preview.added.length - 8} more added`)}`,
-              );
+              console.log(`      ${pc.dim(`...and ${preview.added.length - 8} more added`)}`);
             }
             for (const f of preview.modified.slice(0, 8)) {
               console.log(`      ${pc.yellow("~")} ${sanitizeTerminalText(f)}`);
             }
             if (preview.modified.length > 8) {
-              console.log(
-                `      ${pc.dim(`...and ${preview.modified.length - 8} more modified`)}`,
-              );
+              console.log(`      ${pc.dim(`...and ${preview.modified.length - 8} more modified`)}`);
             }
             for (const f of preview.removed.slice(0, 8)) {
               console.log(`      ${pc.red("-")} ${sanitizeTerminalText(f)}`);
             }
             if (preview.removed.length > 8) {
-              console.log(
-                `      ${pc.dim(`...and ${preview.removed.length - 8} more removed`)}`,
-              );
+              console.log(`      ${pc.dim(`...and ${preview.removed.length - 8} more removed`)}`);
             }
             if (preview.criticalCount > 0 || preview.warnCount > 0) {
               console.log(
@@ -795,11 +741,7 @@ export async function runUpdateCommand(
         group: undefined,
       });
     } else if (toPin.length === 0) {
-      console.log(
-        pc.dim(
-          `\nSkipped ${skipped.length} skill(s). No changes applied.`,
-        ),
-      );
+      console.log(pc.dim(`\nSkipped ${skipped.length} skill(s). No changes applied.`));
     }
     if (remoteErrors.length > 0) {
       process.exitCode = 1;
@@ -957,16 +899,13 @@ export async function runUpdateCommand(
             }
             continue;
           }
-          tempDir = await fs.mkdtemp(
-            path.join(os.tmpdir(), "skillctl-npm-update-"),
-          );
+          tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "skillctl-npm-update-"));
           const workDir = path.join(tempDir, "workspace");
           await fs.mkdir(workDir, { recursive: true });
           if (!options.json) {
             console.log(pc.dim(`Checking npm installer ${npmPkgSpec}...`));
           }
-          const runner =
-            options.npmInstallerRunner ?? defaultRunNpmSkillInstaller;
+          const runner = options.npmInstallerRunner ?? defaultRunNpmSkillInstaller;
           await runner({
             pkgSpec: npmPkgSpec,
             token: effectiveToken,
@@ -981,21 +920,15 @@ export async function runUpdateCommand(
           if (!parsed) {
             if (!options.json) {
               console.error(
-                pc.red(
-                  `Invalid source "${sanitizeTerminalText(safeSource)}", skipping.`,
-                ),
+                pc.red(`Invalid source "${sanitizeTerminalText(safeSource)}", skipping.`),
               );
             }
             continue;
           }
-          tempDir = await fs.mkdtemp(
-            path.join(os.tmpdir(), "skillctl-update-"),
-          );
+          tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "skillctl-update-"));
           if (!options.json) {
             console.log(
-              pc.dim(
-                `Checking ${sanitizeTerminalText(redactUrlCredentials(parsed.repoUrl))}...`,
-              ),
+              pc.dim(`Checking ${sanitizeTerminalText(redactUrlCredentials(parsed.repoUrl))}...`),
             );
           }
           const cloneArgs = [...SAFE_GIT_CLONE_PREFIX, "clone", "--depth", "1"];
@@ -1036,13 +969,8 @@ export async function runUpdateCommand(
             continue;
           }
           repoRootForGit = tempDir;
-          searchRoot = parsed.subpath
-            ? path.resolve(tempDir, parsed.subpath)
-            : tempDir;
-          if (
-            !pathsEqual(searchRoot, tempDir) &&
-            !isPathInside(searchRoot, tempDir)
-          ) {
+          searchRoot = parsed.subpath ? path.resolve(tempDir, parsed.subpath) : tempDir;
+          if (!pathsEqual(searchRoot, tempDir) && !isPathInside(searchRoot, tempDir)) {
             if (!options.json) {
               console.error(
                 pc.red(
@@ -1057,10 +985,7 @@ export async function runUpdateCommand(
               fs.realpath(tempDir),
               fs.realpath(searchRoot),
             ]);
-            if (
-              !pathsEqual(realSearch, realTemp) &&
-              !isPathInside(realSearch, realTemp)
-            ) {
+            if (!pathsEqual(realSearch, realTemp) && !isPathInside(realSearch, realTemp)) {
               if (!options.json) {
                 console.error(
                   pc.red(
@@ -1076,9 +1001,7 @@ export async function runUpdateCommand(
         }
       }
 
-      const upstreamSha = npmPkgSpec
-        ? undefined
-        : await getGitHeadSha(repoRootForGit);
+      const upstreamSha = npmPkgSpec ? undefined : await getGitHeadSha(repoRootForGit);
       const skillDirs = npmPkgSpec
         ? await findInstalledSkillsInSandbox(searchRoot)
         : await findSkillDirsRecursive(searchRoot, {
@@ -1227,11 +1150,7 @@ export async function runUpdateCommand(
   let savedUpdateIgnoreCount = 0;
   if (!dryRun && overriddenUpdateCodes.size > 0) {
     let shouldSaveIgnore = Boolean(options.saveIgnore);
-    if (
-      !shouldSaveIgnore &&
-      !options.json &&
-      isInteractiveTty()
-    ) {
+    if (!shouldSaveIgnore && !options.json && isInteractiveTty()) {
       const previewList = [...overriddenUpdateCodes.entries()]
         .map(([s, codes]) => `${sanitizeTerminalText(s)} (${codes.join(", ")})`)
         .join("; ");
@@ -1248,10 +1167,7 @@ export async function runUpdateCommand(
         index.skills[skillName] = {
           ...(index.skills[skillName] ?? {}),
           auditIgnore: [
-            ...new Set([
-              ...(index.skills[skillName]?.auditIgnore ?? []),
-              ...codes,
-            ]),
+            ...new Set([...(index.skills[skillName]?.auditIgnore ?? []), ...codes]),
           ].sort(),
         };
         savedUpdateIgnoreCount += codes.length;
@@ -1358,20 +1274,14 @@ export async function runUpdateCommand(
         );
       }
       console.log(
-        pc.dim(
-          "Tip: run `skillctl sync --all` if any projects use --copy mode for these skills.",
-        ),
+        pc.dim("Tip: run `skillctl sync --all` if any projects use --copy mode for these skills."),
       );
     }
   } else if (unchanged.length > 0) {
-    console.log(
-      pc.green(`All ${unchanged.length} tracked skill(s) are already up to date.`),
-    );
+    console.log(pc.green(`All ${unchanged.length} tracked skill(s) are already up to date.`));
   } else if (pinnedSkipped.length > 0 && blocked.length === 0) {
     console.log(
-      pc.dim(
-        `Skipped ${pinnedSkipped.length} pinned skill(s). Pass --force to override pins.`,
-      ),
+      pc.dim(`Skipped ${pinnedSkipped.length} pinned skill(s). Pass --force to override pins.`),
     );
   } else {
     console.log(pc.yellow("No skills were updated."));
@@ -1383,9 +1293,7 @@ export async function runPinCommand(
   options: { ref?: string; list?: boolean; json?: boolean } = {},
 ): Promise<void> {
   if (options.list && skillNames.length > 0) {
-    console.error(
-      pc.red("Cannot combine --list with skill names on `skillctl pin`."),
-    );
+    console.error(pc.red("Cannot combine --list with skill names on `skillctl pin`."));
     process.exitCode = 1;
     return;
   }
@@ -1419,9 +1327,7 @@ export async function runPinCommand(
         config.libraryPath,
         getPrivateLibraryPath(config),
       );
-      const unpinned = librarySkills.filter(
-        (s) => !index.skills[s.name]?.pinned,
-      );
+      const unpinned = librarySkills.filter((s) => !index.skills[s.name]?.pinned);
       if (unpinned.length > 0) {
         const chosen = await p.multiselect({
           message: `Select skill(s) to pin${pinnedEntries.length > 0 ? ` (${pinnedEntries.length} already pinned; pass --list to view)` : ""}:`,
@@ -1469,11 +1375,7 @@ export async function runPinCommand(
 
       console.log(sectionHeader("Pinned skills", `${pinnedEntries.length} skill(s)`));
       for (const item of pinnedEntries) {
-        const refLabel = item.ref
-          ? item.ref
-          : item.commit
-            ? item.commit.slice(0, 7)
-            : "current";
+        const refLabel = item.ref ? item.ref : item.commit ? item.commit.slice(0, 7) : "current";
         console.log(
           `  ${badge("pinned", "cyan")} ${pc.bold(sanitizeTerminalText(item.name))} ${pc.dim(`@ ${sanitizeTerminalText(refLabel)}`)}${item.source ? ` ${pc.dim(`(${sanitizeTerminalText(item.source)})`)}` : ""}`,
         );
@@ -1610,13 +1512,13 @@ export async function runUnpinCommand(
 
   if (unpinned.length > 0) {
     console.log(
-      pc.green(`Unpinned ${unpinned.length} skill(s): ${unpinned.map(sanitizeTerminalText).join(", ")}`),
+      pc.green(
+        `Unpinned ${unpinned.length} skill(s): ${unpinned.map(sanitizeTerminalText).join(", ")}`,
+      ),
     );
   }
   if (notPinned.length > 0) {
-    console.log(
-      pc.dim(`Not pinned: ${notPinned.map(sanitizeTerminalText).join(", ")}`),
-    );
+    console.log(pc.dim(`Not pinned: ${notPinned.map(sanitizeTerminalText).join(", ")}`));
   }
 }
 
@@ -1730,9 +1632,7 @@ export async function runMigrateCommand(options: {
         }
       }
     }
-    console.error(
-      pc.dim("  Review the source folder, or pass --allow-unsafe to override."),
-    );
+    console.error(pc.dim("  Review the source folder, or pass --allow-unsafe to override."));
     process.exitCode = 1;
   }
 }

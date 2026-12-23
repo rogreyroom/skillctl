@@ -40,9 +40,7 @@ function bumpVersion(current, bump) {
   if (bump === "major") return `${major + 1}.0.0`;
   if (bump === "minor") return `${major}.${minor + 1}.0`;
   if (bump === "patch") return `${major}.${minor}.${patch + 1}`;
-  throw new Error(
-    `Invalid bump "${bump}". Use: patch | minor | major | X.Y.Z`,
-  );
+  throw new Error(`Invalid bump "${bump}". Use: patch | minor | major | X.Y.Z`);
 }
 
 function main() {
@@ -52,9 +50,7 @@ function main() {
   const bumpArg = args.find((a) => !a.startsWith("-"));
 
   if (!bumpArg) {
-    console.error(
-      "Usage: pnpm release <patch|minor|major|X.Y.Z> [--dry-run] [--local-npm]",
-    );
+    console.error("Usage: pnpm release <patch|minor|major|X.Y.Z> [--dry-run] [--local-npm]");
     process.exit(1);
   }
 
@@ -86,9 +82,7 @@ function main() {
   if (fs.existsSync(changelogPath)) {
     const changelog = fs.readFileSync(changelogPath, "utf8");
     const escapedNext = nextVersion.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const hasSection = new RegExp(`(?:^|\\n)## \\[${escapedNext}\\]`).test(
-      changelog,
-    );
+    const hasSection = new RegExp(`(?:^|\\n)## \\[${escapedNext}\\]`).test(changelog);
     if (!hasSection) {
       console.error(
         `Error: CHANGELOG.md is missing a "## [${nextVersion}]" section. Add release notes before tagging.`,
@@ -103,7 +97,9 @@ function main() {
       const user = run("npm", ["whoami"], { capture: true }).trim();
       console.log(`✓ npm authenticated as ${user}`);
     } catch {
-      console.error("Error: not logged into npm. Run `npm login` first (or omit --local-npm to publish via GitHub Actions).");
+      console.error(
+        "Error: not logged into npm. Run `npm login` first (or omit --local-npm to publish via GitHub Actions).",
+      );
       process.exit(1);
     }
   }
@@ -136,9 +132,7 @@ function main() {
     const versionBadgeRe = new RegExp(`\\bv${escapedCur}\\b`, "g");
     const matches = docsSrc.match(versionBadgeRe) ?? [];
     if (matches.length === 0) {
-      console.warn(
-        `Warning: did not find "v${currentVersion}" in docs/index.html to update.`,
-      );
+      console.warn(`Warning: did not find "v${currentVersion}" in docs/index.html to update.`);
     } else {
       const updatedDocs = docsSrc.replace(versionBadgeRe, `v${nextVersion}`);
       fs.writeFileSync(docsPath, updatedDocs, "utf8");
@@ -169,9 +163,7 @@ function main() {
     console.log(
       `  GitHub Actions will now publish with npm provenance and create the GitHub Release:`,
     );
-    console.log(
-      `  https://github.com/rogreyroom/skillctl/actions/workflows/release.yml\n`,
-    );
+    console.log(`  https://github.com/rogreyroom/skillctl/actions/workflows/release.yml\n`);
   }
 }
 

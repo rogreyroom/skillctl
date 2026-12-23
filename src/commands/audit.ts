@@ -10,11 +10,7 @@ import {
   type AuditSeverity,
   type SkillAuditResult,
 } from "../audit.js";
-import {
-  loadConfig,
-  loadMergedProjectManifest,
-  normalizeProjectTargetPath,
-} from "../config.js";
+import { loadConfig, loadMergedProjectManifest, normalizeProjectTargetPath } from "../config.js";
 import {
   computeDirHash,
   discoverGlobalUnmanagedSkills,
@@ -53,7 +49,7 @@ export interface AuditCommandOptions {
   ci?: boolean;
   dir?: string;
   json?: boolean;
-  format?: AuditOutputFormat | string;
+  format?: AuditOutputFormat | (string & {});
   verbose?: boolean;
   allowlist?: boolean;
   ignore?: boolean | string;
@@ -94,9 +90,7 @@ export async function runAuditCommand(
   options: AuditCommandOptions = {},
 ): Promise<void> {
   if (options.ignore !== undefined && options.unignore !== undefined) {
-    console.error(
-      pc.red("Cannot combine --ignore and --unignore in the same command."),
-    );
+    console.error(pc.red("Cannot combine --ignore and --unignore in the same command."));
     process.exitCode = 1;
     return;
   }
@@ -119,9 +113,7 @@ export async function runAuditCommand(
       return;
     }
     if (options.json && normalized !== "json") {
-      console.error(
-        pc.red(`Cannot combine --json with --format ${normalized}.`),
-      );
+      console.error(pc.red(`Cannot combine --json with --format ${normalized}.`));
       process.exitCode = 1;
       return;
     }
@@ -132,9 +124,7 @@ export async function runAuditCommand(
     (outputFormat === "sarif" || outputFormat === "github") &&
     (options.ignore !== undefined || options.unignore !== undefined)
   ) {
-    console.error(
-      pc.red(`Cannot combine --format ${outputFormat} with --ignore or --unignore.`),
-    );
+    console.error(pc.red(`Cannot combine --format ${outputFormat} with --ignore or --unignore.`));
     process.exitCode = 1;
     return;
   }
@@ -170,8 +160,7 @@ export async function runAuditCommand(
     typeof unignoreOpt === "string" &&
     !unignoreOpt.includes(",") &&
     !isValidAuditRuleCode(unignoreOpt) &&
-    (skillByName.has(unignoreOpt) ||
-      Boolean(index.skills[unignoreOpt]?.auditIgnore?.length))
+    (skillByName.has(unignoreOpt) || Boolean(index.skills[unignoreOpt]?.auditIgnore?.length))
   ) {
     effectiveSkillNames = [unignoreOpt, ...effectiveSkillNames];
     unignoreOpt = true;
@@ -197,9 +186,7 @@ export async function runAuditCommand(
           `Invalid audit rule code(s): ${invalid.join(", ") || "(empty)"}. Wildcards are not allowed.`,
         ),
       );
-      console.error(
-        pc.dim(`Valid rule codes: ${AUDIT_RULE_CODES.join(", ")}`),
-      );
+      console.error(pc.dim(`Valid rule codes: ${AUDIT_RULE_CODES.join(", ")}`));
       process.exitCode = 1;
       return;
     }
@@ -224,16 +211,12 @@ export async function runAuditCommand(
 
     const unknownSkills = effectiveSkillNames.filter((n) => !skillByName.has(n));
     if (unknownSkills.length > 0) {
-      console.error(
-        pc.red(`Skill(s) not found in library: ${unknownSkills.join(", ")}`),
-      );
+      console.error(pc.red(`Skill(s) not found in library: ${unknownSkills.join(", ")}`));
       process.exitCode = 1;
       return;
     }
 
-    const readOnlySkills = effectiveSkillNames.filter(
-      (n) => skillByName.get(n)?.isReadOnly,
-    );
+    const readOnlySkills = effectiveSkillNames.filter((n) => skillByName.get(n)?.isReadOnly);
     if (readOnlySkills.length > 0) {
       console.error(
         pc.red(
@@ -275,9 +258,7 @@ export async function runAuditCommand(
     if (typeof unignoreOpt === "string") {
       const { valid, invalid } = parseExplicitRuleCodes(unignoreOpt);
       if (invalid.length > 0 || valid.length === 0) {
-        console.error(
-          pc.red(`Invalid audit rule code(s): ${invalid.join(", ") || "(empty)"}.`),
-        );
+        console.error(pc.red(`Invalid audit rule code(s): ${invalid.join(", ") || "(empty)"}.`));
         process.exitCode = 1;
         return;
       }
@@ -320,7 +301,9 @@ export async function runAuditCommand(
           );
         } else {
           console.log(
-            pc.dim(`No matching auditIgnore rules found for "${sanitizeTerminalText(item.skill)}".`),
+            pc.dim(
+              `No matching auditIgnore rules found for "${sanitizeTerminalText(item.skill)}".`,
+            ),
           );
         }
       }
@@ -328,8 +311,7 @@ export async function runAuditCommand(
     }
 
     // Interactive `--unignore`
-    const filterSet =
-      effectiveSkillNames.length > 0 ? new Set(effectiveSkillNames) : null;
+    const filterSet = effectiveSkillNames.length > 0 ? new Set(effectiveSkillNames) : null;
     const configuredPairs: Array<{ skill: string; code: string }> = [];
     for (const [skillName, entry] of Object.entries(index.skills).sort(([a], [b]) =>
       a.localeCompare(b),
@@ -395,9 +377,7 @@ export async function runAuditCommand(
 
   // Reject conflicting scope flags (`--project` + `--all`, or explicit skill names with `--project`/`--all`)
   if (options.project && options.all) {
-    console.error(
-      pc.red("Cannot combine --project with --all on `skillctl audit`."),
-    );
+    console.error(pc.red("Cannot combine --project with --all on `skillctl audit`."));
     process.exitCode = 1;
     return;
   }
@@ -639,10 +619,7 @@ export async function runAuditCommand(
       raw.warnCount++;
     }
     const applied =
-      useAllowlist &&
-      allowIgnore &&
-      !target.isReadOnly &&
-      Object.hasOwn(index.skills, target.name)
+      useAllowlist && allowIgnore && !target.isReadOnly && Object.hasOwn(index.skills, target.name)
         ? applyAuditIgnore(raw, index.skills[target.name]?.auditIgnore)
         : raw;
     results.push(applied);
@@ -653,10 +630,7 @@ export async function runAuditCommand(
   const totalInfo = results.reduce((sum, r) => sum + r.infoCount, 0);
   const totalIgnored = results.reduce((sum, r) => sum + r.ignoredCount, 0);
   const totalFiles = results.reduce((sum, r) => sum + r.filesScanned, 0);
-  const failed =
-    missing.length > 0 ||
-    totalCritical > 0 ||
-    (isStrict && totalWarn > 0);
+  const failed = missing.length > 0 || totalCritical > 0 || (isStrict && totalWarn > 0);
 
   if (outputFormat === "github") {
     let baseDir = config.libraryPath;
@@ -680,27 +654,19 @@ export async function runAuditCommand(
       );
     }
 
-    const canonicalBase = await resolvePathThroughExistingAncestor(
-      path.resolve(baseDir),
-    );
+    const canonicalBase = await resolvePathThroughExistingAncestor(path.resolve(baseDir));
     const showVerbose = Boolean(options.verbose);
     for (const res of results) {
       for (const f of res.findings) {
         if (f.severity === "info" && !showVerbose) continue;
-        const absFile = await resolvePathThroughExistingAncestor(
-          path.resolve(res.dirPath, f.file),
-        );
+        const absFile = await resolvePathThroughExistingAncestor(path.resolve(res.dirPath, f.file));
         const relFile = isPathInside(absFile, canonicalBase)
           ? path.relative(canonicalBase, absFile).replace(/\\/g, "/")
           : undefined;
         console.log(
           formatGitHubAnnotation({
             level:
-              f.severity === "critical"
-                ? "error"
-                : f.severity === "warn"
-                  ? "warning"
-                  : "notice",
+              f.severity === "critical" ? "error" : f.severity === "warn" ? "warning" : "notice",
             title: `skillctl audit [${f.code}]`,
             file: relFile,
             line: f.line,
@@ -717,9 +683,7 @@ export async function runAuditCommand(
   if (outputFormat === "sarif") {
     if (missing.length > 0) {
       console.error(
-        pc.red(
-          `Skill(s) not found in library: ${missing.map(sanitizeTerminalText).join(", ")}`,
-        ),
+        pc.red(`Skill(s) not found in library: ${missing.map(sanitizeTerminalText).join(", ")}`),
       );
     }
     let baseDir = config.libraryPath;
@@ -774,34 +738,24 @@ export async function runAuditCommand(
         : scope === "selected"
           ? `${targets.length} selected`
           : `${targets.length} library skill(s)`;
-  console.log(
-    sectionHeader("skillctl audit", `${scopeLabel} · ${totalFiles} file(s)`),
-  );
+  console.log(sectionHeader("skillctl audit", `${scopeLabel} · ${totalFiles} file(s)`));
 
-  if (tamperedSkills.length > 0) {
-    for (const t of tamperedSkills) {
-      console.log(
-        `  ${badge("TAMPERED?", "yellow")} ${pc.bold(sanitizeTerminalText(t.skill))} ${pc.yellow(`on-disk hash (${t.actualHash}) differs from recorded install hash (${t.expectedHash})`)}`,
-      );
-    }
+  for (const t of tamperedSkills) {
+    console.log(
+      `  ${badge("TAMPERED?", "yellow")} ${pc.bold(sanitizeTerminalText(t.skill))} ${pc.yellow(`on-disk hash (${t.actualHash}) differs from recorded install hash (${t.expectedHash})`)}`,
+    );
   }
 
   if (missing.length > 0) {
-    console.log(
-      `  ${icons.err} ${pc.red(`Skill(s) not found in library: ${missing.join(", ")}`)}`,
-    );
+    console.log(`  ${icons.err} ${pc.red(`Skill(s) not found in library: ${missing.join(", ")}`)}`);
   }
 
   const showVerbose = Boolean(options.verbose);
   const visibleForSkill = (r: SkillAuditResult) =>
-    showVerbose
-      ? r.findings
-      : r.findings.filter((f) => f.severity !== "info");
+    showVerbose ? r.findings : r.findings.filter((f) => f.severity !== "info");
 
   const flagged = results.filter(
-    (r) =>
-      visibleForSkill(r).length > 0 ||
-      (showVerbose && r.ignoredFindings.length > 0),
+    (r) => visibleForSkill(r).length > 0 || (showVerbose && r.ignoredFindings.length > 0),
   );
 
   if (flagged.length === 0 && missing.length === 0) {
@@ -841,18 +795,14 @@ export async function runAuditCommand(
 
   console.log("");
   const summaryParts = [
-    totalCritical > 0
-      ? pc.red(`${totalCritical} critical`)
-      : pc.dim("0 critical"),
+    totalCritical > 0 ? pc.red(`${totalCritical} critical`) : pc.dim("0 critical"),
     totalWarn > 0 ? pc.yellow(`${totalWarn} warning(s)`) : pc.dim("0 warnings"),
     totalInfo > 0
       ? `${pc.cyan(`${totalInfo} info`)}${showVerbose ? "" : pc.dim(" (use --verbose to inspect)")}`
       : pc.dim("0 info"),
   ];
   if (totalIgnored > 0) {
-    summaryParts.push(
-      pc.dim(`${totalIgnored} ignored (use --no-allowlist to scan all)`),
-    );
+    summaryParts.push(pc.dim(`${totalIgnored} ignored (use --no-allowlist to scan all)`));
   }
   console.log(`  ${summaryParts.join(pc.dim(" · "))}`);
 
@@ -909,9 +859,7 @@ export async function runAuditCommand(
     );
 
     if (candidates.length === 0) {
-      console.log(
-        `\n  ${pc.dim("No suppressible library findings to add to auditIgnore.")}\n`,
-      );
+      console.log(`\n  ${pc.dim("No suppressible library findings to add to auditIgnore.")}\n`);
       if (failed) process.exitCode = 1;
       return;
     }
@@ -928,8 +876,7 @@ export async function runAuditCommand(
 
     console.log("");
     const chosen = await p.multiselect({
-      message:
-        "Select verified false positives to suppress in index.yaml (auditIgnore):",
+      message: "Select verified false positives to suppress in index.yaml (auditIgnore):",
       options: candidates.map((c) => ({
         value: `${c.skill}\0${c.code}`,
         label: `[${c.severity.toUpperCase()}] ${sanitizeTerminalText(c.skill)} · ${c.code}${c.count > 1 ? ` (${c.count}x)` : ""}`,
@@ -975,11 +922,7 @@ export async function runAuditCommand(
         else if (f.severity === "warn") remainingWarn++;
       }
     }
-    if (
-      missing.length > 0 ||
-      remainingCritical > 0 ||
-      (isStrict && remainingWarn > 0)
-    ) {
+    if (missing.length > 0 || remainingCritical > 0 || (isStrict && remainingWarn > 0)) {
       process.exitCode = 1;
     }
     return;

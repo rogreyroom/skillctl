@@ -1,16 +1,7 @@
 import pc from "picocolors";
-import {
-  isValidProfileName,
-  loadConfig,
-  normalizeExtraLibraries,
-  saveConfig,
-} from "../config.js";
+import { isValidProfileName, loadConfig, normalizeExtraLibraries, saveConfig } from "../config.js";
 import { loadLibraryIndex } from "../library.js";
-import {
-  cleanupDroppedGlobalTargets,
-  syncGlobal,
-  syncRaycast,
-} from "../linker.js";
+import { cleanupDroppedGlobalTargets, syncGlobal, syncRaycast } from "../linker.js";
 import {
   expandHome,
   getGlobalAntigravitySkillsDir,
@@ -25,9 +16,7 @@ import { badge, icons, sanitizeTerminalText, sectionHeader } from "../ui.js";
 function snapshotCurrentAsProfile(config: AppConfig): ProfileConfig {
   return {
     libraryPath: config.libraryPath,
-    ...(config.privateLibraryPath
-      ? { privateLibraryPath: config.privateLibraryPath }
-      : {}),
+    ...(config.privateLibraryPath ? { privateLibraryPath: config.privateLibraryPath } : {}),
     ...(config.extraLibraries && config.extraLibraries.length > 0
       ? { extraLibraries: [...config.extraLibraries] }
       : {}),
@@ -38,21 +27,19 @@ function snapshotCurrentAsProfile(config: AppConfig): ProfileConfig {
     ...(config.extraTargets
       ? {
           extraTargets: {
-            ...(config.extraTargets.global
-              ? { global: [...config.extraTargets.global] }
-              : {}),
-            ...(config.extraTargets.project
-              ? { project: [...config.extraTargets.project] }
-              : {}),
+            ...(config.extraTargets.global ? { global: [...config.extraTargets.global] } : {}),
+            ...(config.extraTargets.project ? { project: [...config.extraTargets.project] } : {}),
           },
         }
       : {}),
   };
 }
 
-export async function runProfileListCommand(options: {
-  json?: boolean;
-} = {}): Promise<void> {
+export async function runProfileListCommand(
+  options: {
+    json?: boolean;
+  } = {},
+): Promise<void> {
   const config = await loadConfig();
   const profiles = config.profiles ?? {};
   const names = Object.keys(profiles).sort();
@@ -91,8 +78,7 @@ export async function runProfileListCommand(options: {
     const isActive = config.activeProfile === name;
     const activeBadge = isActive ? ` ${badge("ACTIVE", "green")}` : "";
     const overlays = prof.extraLibraries?.length ?? 0;
-    const overlayNote =
-      overlays > 0 ? ` · +${overlays} overlay${overlays === 1 ? "" : "s"}` : "";
+    const overlayNote = overlays > 0 ? ` · +${overlays} overlay${overlays === 1 ? "" : "s"}` : "";
     const agentsList = [
       "agents",
       ...(prof.agents.claude ? ["claude"] : []),
@@ -164,19 +150,14 @@ export async function runProfileCreateCommand(
       : options.library?.trim()
         ? undefined
         : config.extraLibraries;
-  const extraLibraries = normalizeExtraLibraries(
-    rawExtraLibs,
-    libraryPath,
-    privateLibraryPath,
-  );
+  const extraLibraries = normalizeExtraLibraries(rawExtraLibs, libraryPath, privateLibraryPath);
 
   const profile: ProfileConfig = {
     libraryPath,
     ...(privateLibraryPath ? { privateLibraryPath } : {}),
     ...(extraLibraries ? { extraLibraries } : {}),
     agents: {
-      claude:
-        options.claude !== undefined ? Boolean(options.claude) : config.agents.claude,
+      claude: options.claude !== undefined ? Boolean(options.claude) : config.agents.claude,
       antigravity:
         options.antigravity !== undefined
           ? Boolean(options.antigravity)
@@ -193,11 +174,7 @@ export async function runProfileCreateCommand(
       Object.hasOwn(profiles, config.activeProfile)
     ) {
       profiles[config.activeProfile] = snapshotCurrentAsProfile(config);
-    } else if (
-      !config.activeProfile &&
-      name !== "default" &&
-      !Object.hasOwn(profiles, "default")
-    ) {
+    } else if (!config.activeProfile && name !== "default" && !Object.hasOwn(profiles, "default")) {
       profiles.default = snapshotCurrentAsProfile(config);
     }
   }

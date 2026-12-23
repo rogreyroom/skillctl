@@ -57,9 +57,7 @@ export function isPathInside(child: string, parent: string): boolean {
   const normChild = normalizePathForCompare(child);
   const normParent = normalizePathForCompare(parent);
   if (normChild === normParent) return false;
-  const prefix = normParent.endsWith(path.sep)
-    ? normParent
-    : normParent + path.sep;
+  const prefix = normParent.endsWith(path.sep) ? normParent : normParent + path.sep;
   return normChild.startsWith(prefix);
 }
 
@@ -75,17 +73,13 @@ export function realpathSyncCanonical(targetPath: string): string {
   return fsSync.realpathSync(targetPath);
 }
 
-export async function resolvePathThroughExistingAncestor(
-  targetPath: string,
-): Promise<string> {
+export async function resolvePathThroughExistingAncestor(targetPath: string): Promise<string> {
   let current = path.resolve(targetPath);
   const missingParts: string[] = [];
   while (true) {
     try {
       const real = await fs.realpath(current);
-      return missingParts.length > 0
-        ? path.join(real, ...missingParts.reverse())
-        : real;
+      return missingParts.length > 0 ? path.join(real, ...missingParts.reverse()) : real;
     } catch {
       const parent = path.dirname(current);
       if (parent === current) {
@@ -103,9 +97,7 @@ export function resolvePathThroughExistingAncestorSync(targetPath: string): stri
   while (true) {
     try {
       const real = realpathSyncCanonical(current);
-      return missingParts.length > 0
-        ? path.join(real, ...missingParts.reverse())
-        : real;
+      return missingParts.length > 0 ? path.join(real, ...missingParts.reverse()) : real;
     } catch {
       const parent = path.dirname(current);
       if (parent === current) {
@@ -131,10 +123,7 @@ export function isHomeDirectory(dirPath: string): boolean {
  * Follows an existing symlink destination (preserving symlinked dotfiles) and
  * preserves existing file permissions (e.g. `0o600`).
  */
-export async function writeFileAtomic(
-  filePath: string,
-  content: string,
-): Promise<void> {
+export async function writeFileAtomic(filePath: string, content: string): Promise<void> {
   let targetPath = path.resolve(filePath);
   let existingMode: number | undefined;
   try {
@@ -227,20 +216,14 @@ export function redactUrlCredentials(input: string): string {
         const u = new URL(match);
         return redactParsedUrl(u) ? u.toString() : match;
       } catch {
-        return match.replace(
-          /^((?:https?|git|ssh):\/\/)(?:[^\s/@?#]|@(?=[^/\s?#]*@))+@/i,
-          "$1",
-        );
+        return match.replace(/^((?:https?|git|ssh):\/\/)(?:[^\s/@?#]|@(?=[^/\s?#]*@))+@/i, "$1");
       }
     });
   }
 }
 
 export function getConfigDir(): string {
-  return (
-    process.env.SKILLCTL_CONFIG_DIR ||
-    path.join(getHomeDir(), ".config", "skillctl")
-  );
+  return process.env.SKILLCTL_CONFIG_DIR || path.join(getHomeDir(), ".config", "skillctl");
 }
 
 export function getConfigPath(): string {
@@ -337,10 +320,8 @@ export function getLibraryIndexPath(libraryPath: string): string {
   return path.join(expandHome(libraryPath), "index.yaml");
 }
 
-const UNSAFE_NAME_RE =
-  /[/\\\0:<>"|?*]|\.\.|[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/;
-const WINDOWS_RESERVED_NAME_RE =
-  /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i;
+const UNSAFE_NAME_RE = /[/\\\0:<>"|?*]|\.\.|[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/;
+const WINDOWS_RESERVED_NAME_RE = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i;
 
 export function isSafeSkillSegment(name: string): boolean {
   if (!name || name === "." || name === "..") return false;
@@ -361,9 +342,7 @@ export function resolveSafeChildPath(baseDir: string, childName: string): string
   const resolvedBase = path.resolve(baseDir);
   const resolvedChild = path.resolve(resolvedBase, childName);
   if (!isPathInside(resolvedChild, resolvedBase)) {
-    throw new Error(
-      `Unsafe skill path "${childName}": resolves outside "${resolvedBase}".`,
-    );
+    throw new Error(`Unsafe skill path "${childName}": resolves outside "${resolvedBase}".`);
   }
   return resolvedChild;
 }
@@ -439,14 +418,7 @@ export async function resolveWorkspaceProjectDir(
       `Invalid --workspace path "${workspaceRelPath}": must be a relative path inside the repository.`,
     );
   }
-  const RESERVED_WORKSPACE_SEGMENTS = new Set([
-    ".",
-    "..",
-    ".git",
-    ".agents",
-    ".claude",
-    ".cursor",
-  ]);
+  const RESERVED_WORKSPACE_SEGMENTS = new Set([".", "..", ".git", ".agents", ".claude", ".cursor"]);
   const segments = cleaned.split("/").filter(Boolean);
   if (
     segments.length === 0 ||
@@ -483,9 +455,7 @@ export async function resolveWorkspaceProjectDir(
     try {
       st = await fs.lstat(current);
     } catch {
-      throw new Error(
-        `Workspace directory "${normalizedRel}" does not exist under "${rootDir}".`,
-      );
+      throw new Error(`Workspace directory "${normalizedRel}" does not exist under "${rootDir}".`);
     }
     if (st.isSymbolicLink() || !st.isDirectory()) {
       throw new Error(
@@ -494,14 +464,9 @@ export async function resolveWorkspaceProjectDir(
     }
   }
 
-  const [realRoot, realWs] = await Promise.all([
-    fs.realpath(rootDir),
-    fs.realpath(candidate),
-  ]);
+  const [realRoot, realWs] = await Promise.all([fs.realpath(rootDir), fs.realpath(candidate)]);
   if (!isPathInside(realWs, realRoot)) {
-    throw new Error(
-      `Workspace path "${normalizedRel}" resolves outside project root.`,
-    );
+    throw new Error(`Workspace path "${normalizedRel}" resolves outside project root.`);
   }
 
   return { rootDir, workspaceDir: candidate, workspaceRel: normalizedRel };

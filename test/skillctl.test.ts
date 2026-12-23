@@ -27,20 +27,14 @@ import {
   runNewSkillCommand,
   runSearchCommand,
 } from "../src/commands/library.js";
-import {
-  runPrivateAddCommand,
-  runPrivateRmCommand,
-} from "../src/commands/private.js";
+import { runPrivateAddCommand, runPrivateRmCommand } from "../src/commands/private.js";
 import {
   runListCommand,
   runProjectAddCommand,
   runProjectSyncCommand,
   runPruneCommand,
 } from "../src/commands/project.js";
-import {
-  detectInstalledAgents,
-  runSetupCommand,
-} from "../src/commands/setup.js";
+import { detectInstalledAgents, runSetupCommand } from "../src/commands/setup.js";
 import { runStatusCommand } from "../src/commands/status.js";
 import { runPromoteCommand } from "../src/commands/sync-loop.js";
 import {
@@ -48,11 +42,7 @@ import {
   getUpgradeCommand,
   runUpgradeCommand,
 } from "../src/commands/upgrade.js";
-import {
-  compareSemver,
-  shouldCheckForUpdates,
-  startUpdateCheck,
-} from "../src/update-check.js";
+import { compareSemver, shouldCheckForUpdates, startUpdateCheck } from "../src/update-check.js";
 import { PKG_NAME, PKG_VERSION } from "../src/version.js";
 import {
   createDefaultConfig,
@@ -64,15 +54,9 @@ import {
   saveProjectLocalManifest,
   saveProjectManifest,
 } from "../src/config.js";
-import {
-  detectProjectSkills,
-  discoverWorkspaceDirs,
-} from "../src/detect.js";
+import { detectProjectSkills, discoverWorkspaceDirs } from "../src/detect.js";
 import { runDoctor, runDoctorAll } from "../src/doctor.js";
-import {
-  findGlobalDuplicates,
-  findProjectDuplicates,
-} from "../src/duplicates.js";
+import { findGlobalDuplicates, findProjectDuplicates } from "../src/duplicates.js";
 import {
   discoverProjectUnmanagedSkills,
   ensureLibraryScaffold,
@@ -85,12 +69,7 @@ import {
   saveLibraryIndex,
 } from "../src/library.js";
 import { formatSkillRow, sanitizeTerminalText } from "../src/ui.js";
-import {
-  resolveGitInfo,
-  syncGlobal,
-  syncProject,
-  syncRaycast,
-} from "../src/linker.js";
+import { resolveGitInfo, syncGlobal, syncProject, syncRaycast } from "../src/linker.js";
 import {
   getGlobalAgentsSkillsDir,
   getGlobalAntigravitySkillsDir,
@@ -172,9 +151,7 @@ describe("skillctl core", () => {
     };
     await saveLibraryIndex(libraryPath, index);
 
-    const available = new Set(
-      (await listLibrarySkills(libraryPath)).map((s) => s.name),
-    );
+    const available = new Set((await listLibrarySkills(libraryPath)).map((s) => s.name));
     const matches = await detectProjectSkills(projectDir, index, available);
 
     expect(matches.map((m) => m.skill)).toEqual(["nuxt-slice", "vitest"]);
@@ -195,12 +172,8 @@ describe("skillctl core", () => {
     const result = await syncGlobal(config, index);
 
     expect(result.linked).toEqual(["commit-style", "find-skills"]);
-    const agentsLink = await fs.lstat(
-      path.join(getGlobalAgentsSkillsDir(), "find-skills"),
-    );
-    const claudeLink = await fs.lstat(
-      path.join(getGlobalClaudeSkillsDir(), "find-skills"),
-    );
+    const agentsLink = await fs.lstat(path.join(getGlobalAgentsSkillsDir(), "find-skills"));
+    const claudeLink = await fs.lstat(path.join(getGlobalClaudeSkillsDir(), "find-skills"));
     expect(agentsLink.isSymbolicLink()).toBe(true);
     expect(claudeLink.isSymbolicLink()).toBe(true);
 
@@ -210,9 +183,7 @@ describe("skillctl core", () => {
       skills: {},
     });
     expect(res2.removed).toEqual(["commit-style"]);
-    await expect(
-      fs.lstat(path.join(getGlobalAgentsSkillsDir(), "commit-style")),
-    ).rejects.toThrow();
+    await expect(fs.lstat(path.join(getGlobalAgentsSkillsDir(), "commit-style"))).rejects.toThrow();
   });
 
   it("supports symlink mode (with .git/info/exclude) and copy mode (with hash tracking)", async () => {
@@ -346,7 +317,13 @@ describe("skillctl core", () => {
     await syncProject(projectDir, config, manifest);
 
     // Modify library copy to induce drift
-    await writeSkill(libraryPath, "copied-skill", "copied-skill", "Use when copying", "v2 updated\n");
+    await writeSkill(
+      libraryPath,
+      "copied-skill",
+      "copied-skill",
+      "Use when copying",
+      "v2 updated\n",
+    );
 
     const issues = await runDoctor(config, projectDir);
     const codes = issues.map((i) => i.code);
@@ -373,9 +350,7 @@ describe("skillctl core", () => {
     expect(updatedMd).toContain("v2 updated");
 
     // Validate inspectSkillDir directly
-    const badInfo = await inspectSkillDir(
-      path.join(getLibrarySkillsDir(libraryPath), "bad-name"),
-    );
+    const badInfo = await inspectSkillDir(path.join(getLibrarySkillsDir(libraryPath), "bad-name"));
     expect(badInfo.issues.some((i) => i.code === "name-mismatch")).toBe(true);
   });
 
@@ -408,10 +383,7 @@ describe("skillctl core", () => {
     expect(excludeContent).not.toContain(".skillctl.json\n");
 
     const merged = await loadMergedProjectManifest(projectDir);
-    expect(Object.keys(merged.merged?.skills ?? {}).sort()).toEqual([
-      "my-personal",
-      "team-shared",
-    ]);
+    expect(Object.keys(merged.merged?.skills ?? {}).sort()).toEqual(["my-personal", "team-shared"]);
   });
 
   it("discovers unmanaged project skills not in library and imports them", async () => {
@@ -435,10 +407,7 @@ describe("skillctl core", () => {
     );
 
     const unmanaged = await discoverProjectUnmanagedSkills(projectDir, libraryPath);
-    expect(unmanaged.map((u) => u.name)).toEqual([
-      "cursor-only-skill",
-      "repo-only-skill",
-    ]);
+    expect(unmanaged.map((u) => u.name)).toEqual(["cursor-only-skill", "repo-only-skill"]);
 
     // Import one into library and verify it's no longer unmanaged
     await importSkillDirToLibrary(projSkillDir, libraryPath, "repo-only-skill");
@@ -478,11 +447,9 @@ describe("skillctl core", () => {
     );
 
     const lines: string[] = [];
-    const spy = vi
-      .spyOn(console, "log")
-      .mockImplementation((...args: unknown[]) => {
-        lines.push(args.map(String).join(" "));
-      });
+    const spy = vi.spyOn(console, "log").mockImplementation((...args: unknown[]) => {
+      lines.push(args.map(String).join(" "));
+    });
 
     try {
       await runListCommand({ dir: projectDir, project: true });
@@ -509,9 +476,7 @@ describe("skillctl core", () => {
     await saveConfig(config);
 
     await syncGlobal(config, { global: ["find-skills"], skills: {} });
-    const agyLink = await fs.lstat(
-      path.join(getGlobalAntigravitySkillsDir(), "find-skills"),
-    );
+    const agyLink = await fs.lstat(path.join(getGlobalAntigravitySkillsDir(), "find-skills"));
     expect(agyLink.isSymbolicLink()).toBe(true);
   });
 
@@ -579,11 +544,7 @@ describe("skillctl core", () => {
 
     const worktreeDir = path.join(tmpHome, "projects", "demo-app-wt1");
     await fs.mkdir(worktreeDir, { recursive: true });
-    await fs.writeFile(
-      path.join(worktreeDir, ".git"),
-      `gitdir: ${wtGitDir}\n`,
-      "utf8",
-    );
+    await fs.writeFile(path.join(worktreeDir, ".git"), `gitdir: ${wtGitDir}\n`, "utf8");
 
     const gitInfo = await resolveGitInfo(worktreeDir);
     expect(gitInfo?.isWorktree).toBe(true);
@@ -636,17 +597,12 @@ describe("skillctl core", () => {
     expect(info.frontmatterName).toBe("my-custom-skill");
 
     const index = await loadLibraryIndex(libraryPath);
-    expect(index.skills["my-custom-skill"]?.match?.deps).toEqual([
-      "vitest",
-      "zod",
-    ]);
+    expect(index.skills["my-custom-skill"]?.match?.deps).toEqual(["vitest", "zod"]);
 
     const lines: string[] = [];
-    const spy = vi
-      .spyOn(console, "log")
-      .mockImplementation((...args: unknown[]) => {
-        lines.push(args.map(String).join(" "));
-      });
+    const spy = vi.spyOn(console, "log").mockImplementation((...args: unknown[]) => {
+      lines.push(args.map(String).join(" "));
+    });
     try {
       await runSearchCommand("zod");
       await runInfoCommand("my-custom-skill");
@@ -846,24 +802,17 @@ describe("skillctl core", () => {
 
     // .skillctl.local.json stays in .git/info/exclude (never leaked into .gitignore)
     expect(gitignore).not.toContain(".skillctl.local.json");
-    const exclude = await fs.readFile(
-      path.join(projectDir, ".git", "info", "exclude"),
-      "utf8",
-    );
+    const exclude = await fs.readFile(path.join(projectDir, ".git", "info", "exclude"), "utf8");
     expect(exclude).toContain(".skillctl.local.json");
   });
 
   it("parses GitHub tree URLs safely and installs only --skill filtered skills", async () => {
-    expect(
-      parseGitSource("https://github.com/antfu/skills/tree/main/skills/vitest"),
-    ).toEqual({
+    expect(parseGitSource("https://github.com/antfu/skills/tree/main/skills/vitest")).toEqual({
       repoUrl: "https://github.com/antfu/skills.git",
       branch: "main",
       subpath: "skills/vitest",
     });
-    expect(
-      parseGitSource("https://github.com/evil/repo/tree/main/../../etc"),
-    ).toBeNull();
+    expect(parseGitSource("https://github.com/evil/repo/tree/main/../../etc")).toBeNull();
 
     const config = createDefaultConfig();
     config.libraryPath = libraryPath;
@@ -898,11 +847,7 @@ describe("skillctl core", () => {
     await syncProject(projectDir, config);
 
     // Edit project copy locally
-    const projSkillMd = path.join(
-      getProjectAgentsSkillsDir(projectDir),
-      "team-skill",
-      "SKILL.md",
-    );
+    const projSkillMd = path.join(getProjectAgentsSkillsDir(projectDir), "team-skill", "SKILL.md");
     await fs.writeFile(
       projSkillMd,
       "---\nname: team-skill\ndescription: Use for team\n---\n\nv2 improved in repo\n",
@@ -931,11 +876,9 @@ describe("skillctl core", () => {
 
     const captureJson = async (fn: () => Promise<void>) => {
       const chunks: string[] = [];
-      const spy = vi
-        .spyOn(console, "log")
-        .mockImplementation((...args: unknown[]) => {
-          chunks.push(args.map(String).join(" "));
-        });
+      const spy = vi.spyOn(console, "log").mockImplementation((...args: unknown[]) => {
+        chunks.push(args.map(String).join(" "));
+      });
       try {
         await fn();
       } finally {
@@ -944,21 +887,15 @@ describe("skillctl core", () => {
       return JSON.parse(chunks.join("\n"));
     };
 
-    const statusJson = await captureJson(() =>
-      runStatusCommand({ dir: projectDir, json: true }),
-    );
+    const statusJson = await captureJson(() => runStatusCommand({ dir: projectDir, json: true }));
     expect(statusJson.libraryCount).toBe(1);
     expect(statusJson.global).toEqual(["vitest"]);
 
-    const listJson = await captureJson(() =>
-      runListCommand({ dir: projectDir, json: true }),
-    );
+    const listJson = await captureJson(() => runListCommand({ dir: projectDir, json: true }));
     expect(listJson.skills[0].name).toBe("vitest");
     expect(listJson.skills[0].global).toBe(true);
 
-    const doctorJson = await captureJson(() =>
-      runDoctorCommand({ dir: projectDir, json: true }),
-    );
+    const doctorJson = await captureJson(() => runDoctorCommand({ dir: projectDir, json: true }));
     expect(doctorJson.healthy).toBe(true);
     expect(doctorJson.errorCount).toBe(0);
   });
@@ -1075,11 +1012,9 @@ describe("skillctl core", () => {
 
     // 1. --json reports update availability without executing install
     const logs: string[] = [];
-    const logSpy = vi
-      .spyOn(console, "log")
-      .mockImplementation((...args: unknown[]) => {
-        logs.push(args.map(String).join(" "));
-      });
+    const logSpy = vi.spyOn(console, "log").mockImplementation((...args: unknown[]) => {
+      logs.push(args.map(String).join(" "));
+    });
     const execMock = vi.fn();
     try {
       await runUpgradeCommand({
@@ -1352,7 +1287,7 @@ describe("skillctl core", () => {
     expect(richInfo.metadata).toEqual({ author: "test-author" });
     expect(richInfo.hasScripts).toBe(true);
     expect(richInfo.hasReferences).toBe(true);
-    expect((richInfo.estimatedTokens ?? 0)).toBeGreaterThan(0);
+    expect(richInfo.estimatedTokens ?? 0).toBeGreaterThan(0);
 
     // 3. Name > 64 chars and description > 1024 chars flagged
     const longName = "a".repeat(65);
@@ -1440,7 +1375,7 @@ describe("skillctl core", () => {
     expect(previewNames).not.toContain("old-skill");
     expect(previewNames).not.toContain("starter-skill");
     expect(preview.plugins[0].name).toBe("document-skills");
-    const previewByName = new Map(
+    const previewByName = new Map<string, { name: string; plugins: string[] }>(
       preview.skills.map((s: { name: string; plugins: string[] }) => [s.name, s]),
     );
     expect(previewByName.get("pdf")?.plugins).toEqual(["document-skills"]);
@@ -1545,14 +1480,9 @@ describe("skillctl core", () => {
     });
 
     const marketplace = JSON.parse(
-      await fs.readFile(
-        path.join(libraryPath, ".claude-plugin", "marketplace.json"),
-        "utf8",
-      ),
+      await fs.readFile(path.join(libraryPath, ".claude-plugin", "marketplace.json"), "utf8"),
     );
-    const plugin = JSON.parse(
-      await fs.readFile(path.join(libraryPath, "plugin.json"), "utf8"),
-    );
+    const plugin = JSON.parse(await fs.readFile(path.join(libraryPath, "plugin.json"), "utf8"));
 
     expect(marketplace.name).toBe("my-team-skills");
     expect(marketplace.owner.name).toBe("Acme");
@@ -1561,10 +1491,7 @@ describe("skillctl core", () => {
       "my-team-skills",
       "frontend",
     ]);
-    expect(marketplace.plugins[0].skills).toEqual([
-      "./skills/nuxt-ui",
-      "./skills/vitest",
-    ]);
+    expect(marketplace.plugins[0].skills).toEqual(["./skills/nuxt-ui", "./skills/vitest"]);
     expect(marketplace.plugins[1].skills).toEqual(["./skills/nuxt-ui"]);
     expect(plugin.name).toBe("my-team-skills");
     expect(plugin.skills).toBe("./skills");
@@ -1611,7 +1538,12 @@ describe("skillctl core", () => {
     expect(receivedTokens).toEqual(["super-secret-token-123"]);
 
     // 1. Installed into dotfiles/private-skills/ (NOT dotfiles/agent-skills/skills/)
-    const privateSkillPath = path.join(dotfilesRoot, "private-skills", "aiforui-motion", "SKILL.md");
+    const privateSkillPath = path.join(
+      dotfilesRoot,
+      "private-skills",
+      "aiforui-motion",
+      "SKILL.md",
+    );
     expect(await fs.readFile(privateSkillPath, "utf8")).toContain("# Paid content");
     await expect(
       fs.access(path.join(getLibrarySkillsDir(libraryPath), "aiforui-motion")),
@@ -1747,10 +1679,7 @@ describe("skillctl core", () => {
       fs.access(path.join(getLibrarySkillsDir(libraryPath), "animate")),
     ).rejects.toThrow();
     expect(
-      await fs.readFile(
-        path.join(dotfilesRoot, "private-skills", "animate", "SKILL.md"),
-        "utf8",
-      ),
+      await fs.readFile(path.join(dotfilesRoot, "private-skills", "animate", "SKILL.md"), "utf8"),
     ).toContain("# Paid");
 
     // 12. Custom privateLibraryPath persists cleanly through saveConfig / loadConfig & PowerShell completion works
@@ -1869,9 +1798,9 @@ describe("skillctl core", () => {
     await saveLibraryIndex(libraryPath, index);
 
     await syncGlobal(config, index);
-    expect(
-      (await fs.lstat(path.join(windsurfGlobal, "global-helper"))).isSymbolicLink(),
-    ).toBe(true);
+    expect((await fs.lstat(path.join(windsurfGlobal, "global-helper"))).isSymbolicLink()).toBe(
+      true,
+    );
 
     await saveProjectLocalManifest(projectDir, {
       skills: { "proj-helper": { mode: "link" } },
@@ -1956,20 +1885,14 @@ describe("skillctl core", () => {
 
     // 1. runDoctorAll audits every tracked project + flags stale-tracked-project
     const allIssues = await runDoctorAll(config);
+    expect(allIssues.some((i) => i.code === "copied-skill-drift" && i.projectDir === projA)).toBe(
+      true,
+    );
     expect(
-      allIssues.some(
-        (i) => i.code === "copied-skill-drift" && i.projectDir === projA,
-      ),
+      allIssues.some((i) => i.code === "missing-installed-skill" && i.projectDir === projB),
     ).toBe(true);
     expect(
-      allIssues.some(
-        (i) => i.code === "missing-installed-skill" && i.projectDir === projB,
-      ),
-    ).toBe(true);
-    expect(
-      allIssues.some(
-        (i) => i.code === "stale-tracked-project" && i.projectDir === deletedProj,
-      ),
+      allIssues.some((i) => i.code === "stale-tracked-project" && i.projectDir === deletedProj),
     ).toBe(true);
 
     // 2. doctor --strict fails (exitCode=1) on warnings like copied-skill-drift, non-strict passes
@@ -2049,7 +1972,9 @@ describe("skillctl core", () => {
       ),
     ).toContain("# Auto");
     expect(
-      (await fs.lstat(path.join(getProjectAgentsSkillsDir(freshProj), "auto-fetched"))).isSymbolicLink(),
+      (
+        await fs.lstat(path.join(getProjectAgentsSkillsDir(freshProj), "auto-fetched"))
+      ).isSymbolicLink(),
     ).toBe(true);
     await expect(
       fs.lstat(path.join(getProjectAgentsSkillsDir(freshProj), "paid-only")),
@@ -2062,11 +1987,7 @@ describe("skillctl core", () => {
     // Pre-existing user post-checkout hook (e.g., Husky or custom script)
     const postCheckoutPath = path.join(hooksDir, "post-checkout");
     const postMergePath = path.join(hooksDir, "post-merge");
-    await fs.writeFile(
-      postCheckoutPath,
-      "#!/bin/sh\necho 'custom-user-hook'\n",
-      "utf8",
-    );
+    await fs.writeFile(postCheckoutPath, "#!/bin/sh\necho 'custom-user-hook'\n", "utf8");
 
     await runHookInstallCommand({ dir: projectDir });
 

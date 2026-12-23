@@ -151,66 +151,34 @@ describe("Phase 10 (v0.20.0): Interactive Updater (update -i), Scalable Dashboar
       expect(buildUpstreamCompareUrl("acme/skills", shaA, shaB)).toBe(
         `https://github.com/acme/skills/compare/${shaA.slice(0, 12)}...${shaB.slice(0, 12)}`,
       );
-      expect(
-        buildUpstreamCompareUrl("https://github.com/acme/skills.git", shaA, shaB),
-      ).toBe(
+      expect(buildUpstreamCompareUrl("https://github.com/acme/skills.git", shaA, shaB)).toBe(
         `https://github.com/acme/skills/compare/${shaA.slice(0, 12)}...${shaB.slice(0, 12)}`,
       );
-      expect(
-        buildUpstreamCompareUrl("git@github.com:acme/skills.git", shaA, shaB),
-      ).toBe(
+      expect(buildUpstreamCompareUrl("git@github.com:acme/skills.git", shaA, shaB)).toBe(
         `https://github.com/acme/skills/compare/${shaA.slice(0, 12)}...${shaB.slice(0, 12)}`,
       );
-      expect(
-        buildUpstreamCompareUrl(
-          "https://gitlab.com/org/sub/skills.git",
-          shaA,
-          shaB,
-        ),
-      ).toBe(
+      expect(buildUpstreamCompareUrl("https://gitlab.com/org/sub/skills.git", shaA, shaB)).toBe(
         `https://gitlab.com/org/sub/skills/-/compare/${shaA.slice(0, 12)}...${shaB.slice(0, 12)}`,
       );
-      expect(
-        buildUpstreamCompareUrl("git@gitlab.com:org/skills.git", shaA, shaB),
-      ).toBe(
+      expect(buildUpstreamCompareUrl("git@gitlab.com:org/skills.git", shaA, shaB)).toBe(
         `https://gitlab.com/org/skills/-/compare/${shaA.slice(0, 12)}...${shaB.slice(0, 12)}`,
       );
     });
 
     it("strips credentials and rejects identical, invalid, or unsafe URLs", () => {
       expect(
-        buildUpstreamCompareUrl(
-          "https://user:secret@github.com/acme/skills.git",
-          shaA,
-          shaB,
-        ),
-      ).toBe(
-        `https://github.com/acme/skills/compare/${shaA.slice(0, 12)}...${shaB.slice(0, 12)}`,
-      );
+        buildUpstreamCompareUrl("https://user:secret@github.com/acme/skills.git", shaA, shaB),
+      ).toBe(`https://github.com/acme/skills/compare/${shaA.slice(0, 12)}...${shaB.slice(0, 12)}`);
       expect(buildUpstreamCompareUrl("acme/skills", shaA, shaA)).toBeNull();
-      expect(
-        buildUpstreamCompareUrl("acme/skills", shaA.toUpperCase(), shaA),
-      ).toBeNull();
-      expect(
-        buildUpstreamCompareUrl("acme/skills", shaA.slice(0, 7), shaA),
-      ).toBeNull();
-      expect(
-        buildUpstreamCompareUrl(
-          "https://github.com/acme/skills.git/",
-          shaA,
-          shaB,
-        ),
-      ).toBe(
+      expect(buildUpstreamCompareUrl("acme/skills", shaA.toUpperCase(), shaA)).toBeNull();
+      expect(buildUpstreamCompareUrl("acme/skills", shaA.slice(0, 7), shaA)).toBeNull();
+      expect(buildUpstreamCompareUrl("https://github.com/acme/skills.git/", shaA, shaB)).toBe(
         `https://github.com/acme/skills/compare/${shaA.slice(0, 12)}...${shaB.slice(0, 12)}`,
       );
       expect(buildUpstreamCompareUrl("acme/skills", "not-a-sha", shaB)).toBeNull();
       expect(buildUpstreamCompareUrl("/local/path", shaA, shaB)).toBeNull();
-      expect(
-        buildUpstreamCompareUrl("https://evil.example.com/a/b", shaA, shaB),
-      ).toBeNull();
-      expect(
-        buildUpstreamCompareUrl("https://github.com/acme/../evil", shaA, shaB),
-      ).toBeNull();
+      expect(buildUpstreamCompareUrl("https://evil.example.com/a/b", shaA, shaB)).toBeNull();
+      expect(buildUpstreamCompareUrl("https://github.com/acme/../evil", shaA, shaB)).toBeNull();
     });
   });
 
@@ -223,9 +191,7 @@ describe("Phase 10 (v0.20.0): Interactive Updater (update -i), Scalable Dashboar
       expect(jsonRes.stderr).toContain("--interactive");
 
       process.exitCode = undefined;
-      const nonTtyRes = await captureConsole(() =>
-        runUpdateCommand([], { interactive: true }),
-      );
+      const nonTtyRes = await captureConsole(() => runUpdateCommand([], { interactive: true }));
       expect(process.exitCode).toBe(1);
       expect(nonTtyRes.stderr).toContain("TTY");
     });
@@ -386,10 +352,7 @@ describe("Phase 10 (v0.20.0): Interactive Updater (update -i), Scalable Dashboar
       );
       expect(cancelRes.stdout).toContain("cancelled");
       expect(
-        await fs.readFile(
-          path.join(libraryPath, "skills", "evil-skill", "SKILL.md"),
-          "utf8",
-        ),
+        await fs.readFile(path.join(libraryPath, "skills", "evil-skill", "SKILL.md"), "utf8"),
       ).toContain("# Safe V1");
 
       // 2. Choosing "update" still blocks critical audit finding!
@@ -402,10 +365,7 @@ describe("Phase 10 (v0.20.0): Interactive Updater (update -i), Scalable Dashboar
       expect(process.exitCode).toBe(1);
       expect(blockRes.stderr).toContain("BLOCKED");
       expect(
-        await fs.readFile(
-          path.join(libraryPath, "skills", "evil-skill", "SKILL.md"),
-          "utf8",
-        ),
+        await fs.readFile(path.join(libraryPath, "skills", "evil-skill", "SKILL.md"), "utf8"),
       ).toContain("# Safe V1");
 
       // 3. Diff preview also surfaces critical audit count
@@ -421,11 +381,7 @@ describe("Phase 10 (v0.20.0): Interactive Updater (update -i), Scalable Dashboar
     });
 
     it("honors --offline by skipping remote git checks in interactive mode", async () => {
-      await createSkill(
-        libraryPath,
-        "remote-skill",
-        "Guides API design when creating endpoints.",
-      );
+      await createSkill(libraryPath, "remote-skill", "Guides API design when creating endpoints.");
       await saveLibraryIndex(libraryPath, {
         global: [],
         groups: {},
@@ -513,9 +469,7 @@ describe("Phase 10 (v0.20.0): Interactive Updater (update -i), Scalable Dashboar
           },
         },
       });
-      const jsonRes = await captureConsole(() =>
-        runUpdateCommand(["tracked-a"], { json: true }),
-      );
+      const jsonRes = await captureConsole(() => runUpdateCommand(["tracked-a"], { json: true }));
       expect(jsonRes.stdout).not.toContain("supersecret");
       const parsed = JSON.parse(jsonRes.stdout) as {
         details: Array<{ source: string }>;
@@ -571,21 +525,23 @@ describe("Phase 10 (v0.20.0): Interactive Updater (update -i), Scalable Dashboar
         "vitest-runner",
         "postgres-tuning",
       ]);
-      expect(
-        filterSkillsForDashboard(skills, index, "@frontend").map((s) => s.name),
-      ).toEqual(["nuxt-api", "vitest-runner"]);
-      expect(
-        filterSkillsForDashboard(skills, index, "#testing").map((s) => s.name),
-      ).toEqual(["vitest-runner"]);
-      expect(
-        filterSkillsForDashboard(skills, index, "tag:web").map((s) => s.name),
-      ).toEqual(["nuxt-api", "vitest-runner"]);
-      expect(
-        filterSkillsForDashboard(skills, index, "sql").map((s) => s.name),
-      ).toEqual(["postgres-tuning"]);
-      expect(
-        filterSkillsForDashboard(skills, index, "backend").map((s) => s.name),
-      ).toEqual(["postgres-tuning"]);
+      expect(filterSkillsForDashboard(skills, index, "@frontend").map((s) => s.name)).toEqual([
+        "nuxt-api",
+        "vitest-runner",
+      ]);
+      expect(filterSkillsForDashboard(skills, index, "#testing").map((s) => s.name)).toEqual([
+        "vitest-runner",
+      ]);
+      expect(filterSkillsForDashboard(skills, index, "tag:web").map((s) => s.name)).toEqual([
+        "nuxt-api",
+        "vitest-runner",
+      ]);
+      expect(filterSkillsForDashboard(skills, index, "sql").map((s) => s.name)).toEqual([
+        "postgres-tuning",
+      ]);
+      expect(filterSkillsForDashboard(skills, index, "backend").map((s) => s.name)).toEqual([
+        "postgres-tuning",
+      ]);
     });
 
     it("computes accurate before/after token budget deltas and refuses non-TTY", async () => {
@@ -659,11 +615,7 @@ describe("Phase 10 (v0.20.0): Interactive Updater (update -i), Scalable Dashboar
         "# Watch Demo\n\nWrite fast unit tests.\n",
       );
       await fs.mkdir(path.join(skillDir, "references"), { recursive: true });
-      await fs.writeFile(
-        path.join(skillDir, "references", "guide.md"),
-        "A".repeat(400),
-        "utf8",
-      );
+      await fs.writeFile(path.join(skillDir, "references", "guide.md"), "A".repeat(400), "utf8");
       await fs.writeFile(
         path.join(skillDir, "evals.yaml"),
         `version: 1
@@ -768,9 +720,7 @@ cases: []
       );
       expect(syncedContent).toContain("# V2 Live Synced");
       // Sibling skill was NOT touched
-      expect(await fs.readFile(siblingProjectFile, "utf8")).toBe(
-        "# Local Sibling Edit\n",
-      );
+      expect(await fs.readFile(siblingProjectFile, "utf8")).toBe("# Local Sibling Edit\n");
 
       // Manifest hash updated
       const merged = await loadMergedProjectManifest(projectDir);
@@ -853,11 +803,7 @@ cases: []
       expect(escapeRes.status).toBe("blocked");
 
       // Blocks symlinked parent (.agents -> outside) BEFORE mkdir creates skills/ outside projectDir
-      const escapedParentProject = path.join(
-        tmpRoot,
-        "projects",
-        "symlink-parent-app",
-      );
+      const escapedParentProject = path.join(tmpRoot, "projects", "symlink-parent-app");
       const outsideParent = path.join(tmpRoot, "outside-parent");
       await fs.mkdir(escapedParentProject, { recursive: true });
       await fs.mkdir(outsideParent, { recursive: true });
@@ -880,9 +826,7 @@ cases: []
         config,
       });
       expect(parentEscapeRes.status).toBe("blocked");
-      await expect(
-        fs.access(path.join(outsideParent, "skills")),
-      ).rejects.toThrow();
+      await expect(fs.access(path.join(outsideParent, "skills"))).rejects.toThrow();
 
       // Respects .skillctl.local.json mode: "link" override over shared mode: "copy"
       const overrideProject = path.join(tmpRoot, "projects", "override-app");
@@ -916,9 +860,7 @@ cases: []
       );
 
       // 1. Non-TTY guard
-      const nonTtyRes = await captureConsole(() =>
-        runWatchCommand("live-skill", {}),
-      );
+      const nonTtyRes = await captureConsole(() => runWatchCommand("live-skill", {}));
       expect(process.exitCode).toBe(1);
       expect(nonTtyRes.stderr).toContain("TTY");
       process.exitCode = undefined;
@@ -971,9 +913,7 @@ cases: []
         path.join(libraryPath, "skills", "symlink-skill"),
         process.platform === "win32" ? "junction" : "dir",
       );
-      const symRes = await captureConsole(() =>
-        runWatchCommand("symlink-skill", { once: true }),
-      );
+      const symRes = await captureConsole(() => runWatchCommand("symlink-skill", { once: true }));
       expect(process.exitCode).toBe(1);
       expect(symRes.stderr).toContain("symlink");
     });

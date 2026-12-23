@@ -169,11 +169,8 @@ export function formatTokenDelta(
   recommendedMaxTokens?: number,
 ): string {
   const sign = delta.deltaTokens > 0 ? "+" : "";
-  const deltaStr =
-    delta.deltaTokens === 0 ? "±0t" : `${sign}${delta.deltaTokens}t`;
-  const overBudget =
-    recommendedMaxTokens !== undefined &&
-    delta.afterTokens > recommendedMaxTokens;
+  const deltaStr = delta.deltaTokens === 0 ? "±0t" : `${sign}${delta.deltaTokens}t`;
+  const overBudget = recommendedMaxTokens !== undefined && delta.afterTokens > recommendedMaxTokens;
   const coloredDelta =
     delta.deltaTokens > 0
       ? overBudget
@@ -197,15 +194,9 @@ async function maybeFilterSkills(
     placeholder: "e.g. nuxt, #testing, @frontend",
   });
   if (p.isCancel(rawQuery)) return null;
-  const filtered = filterSkillsForDashboard(
-    candidates,
-    index,
-    String(rawQuery ?? ""),
-  );
+  const filtered = filterSkillsForDashboard(candidates, index, String(rawQuery ?? ""));
   if (filtered.length === 0) {
-    p.log.warn(
-      `No skills matched "${sanitizeTerminalText(String(rawQuery ?? ""))}".`,
-    );
+    p.log.warn(`No skills matched "${sanitizeTerminalText(String(rawQuery ?? ""))}".`);
     return null;
   }
   if (String(rawQuery ?? "").trim().length > 0) {
@@ -216,14 +207,14 @@ async function maybeFilterSkills(
   return filtered;
 }
 
-export async function runDashboardCommand(options: {
-  dir?: string;
-} = {}): Promise<void> {
+export async function runDashboardCommand(
+  options: {
+    dir?: string;
+  } = {},
+): Promise<void> {
   if (!isInteractiveTty()) {
     console.error(
-      pc.red(
-        "Interactive dashboard requires a TTY. Run `skillctl --help` for CLI commands.",
-      ),
+      pc.red("Interactive dashboard requires a TTY. Run `skillctl --help` for CLI commands."),
     );
     process.exitCode = 1;
     return;
@@ -232,9 +223,7 @@ export async function runDashboardCommand(options: {
   const projectDir = await resolveProjectDir(options.dir);
   const inHomeDir = isHomeDirectory(projectDir);
 
-  p.intro(
-    pc.cyan(`◆ skillctl dashboard — ${sanitizeTerminalText(path.basename(projectDir))}`),
-  );
+  p.intro(pc.cyan(`◆ skillctl dashboard — ${sanitizeTerminalText(path.basename(projectDir))}`));
 
   while (true) {
     const config = await loadConfig();
@@ -257,9 +246,7 @@ export async function runDashboardCommand(options: {
     const globalSet = new Set(index.global);
     const sharedSkills = existing.shared?.skills ?? {};
     const localSkills = existing.local?.skills ?? {};
-    const groupEntries = Object.entries(index.groups ?? {}).sort(([a], [b]) =>
-      a.localeCompare(b),
-    );
+    const groupEntries = Object.entries(index.groups ?? {}).sort(([a], [b]) => a.localeCompare(b));
 
     const globalDescChars = index.global.reduce(
       (sum, name) => sum + (skillMap.get(name)?.descriptionChars ?? 0),
@@ -307,14 +294,7 @@ export async function runDashboardCommand(options: {
       .filter(([name, entry]) => {
         const s = sharedSkills[name];
         const l = localSkills[name];
-        return (
-          !entry.temp &&
-          !entry.private &&
-          !s?.temp &&
-          !s?.private &&
-          !l?.temp &&
-          !l?.private
-        );
+        return !entry.temp && !entry.private && !s?.temp && !s?.private && !l?.temp && !l?.private;
       })
       .map(([name, entry]) => ({ name, mode: entry.mode }))
       .sort((a, b) => a.name.localeCompare(b.name));
@@ -440,10 +420,7 @@ export async function runDashboardCommand(options: {
       const displayed = await maybeFilterSkills(nonGlobal, index);
       if (!displayed) continue;
 
-      const currentActive = new Set([
-        ...Object.keys(sharedSkills),
-        ...Object.keys(localSkills),
-      ]);
+      const currentActive = new Set([...Object.keys(sharedSkills), ...Object.keys(localSkills)]);
       const offeredNames = new Set(displayed.map((s) => s.name));
       const chosen = await p.multiselect({
         message: "Select project skills (space to toggle, enter to apply):",
@@ -468,10 +445,7 @@ export async function runDashboardCommand(options: {
 
       const selectedSet = new Set(chosen as string[]);
       const deselectedShared = [...currentActive].filter(
-        (n) =>
-          offeredNames.has(n) &&
-          !selectedSet.has(n) &&
-          Boolean(sharedSkills[n]),
+        (n) => offeredNames.has(n) && !selectedSet.has(n) && Boolean(sharedSkills[n]),
       );
       if (deselectedShared.length > 0) {
         const confirmRepoDelete = await p.confirm({
@@ -528,12 +502,7 @@ export async function runDashboardCommand(options: {
           delete localManifest.skills[name];
           localDirty = true;
         }
-        await removeProjectSkillFiles(
-          projectDir,
-          name,
-          useClaude,
-          config.extraTargets?.project,
-        );
+        await removeProjectSkillFiles(projectDir, name, useClaude, config.extraTargets?.project);
         if (wasTemp && isSafeSkillSegment(name)) {
           await fs.rm(resolveSafeChildPath(projectTempDir, name), {
             recursive: true,
@@ -576,10 +545,7 @@ export async function runDashboardCommand(options: {
         await syncGitExclude(projectDir, []);
         await syncGitIgnoreFile(projectDir, []);
       }
-      if (
-        config.raycast.activeProject &&
-        pathsEqual(config.raycast.activeProject, projectDir)
-      ) {
+      if (config.raycast.activeProject && pathsEqual(config.raycast.activeProject, projectDir)) {
         await syncRaycast(config, index);
       }
       p.log.success(
@@ -589,21 +555,15 @@ export async function runDashboardCommand(options: {
     }
 
     if (action === "toggle-groups") {
-      const currentActive = new Set([
-        ...Object.keys(sharedSkills),
-        ...Object.keys(localSkills),
-      ]);
+      const currentActive = new Set([...Object.keys(sharedSkills), ...Object.keys(localSkills)]);
       const groupOptions = groupEntries.map(([groupName, members]) => {
         const validMembers = members.filter((m) => skillMap.has(m));
         const nonGlobalMembers = validMembers.filter((m) => !globalSet.has(m));
-        const activeCount = nonGlobalMembers.filter((m) =>
-          currentActive.has(m),
-        ).length;
+        const activeCount = nonGlobalMembers.filter((m) => currentActive.has(m)).length;
         const missingChars = nonGlobalMembers
           .filter((m) => !currentActive.has(m))
           .reduce((sum, m) => sum + (skillMap.get(m)?.descriptionChars ?? 0), 0);
-        const fullyActive =
-          nonGlobalMembers.length > 0 && activeCount === nonGlobalMembers.length;
+        const fullyActive = nonGlobalMembers.length > 0 && activeCount === nonGlobalMembers.length;
         return {
           value: groupName,
           label: `@${sanitizeTerminalText(groupName)} (${validMembers.length} skills)`,
@@ -612,9 +572,7 @@ export async function runDashboardCommand(options: {
         };
       });
 
-      const initialGroups = groupOptions
-        .filter((g) => g.fullyActive)
-        .map((g) => g.value);
+      const initialGroups = groupOptions.filter((g) => g.fullyActive).map((g) => g.value);
 
       const chosenGroups = await p.multiselect({
         message: "Select @group bundles to enable in this project:",
@@ -640,26 +598,18 @@ export async function runDashboardCommand(options: {
         }
       }
 
-      const toAdd = [...keepFromSelectedGroups].filter(
-        (m) => !currentActive.has(m),
-      );
+      const toAdd = [...keepFromSelectedGroups].filter((m) => !currentActive.has(m));
       const toRemove = new Set<string>();
       for (const g of initialGroupSet) {
         if (selectedGroupSet.has(g)) continue;
         for (const m of index.groups?.[g] ?? []) {
-          if (
-            currentActive.has(m) &&
-            !keepFromSelectedGroups.has(m) &&
-            !globalSet.has(m)
-          ) {
+          if (currentActive.has(m) && !keepFromSelectedGroups.has(m) && !globalSet.has(m)) {
             toRemove.add(m);
           }
         }
       }
 
-      const deselectedShared = [...toRemove].filter((n) =>
-        Boolean(sharedSkills[n]),
-      );
+      const deselectedShared = [...toRemove].filter((n) => Boolean(sharedSkills[n]));
       if (deselectedShared.length > 0) {
         const confirmRepoDelete = await p.confirm({
           message: `Remove ${deselectedShared.length} team-shared [repo] skill(s) from deselected group(s) (${deselectedShared.map(sanitizeTerminalText).join(", ")})?`,
@@ -712,12 +662,7 @@ export async function runDashboardCommand(options: {
           delete localManifest.skills[name];
           localDirty = true;
         }
-        await removeProjectSkillFiles(
-          projectDir,
-          name,
-          useClaude,
-          config.extraTargets?.project,
-        );
+        await removeProjectSkillFiles(projectDir, name, useClaude, config.extraTargets?.project);
         if (wasTemp && isSafeSkillSegment(name)) {
           await fs.rm(resolveSafeChildPath(projectTempDir, name), {
             recursive: true,
@@ -759,10 +704,7 @@ export async function runDashboardCommand(options: {
         await syncGitExclude(projectDir, []);
         await syncGitIgnoreFile(projectDir, []);
       }
-      if (
-        config.raycast.activeProject &&
-        pathsEqual(config.raycast.activeProject, projectDir)
-      ) {
+      if (config.raycast.activeProject && pathsEqual(config.raycast.activeProject, projectDir)) {
         await syncRaycast(config, index);
       }
       p.log.success(
@@ -785,9 +727,7 @@ export async function runDashboardCommand(options: {
       });
       if (p.isCancel(picked)) continue;
       const skillName = String(picked);
-      const currentEntry = switchableProjectSkills.find(
-        (s) => s.name === skillName,
-      );
+      const currentEntry = switchableProjectSkills.find((s) => s.name === skillName);
       if (!currentEntry) continue;
 
       const sharedManifest = existing.shared ?? {
@@ -822,9 +762,7 @@ export async function runDashboardCommand(options: {
           );
           continue;
         }
-        const safeSource = sanitizeSharedManifestSource(
-          index.skills[skillName]?.source,
-        );
+        const safeSource = sanitizeSharedManifestSource(index.skills[skillName]?.source);
         delete localManifest.skills[skillName];
         sharedManifest.skills[skillName] = {
           mode: "copy",
@@ -848,8 +786,7 @@ export async function runDashboardCommand(options: {
         }
         const libHash = await computeDirHash(resolvedLib.dir);
         const manifestHash =
-          sharedManifest.skills[skillName]?.hash ??
-          localManifest.skills[skillName]?.hash;
+          sharedManifest.skills[skillName]?.hash ?? localManifest.skills[skillName]?.hash;
         const realProjectDir = await fs.realpath(projectDir);
 
         const targetBaseDirs: string[] = [getProjectAgentsSkillsDir(projectDir)];
@@ -930,10 +867,7 @@ export async function runDashboardCommand(options: {
       await syncProject(projectDir, config, undefined, {
         replaceRealDirSkills: new Set([skillName]),
       });
-      if (
-        config.raycast.activeProject &&
-        pathsEqual(config.raycast.activeProject, projectDir)
-      ) {
+      if (config.raycast.activeProject && pathsEqual(config.raycast.activeProject, projectDir)) {
         await syncRaycast(config, index);
       }
       const nextMode = currentEntry.mode === "link" ? "copy" : "link";
@@ -953,9 +887,7 @@ export async function runDashboardCommand(options: {
       if (!displayed) continue;
 
       const offeredNames = new Set(displayed.map((s) => s.name));
-      const preservedGlobals = index.global.filter(
-        (n) => !offeredNames.has(n),
-      );
+      const preservedGlobals = index.global.filter((n) => !offeredNames.has(n));
       const chosen = await p.multiselect({
         message: "Select always-on global skills:",
         options: displayed.map((s) => {
@@ -973,14 +905,8 @@ export async function runDashboardCommand(options: {
       if (p.isCancel(chosen)) continue;
 
       const beforeGlobals = [...index.global];
-      const nextGlobals = [
-        ...new Set([...preservedGlobals, ...(chosen as string[])]),
-      ].sort();
-      const globalDelta = computeTokenBudgetDelta(
-        beforeGlobals,
-        nextGlobals,
-        skillMap,
-      );
+      const nextGlobals = [...new Set([...preservedGlobals, ...(chosen as string[])])].sort();
+      const globalDelta = computeTokenBudgetDelta(beforeGlobals, nextGlobals, skillMap);
 
       index.global = nextGlobals;
       await saveLibraryIndex(config.libraryPath, index);

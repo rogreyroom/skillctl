@@ -305,13 +305,10 @@ export function findSimilarLibrarySkills(
             sharedCombined.length / candNameTokens.size >= 0.5);
         if (meetsNameMatch) {
           const shared = (
-            sharedCombined.length >= sharedNameOnly.length
-              ? sharedCombined
-              : sharedNameOnly
+            sharedCombined.length >= sharedNameOnly.length ? sharedCombined : sharedNameOnly
           ).sort();
           const similarity =
-            Math.round((shared.length / Math.max(candNameTokens.size, 1)) * 100) /
-            100;
+            Math.round((shared.length / Math.max(candNameTokens.size, 1)) * 100) / 100;
           candMatches.push({
             candidate: cand.name,
             existingSkill: ex.name,
@@ -324,9 +321,7 @@ export function findSimilarLibrarySkills(
     }
 
     candMatches.sort(
-      (a, b) =>
-        b.similarity - a.similarity ||
-        a.existingSkill.localeCompare(b.existingSkill),
+      (a, b) => b.similarity - a.similarity || a.existingSkill.localeCompare(b.existingSkill),
     );
     results.push(...candMatches.slice(0, maxMatches));
   }

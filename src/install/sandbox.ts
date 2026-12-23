@@ -5,13 +5,7 @@ import path from "node:path";
 import { inspectSkillDir } from "../library.js";
 import { isPathInside, isSafeSkillSegment, pathsEqual } from "../paths.js";
 
-const SANDBOX_SKIP_DIRS = new Set([
-  "node_modules",
-  ".npm",
-  ".cache",
-  ".pnpm-store",
-  ".git",
-]);
+const SANDBOX_SKIP_DIRS = new Set(["node_modules", ".npm", ".cache", ".pnpm-store", ".git"]);
 
 /**
  * Scan an isolated installer sandbox (including agent dot-directories like
@@ -70,10 +64,7 @@ export async function findInstalledSkillsInSandbox(
       const fullPath = path.join(realDir, entry.name);
       try {
         const targetReal = await fs.realpath(fullPath);
-        if (
-          !pathsEqual(targetReal, realRoot) &&
-          !isPathInside(targetReal, realRoot)
-        ) {
+        if (!pathsEqual(targetReal, realRoot) && !isPathInside(targetReal, realRoot)) {
           continue;
         }
         const stat = await fs.stat(targetReal);
@@ -97,9 +88,7 @@ export type NpmInstallerRunner = (params: {
   silent?: boolean;
 }) => Promise<void>;
 
-function buildMinimalNpmSandboxEnv(
-  sandboxRoot: string,
-): NodeJS.ProcessEnv {
+function buildMinimalNpmSandboxEnv(sandboxRoot: string): NodeJS.ProcessEnv {
   const allowKeys = [
     "PATH",
     "Path",
@@ -216,11 +205,7 @@ export async function defaultRunNpmSkillInstaller(params: {
       if (code === 0) {
         resolve();
       } else {
-        reject(
-          new Error(
-            `Installer "${params.pkgSpec}" exited with code ${code ?? "unknown"}.`,
-          ),
-        );
+        reject(new Error(`Installer "${params.pkgSpec}" exited with code ${code ?? "unknown"}.`));
       }
     });
   });

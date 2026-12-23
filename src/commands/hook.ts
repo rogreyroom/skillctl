@@ -81,25 +81,17 @@ function isOnlyShebangOrEmpty(content: string): boolean {
   return false;
 }
 
-export async function resolveGitHooksDir(
-  projectDir: string,
-): Promise<string | null> {
+export async function resolveGitHooksDir(projectDir: string): Promise<string | null> {
   const gitInfo = await resolveGitInfo(projectDir);
   if (!gitInfo) return null;
 
   try {
-    const { stdout } = await execFileAsync(
-      "git",
-      ["config", "--get", "core.hooksPath"],
-      { cwd: projectDir },
-    );
+    const { stdout } = await execFileAsync("git", ["config", "--get", "core.hooksPath"], {
+      cwd: projectDir,
+    });
     const customPath = stdout.trim();
     if (customPath) {
-      if (
-        customPath === "~" ||
-        customPath.startsWith("~/") ||
-        customPath.startsWith("~\\")
-      ) {
+      if (customPath === "~" || customPath.startsWith("~/") || customPath.startsWith("~\\")) {
         return expandHome(customPath);
       }
       return path.resolve(projectDir, customPath);
@@ -111,17 +103,11 @@ export async function resolveGitHooksDir(
   return path.join(gitInfo.commonGitDir, "hooks");
 }
 
-export async function runHookInstallCommand(options: {
-  dir?: string;
-}): Promise<void> {
+export async function runHookInstallCommand(options: { dir?: string }): Promise<void> {
   const projectDir = await resolveProjectDir(options.dir);
   const hooksDir = await resolveGitHooksDir(projectDir);
   if (!hooksDir) {
-    console.error(
-      pc.red(
-        `No git repository found at ${projectDir}. Run inside a git repository.`,
-      ),
-    );
+    console.error(pc.red(`No git repository found at ${projectDir}. Run inside a git repository.`));
     process.exitCode = 1;
     return;
   }
@@ -136,11 +122,7 @@ export async function runHookInstallCommand(options: {
     try {
       const lstat = await fs.lstat(hookPath);
       if (lstat.isSymbolicLink()) {
-        console.error(
-          pc.red(
-            `Refusing to modify symlinked git hook "${hookPath}".`,
-          ),
-        );
+        console.error(pc.red(`Refusing to modify symlinked git hook "${hookPath}".`));
         process.exitCode = 1;
         continue;
       }
@@ -175,8 +157,7 @@ export async function runHookInstallCommand(options: {
 
     await fs.writeFile(hookPath, nextContent, "utf8");
     try {
-      const targetMode =
-        existingMode !== null ? existingMode | 0o100 : 0o755;
+      const targetMode = existingMode !== null ? existingMode | 0o100 : 0o755;
       await fs.chmod(hookPath, targetMode);
     } catch {
       // chmod may be a no-op on Windows
@@ -189,24 +170,16 @@ export async function runHookInstallCommand(options: {
       `${icons.ok} ${pc.green(`Installed git hook(s) in ${hooksDir}:`)} ${installed.join(", ")}`,
     );
     console.log(
-      pc.dim(
-        "  `skillctl sync` will now run automatically after `git checkout` and `git merge`.",
-      ),
+      pc.dim("  `skillctl sync` will now run automatically after `git checkout` and `git merge`."),
     );
   }
 }
 
-export async function runHookUninstallCommand(options: {
-  dir?: string;
-}): Promise<void> {
+export async function runHookUninstallCommand(options: { dir?: string }): Promise<void> {
   const projectDir = await resolveProjectDir(options.dir);
   const hooksDir = await resolveGitHooksDir(projectDir);
   if (!hooksDir) {
-    console.error(
-      pc.red(
-        `No git repository found at ${projectDir}. Run inside a git repository.`,
-      ),
-    );
+    console.error(pc.red(`No git repository found at ${projectDir}. Run inside a git repository.`));
     process.exitCode = 1;
     return;
   }
@@ -254,11 +227,7 @@ export async function runHookStatusCommand(options: {
     process.exitCode = 1;
     if (options.json) {
       console.log(
-        JSON.stringify(
-          { isGitRepo: false, projectDir, hooksDir: null, hooks: {} },
-          null,
-          2,
-        ),
+        JSON.stringify({ isGitRepo: false, projectDir, hooksDir: null, hooks: {} }, null, 2),
       );
       return;
     }

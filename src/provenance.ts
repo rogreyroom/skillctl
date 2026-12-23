@@ -40,10 +40,10 @@ export const POPULAR_CANONICAL_OWNERS: Record<string, string[]> = {
   "mcp-builder": ["anthropics", "modelcontextprotocol"],
   "skill-creator": ["anthropics"],
   "webapp-testing": ["anthropics"],
-  "pdf": ["anthropics"],
-  "docx": ["anthropics"],
-  "xlsx": ["anthropics"],
-  "pptx": ["anthropics"],
+  pdf: ["anthropics"],
+  docx: ["anthropics"],
+  xlsx: ["anthropics"],
+  pptx: ["anthropics"],
 };
 
 export const NEW_REPO_AGE_THRESHOLD_DAYS = 14;
@@ -82,10 +82,7 @@ export function buildTrustedOwnerSet(extraTrusted?: string[]): Set<string> {
   return set;
 }
 
-export function isTrustedGitHubOwner(
-  owner: string,
-  extraTrusted?: string[],
-): boolean {
+export function isTrustedGitHubOwner(owner: string, extraTrusted?: string[]): boolean {
   return buildTrustedOwnerSet(extraTrusted).has(owner.trim().toLowerCase());
 }
 
@@ -158,9 +155,7 @@ export async function checkGitHubRepoProvenance(
       }
     }
     const isNewRepo =
-      !isTrustedOwner &&
-      repoAgeDays !== undefined &&
-      repoAgeDays < NEW_REPO_AGE_THRESHOLD_DAYS;
+      !isTrustedOwner && repoAgeDays !== undefined && repoAgeDays < NEW_REPO_AGE_THRESHOLD_DAYS;
     if (isNewRepo) {
       warnings.push(
         `Repository "${ownerRepo}" was created ${repoAgeDays} day(s) ago (< ${NEW_REPO_AGE_THRESHOLD_DAYS} days). Verify contents carefully before trusting.`,
@@ -203,9 +198,7 @@ export async function checkGitHubRepoProvenance(
     return evaluate(cached);
   }
 
-  const isOffline = Boolean(
-    options.offline || process.env.SKILLCTL_OFFLINE === "1",
-  );
+  const isOffline = Boolean(options.offline || process.env.SKILLCTL_OFFLINE === "1");
   if (isOffline) {
     return {
       ownerRepo,
@@ -322,15 +315,12 @@ export interface SkillContentSummary {
   nodeModulesFiles: number;
 }
 
-const SCRIPT_EXT_RE =
-  /\.(?:sh|bash|zsh|py|js|mjs|cjs|ts|mts|cts|rb|pl|php|ps1|bat|cmd)$/i;
+const SCRIPT_EXT_RE = /\.(?:sh|bash|zsh|py|js|mjs|cjs|ts|mts|cts|rb|pl|php|ps1|bat|cmd)$/i;
 
 /**
  * Inspect a skill directory's file inventory for pre-install "Zero-Surprise" summaries.
  */
-export async function inspectSkillContentsSummary(
-  skillDir: string,
-): Promise<SkillContentSummary> {
+export async function inspectSkillContentsSummary(skillDir: string): Promise<SkillContentSummary> {
   let totalFiles = 0;
   let totalBytes = 0;
   const scriptFiles: string[] = [];
@@ -367,10 +357,7 @@ export async function inspectSkillContentsSummary(
         const rel = path.relative(skillDir, full).split(path.sep).join("/");
         if (inNodeModules) {
           nodeModulesFiles++;
-        } else if (
-          rel.toLowerCase().startsWith("scripts/") ||
-          SCRIPT_EXT_RE.test(rel)
-        ) {
+        } else if (rel.toLowerCase().startsWith("scripts/") || SCRIPT_EXT_RE.test(rel)) {
           scriptFiles.push(rel);
         }
       }

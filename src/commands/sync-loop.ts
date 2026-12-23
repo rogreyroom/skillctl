@@ -44,11 +44,9 @@ const execFileAsync = promisify(execFile);
 
 async function diffDirs(libDir: string, projDir: string): Promise<string> {
   try {
-    await execFileAsync(
-      "git",
-      ["diff", "--no-index", "--", libDir, projDir],
-      { maxBuffer: 8 * 1024 * 1024 },
-    );
+    await execFileAsync("git", ["diff", "--no-index", "--", libDir, projDir], {
+      maxBuffer: 8 * 1024 * 1024,
+    });
     return "";
   } catch (err) {
     const e = err as { stdout?: string; code?: number | string };
@@ -97,9 +95,7 @@ export async function runDiffCommand(
       );
       return;
     }
-    console.log(
-      pc.yellow(`No project manifest found in ${projectDir}.`),
-    );
+    console.log(pc.yellow(`No project manifest found in ${projectDir}.`));
     return;
   }
 
@@ -109,9 +105,7 @@ export async function runDiffCommand(
 
   if (skillName) {
     if (!isSafeSkillSegment(skillName)) {
-      console.error(
-        pc.red(`Unsafe skill name "${sanitizeTerminalText(skillName)}".`),
-      );
+      console.error(pc.red(`Unsafe skill name "${sanitizeTerminalText(skillName)}".`));
       process.exitCode = 1;
       return;
     }
@@ -120,9 +114,7 @@ export async function runDiffCommand(
       : undefined;
     if (!entry) {
       console.error(
-        pc.red(
-          `Skill "${sanitizeTerminalText(skillName)}" is not configured in this project.`,
-        ),
+        pc.red(`Skill "${sanitizeTerminalText(skillName)}" is not configured in this project.`),
       );
       process.exitCode = 1;
       return;
@@ -184,8 +176,7 @@ export async function runDiffCommand(
       continue;
     }
     const resolvedSource = await resolveSkillSourceDir(config, name);
-    const libPath =
-      resolvedSource?.dir ?? resolveSafeChildPath(librarySkillsDir, name);
+    const libPath = resolvedSource?.dir ?? resolveSafeChildPath(librarySkillsDir, name);
     const projPath = resolveSafeChildPath(projectSkillsDir, name);
 
     if (!(await pathExists(projPath))) {
@@ -198,7 +189,9 @@ export async function runDiffCommand(
         diff: null,
       });
       if (!options.json) {
-        console.log(`  ${icons.warn} ${pc.bold(sanitizeTerminalText(name))} ${badge("missing in project", "yellow")}`);
+        console.log(
+          `  ${icons.warn} ${pc.bold(sanitizeTerminalText(name))} ${badge("missing in project", "yellow")}`,
+        );
       }
       continue;
     }
@@ -212,7 +205,9 @@ export async function runDiffCommand(
         diff: null,
       });
       if (!options.json) {
-        console.log(`  ${icons.warn} ${pc.bold(sanitizeTerminalText(name))} ${badge("missing in library", "yellow")}`);
+        console.log(
+          `  ${icons.warn} ${pc.bold(sanitizeTerminalText(name))} ${badge("missing in library", "yellow")}`,
+        );
       }
       continue;
     }
@@ -344,9 +339,7 @@ export async function runPromoteCommand(
     if (missingOnDisk.length > 0) {
       for (const name of missingOnDisk) {
         console.error(
-          pc.red(
-            `Skill "${sanitizeTerminalText(name)}" not found in ${projectSkillsDir}.`,
-          ),
+          pc.red(`Skill "${sanitizeTerminalText(name)}" not found in ${projectSkillsDir}.`),
         );
       }
       process.exitCode = 1;
@@ -354,9 +347,7 @@ export async function runPromoteCommand(
 
     if (drifted.length === 0) {
       if (missingOnDisk.length === 0) {
-        console.log(
-          pc.green("All copied (--copy) skills are already in sync with your library."),
-        );
+        console.log(pc.green("All copied (--copy) skills are already in sync with your library."));
       }
       return;
     }
@@ -408,8 +399,8 @@ export async function runPromoteCommand(
 
     const isPrivateSkill = Boolean(
       entry.private ||
-        index.skills[name]?.private ||
-        (await pathExists(resolveSafeChildPath(privateLibraryDir, name))),
+      index.skills[name]?.private ||
+      (await pathExists(resolveSafeChildPath(privateLibraryDir, name))),
     );
     if (isPrivateSkill) {
       console.error(

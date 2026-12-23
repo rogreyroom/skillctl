@@ -137,7 +137,7 @@ describe("Phase 11 (v0.21.0): Local Stdio MCP Server, Multi-Library Overlays, Na
         params: { protocolVersion: "2024-11-05" },
       });
       expect(initResp?.id).toBe(1);
-      expect((initResp?.result as { protocolVersion: string }).protocolVersion).toBe(
+      expect((initResp?.result as { protocolVersion: string } | undefined)?.protocolVersion).toBe(
         "2024-11-05",
       );
 
@@ -160,7 +160,7 @@ describe("Phase 11 (v0.21.0): Local Stdio MCP Server, Multi-Library Overlays, Na
         id: 3,
         method: "tools/list",
       });
-      const tools = (toolsResp?.result as { tools: typeof MCP_TOOLS }).tools;
+      const tools = (toolsResp?.result as { tools: typeof MCP_TOOLS } | undefined)?.tools ?? [];
       expect(tools.map((t) => t.name)).toEqual([
         "list_skills",
         "search_skills",
@@ -202,10 +202,7 @@ describe("Phase 11 (v0.21.0): Local Stdio MCP Server, Multi-Library Overlays, Na
       // Create an external file and symlink inside references/ to test containment
       const outsideSecret = path.join(tmpRoot, "outside-secret.txt");
       await fs.writeFile(outsideSecret, "TOP_SECRET_DATA", "utf8");
-      await fs.symlink(
-        outsideSecret,
-        path.join(skillDir, "references", "escape.md"),
-      );
+      await fs.symlink(outsideSecret, path.join(skillDir, "references", "escape.md"));
 
       // Create a skill with an audit finding
       await createSkill(
@@ -259,9 +256,9 @@ describe("Phase 11 (v0.21.0): Local Stdio MCP Server, Multi-Library Overlays, Na
 
       // 3. read_skill (SKILL.md + references/guide.md + security rejections)
       const readMain = await callTool("read_skill", { name: "vitest-helper" });
-      expect(
-        (readMain.data as { availableReferences: string[] }).availableReferences,
-      ).toEqual(["references/guide.md"]);
+      expect((readMain.data as { availableReferences: string[] }).availableReferences).toEqual([
+        "references/guide.md",
+      ]);
 
       const readRef = await callTool("read_skill", {
         name: "vitest-helper",
@@ -303,11 +300,7 @@ describe("Phase 11 (v0.21.0): Local Stdio MCP Server, Multi-Library Overlays, Na
       expect(readSubEscape.isError).toBe(true);
 
       // Reject hidden dotfile under references/
-      await fs.writeFile(
-        path.join(skillDir, "references", ".env"),
-        "API_KEY=secret\n",
-        "utf8",
-      );
+      await fs.writeFile(path.join(skillDir, "references", ".env"), "API_KEY=secret\n", "utf8");
       const readDotfile = await callTool("read_skill", {
         name: "vitest-helper",
         file: "references/.env",
@@ -365,7 +358,7 @@ describe("Phase 11 (v0.21.0): Local Stdio MCP Server, Multi-Library Overlays, Na
         },
         { defaultProjectDir: projectDir, noPrivate: true },
       );
-      expect((noPrivRead?.result as { isError?: boolean }).isError).toBe(true);
+      expect((noPrivRead?.result as { isError?: boolean } | undefined)?.isError).toBe(true);
 
       // index.yaml-marked `private: true` skill in primary library is also hidden under --no-private
       await createSkill(libraryPath, "index-private", "Marked private in index.");
@@ -381,7 +374,7 @@ describe("Phase 11 (v0.21.0): Local Stdio MCP Server, Multi-Library Overlays, Na
         },
         { defaultProjectDir: projectDir, noPrivate: true },
       );
-      expect((noPrivIdxRead?.result as { isError?: boolean }).isError).toBe(true);
+      expect((noPrivIdxRead?.result as { isError?: boolean } | undefined)?.isError).toBe(true);
 
       // Byte cap truncation (>256 KiB)
       await fs.writeFile(
@@ -408,9 +401,9 @@ describe("Phase 11 (v0.21.0): Local Stdio MCP Server, Multi-Library Overlays, Na
         prompt: "Write vitest unit tests in TypeScript",
         dir: projectDir,
       });
-      expect(
-        (routeRes.data as { matches: Array<{ name: string }> }).matches[0]?.name,
-      ).toBe("vitest-helper");
+      expect((routeRes.data as { matches: Array<{ name: string }> }).matches[0]?.name).toBe(
+        "vitest-helper",
+      );
 
       // 7. audit_skill
       const auditRes = await callTool("audit_skill", { name: "unsafe-skill" });
@@ -421,8 +414,8 @@ describe("Phase 11 (v0.21.0): Local Stdio MCP Server, Multi-Library Overlays, Na
         { jsonrpc: "2.0", id: 20, method: "resources/list" },
         { defaultProjectDir: projectDir },
       );
-      const resources = (resList?.result as { resources: Array<{ uri: string }> })
-        .resources;
+      const resources =
+        (resList?.result as { resources: Array<{ uri: string }> } | undefined)?.resources ?? [];
       expect(resources.map((r) => r.uri)).toContain("skill://vitest-helper/SKILL.md");
 
       const resRead = await handleMcpMessage(
@@ -435,7 +428,7 @@ describe("Phase 11 (v0.21.0): Local Stdio MCP Server, Multi-Library Overlays, Na
         { defaultProjectDir: projectDir },
       );
       expect(
-        (resRead?.result as { contents: Array<{ text: string }> }).contents[0]?.text,
+        (resRead?.result as { contents: Array<{ text: string }> } | undefined)?.contents[0]?.text,
       ).toContain("Vitest Helper");
 
       const badResRead = await handleMcpMessage(
@@ -453,18 +446,13 @@ describe("Phase 11 (v0.21.0): Local Stdio MCP Server, Multi-Library Overlays, Na
     it("generates read-only MCP client configs for all supported clients and rejects invalid clients", async () => {
       const claude = buildMcpClientConfig({ client: "claude", offline: true });
       expect(claude.format).toBe("json");
-      expect(JSON.parse(claude.content).mcpServers.skillctl.args).toEqual([
-        "mcp",
-        "--offline",
-      ]);
+      expect(JSON.parse(claude.content).mcpServers.skillctl.args).toEqual(["mcp", "--offline"]);
 
       const codex = buildMcpClientConfig({ client: "codex", dir: projectDir });
       expect(codex.format).toBe("toml");
       expect(codex.content).toContain("[mcp_servers.skillctl]");
 
-      const badRes = await captureConsole(() =>
-        runMcpConfigCommand({ client: "unknown-editor" }),
-      );
+      const badRes = await captureConsole(() => runMcpConfigCommand({ client: "unknown-editor" }));
       expect(process.exitCode).toBe(1);
       expect(badRes.stderr).toContain("Unsupported MCP client");
     });
@@ -499,11 +487,7 @@ describe("Phase 11 (v0.21.0): Local Stdio MCP Server, Multi-Library Overlays, Na
       config.extraLibraries = [teamLibA, teamLibB];
       await saveConfig(config);
 
-      const skills = await listLibrarySkills(
-        libraryPath,
-        privateLibraryPath,
-        [teamLibA, teamLibB],
-      );
+      const skills = await listLibrarySkills(libraryPath, privateLibraryPath, [teamLibA, teamLibB]);
       const byName = new Map(skills.map((s) => [s.name, s]));
 
       expect(byName.get("layered-skill")?.isPrivate).toBe(true);
@@ -516,17 +500,12 @@ describe("Phase 11 (v0.21.0): Local Stdio MCP Server, Multi-Library Overlays, Na
       expect(byName.get("team-b-only")?.isReadOnly).toBe(true);
       expect(byName.get("team-b-only")?.sourceLibrary).toBe(teamLibB);
 
-      const resolved = await resolveSkillSourceDir(
-        await loadConfig(),
-        "team-b-only",
-      );
+      const resolved = await resolveSkillSourceDir(await loadConfig(), "team-b-only");
       expect(resolved?.isReadOnly).toBe(true);
       expect(resolved?.sourceLibrary).toBe(teamLibB);
 
       // `info --json` exposes readOnly + sourceLibrary
-      const infoRes = await captureConsole(() =>
-        runInfoCommand("team-b-only", { json: true }),
-      );
+      const infoRes = await captureConsole(() => runInfoCommand("team-b-only", { json: true }));
       const infoJson = JSON.parse(infoRes.stdout) as {
         readOnly: boolean;
         sourceLibrary: string;
@@ -535,15 +514,11 @@ describe("Phase 11 (v0.21.0): Local Stdio MCP Server, Multi-Library Overlays, Na
       expect(infoJson.sourceLibrary).toBe(teamLibB);
 
       // `list --json` exposes readOnly + sourceLibrary
-      const listRes = await captureConsole(() =>
-        runListCommand({ json: true, dir: projectDir }),
-      );
+      const listRes = await captureConsole(() => runListCommand({ json: true, dir: projectDir }));
       const listJson = JSON.parse(listRes.stdout) as {
         skills: Array<{ name: string; readOnly?: boolean }>;
       };
-      expect(
-        listJson.skills.find((s) => s.name === "team-b-only")?.readOnly,
-      ).toBe(true);
+      expect(listJson.skills.find((s) => s.name === "team-b-only")?.readOnly).toBe(true);
 
       // `edit` refuses read-only overlay skills
       const editRes = await captureConsole(() => runEditCommand("team-b-only"));
@@ -556,22 +531,16 @@ describe("Phase 11 (v0.21.0): Local Stdio MCP Server, Multi-Library Overlays, Na
       await fs.mkdir(path.join(badOverlayDir, "scripts"), { recursive: true });
       const badOverlaySkillMd = `---\nname: overlay-unfixable\ndescription: Bad: colon: unquoted\n---\n`;
       await fs.writeFile(path.join(badOverlayDir, "SKILL.md"), badOverlaySkillMd, "utf8");
-      await fs.writeFile(
-        path.join(badOverlayDir, "scripts", "run.sh"),
-        "#!/bin/sh\necho hi\n",
-        { mode: 0o644 },
+      await fs.writeFile(path.join(badOverlayDir, "scripts", "run.sh"), "#!/bin/sh\necho hi\n", {
+        mode: 0o644,
+      });
+      await captureConsole(() => runDoctorCommand([], { fix: true, dir: projectDir, json: true }));
+      expect(await fs.readFile(path.join(badOverlayDir, "SKILL.md"), "utf8")).toBe(
+        badOverlaySkillMd,
       );
-      await captureConsole(() =>
-        runDoctorCommand([], { fix: true, dir: projectDir, json: true }),
-      );
-      expect(
-        await fs.readFile(path.join(badOverlayDir, "SKILL.md"), "utf8"),
-      ).toBe(badOverlaySkillMd);
 
       // Symlinked overlay skill in project is NOT misclassified as unmanaged
-      await captureConsole(() =>
-        runProjectAddCommand(["team-b-only"], { dir: projectDir }),
-      );
+      await captureConsole(() => runProjectAddCommand(["team-b-only"], { dir: projectDir }));
       const unmanaged = await discoverProjectUnmanagedSkills(
         projectDir,
         libraryPath,
@@ -607,9 +576,7 @@ describe("Phase 11 (v0.21.0): Local Stdio MCP Server, Multi-Library Overlays, Na
       expect(cfg.profiles?.default?.libraryPath).toBe(libraryPath);
 
       // Refuses removing active profile
-      const rmActive = await captureConsole(() =>
-        runProfileRmCommand("work", { json: true }),
-      );
+      const rmActive = await captureConsole(() => runProfileRmCommand("work", { json: true }));
       expect(process.exitCode).toBe(1);
       expect(rmActive.stdout).toContain("active");
       process.exitCode = undefined;
@@ -619,9 +586,7 @@ describe("Phase 11 (v0.21.0): Local Stdio MCP Server, Multi-Library Overlays, Na
       expect((await loadConfig()).libraryPath).toBe(libraryPath);
 
       await captureConsole(() => runProfileRmCommand("work", { json: true }));
-      const listRes = await captureConsole(() =>
-        runProfileListCommand({ json: true }),
-      );
+      const listRes = await captureConsole(() => runProfileListCommand({ json: true }));
       const listJson = JSON.parse(listRes.stdout) as {
         activeProfile: string;
         profiles: Array<{ name: string }>;
@@ -666,24 +631,12 @@ describe("Phase 11 (v0.21.0): Local Stdio MCP Server, Multi-Library Overlays, Na
       });
 
       // Security: reject traversal, reserved agent dirs (case-insensitive), control chars & symlinked workspace paths
-      await expect(
-        resolveWorkspaceProjectDir(projectDir, "../outside"),
-      ).rejects.toThrow();
-      await expect(
-        resolveWorkspaceProjectDir(projectDir, ".git"),
-      ).rejects.toThrow();
-      await expect(
-        resolveWorkspaceProjectDir(projectDir, ".GIT"),
-      ).rejects.toThrow();
-      await expect(
-        resolveWorkspaceProjectDir(projectDir, ".Agents"),
-      ).rejects.toThrow();
-      await expect(
-        resolveWorkspaceProjectDir(projectDir, ".agents"),
-      ).rejects.toThrow();
-      await expect(
-        resolveWorkspaceProjectDir(projectDir, "apps/\x07bad"),
-      ).rejects.toThrow();
+      await expect(resolveWorkspaceProjectDir(projectDir, "../outside")).rejects.toThrow();
+      await expect(resolveWorkspaceProjectDir(projectDir, ".git")).rejects.toThrow();
+      await expect(resolveWorkspaceProjectDir(projectDir, ".GIT")).rejects.toThrow();
+      await expect(resolveWorkspaceProjectDir(projectDir, ".Agents")).rejects.toThrow();
+      await expect(resolveWorkspaceProjectDir(projectDir, ".agents")).rejects.toThrow();
+      await expect(resolveWorkspaceProjectDir(projectDir, "apps/\x07bad")).rejects.toThrow();
 
       // Initialize git repo at monorepo root to verify nested workspace .git/info/exclude
       execFileSync("git", ["init", "-q"], { cwd: projectDir });
@@ -695,9 +648,9 @@ describe("Phase 11 (v0.21.0): Local Stdio MCP Server, Multi-Library Overlays, Na
         path.join(projectDir, "apps", "evil-link"),
         process.platform === "win32" ? "junction" : "dir",
       );
-      await expect(
-        resolveWorkspaceProjectDir(projectDir, "apps/evil-link"),
-      ).rejects.toThrow(/real directory/i);
+      await expect(resolveWorkspaceProjectDir(projectDir, "apps/evil-link")).rejects.toThrow(
+        /real directory/i,
+      );
 
       // Workspace-level init scans ONLY apps/web (matches nuxt-web, NOT express-api)
       await captureConsole(() =>
@@ -726,9 +679,7 @@ describe("Phase 11 (v0.21.0): Local Stdio MCP Server, Multi-Library Overlays, Na
           workspace: "apps/api",
         }),
       );
-      await captureConsole(() =>
-        runProjectAddCommand(["nuxt-web"], { dir: projectDir }),
-      );
+      await captureConsole(() => runProjectAddCommand(["nuxt-web"], { dir: projectDir }));
 
       // `sync --workspaces` syncs root + apps/web + apps/api
       const syncWsRes = await captureConsole(() =>
@@ -744,10 +695,7 @@ describe("Phase 11 (v0.21.0): Local Stdio MCP Server, Multi-Library Overlays, Na
       const statusJson = JSON.parse(statusRes.stdout) as {
         workspaces: Array<{ relPath: string; combinedActiveCount: number }>;
       };
-      expect(statusJson.workspaces.map((w) => w.relPath).sort()).toEqual([
-        "apps/api",
-        "apps/web",
-      ]);
+      expect(statusJson.workspaces.map((w) => w.relPath).sort()).toEqual(["apps/api", "apps/web"]);
 
       // `doctor --workspaces --json` flags `workspace-root-duplicate` for nuxt-web in apps/web
       const doctorRes = await captureConsole(() =>
@@ -769,9 +717,9 @@ describe("Phase 11 (v0.21.0): Local Stdio MCP Server, Multi-Library Overlays, Na
           workspace: "apps/web",
         }),
       );
-      expect(
-        Object.keys((await loadMergedProjectManifest(webDir)).merged?.skills ?? {}),
-      ).toEqual([]);
+      expect(Object.keys((await loadMergedProjectManifest(webDir)).merged?.skills ?? {})).toEqual(
+        [],
+      );
       // Root still has nuxt-web
       expect(
         Object.keys((await loadMergedProjectManifest(projectDir)).merged?.skills ?? {}),

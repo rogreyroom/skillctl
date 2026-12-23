@@ -6,9 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const pkg = JSON.parse(
-  fs.readFileSync(path.join(rootDir, "package.json"), "utf8"),
-);
+const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, "package.json"), "utf8"));
 
 const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "skillctl-smoke-"));
 const packDir = path.join(tmpRoot, "pack");
@@ -30,8 +28,7 @@ function runNpm(args, opts) {
     if (fs.existsSync(npmCliJs)) {
       return execFileSync(process.execPath, [npmCliJs, ...args], opts);
     }
-    const quoteWinArg = (arg) =>
-      /[\s"&|<>^()]/.test(arg) ? `"${arg.replace(/"/g, '""')}"` : arg;
+    const quoteWinArg = (arg) => (/[\s"&|<>^()]/.test(arg) ? `"${arg.replace(/"/g, '""')}"` : arg);
     return execFileSync("npm.cmd", args.map(quoteWinArg), {
       ...opts,
       shell: true,
@@ -56,18 +53,11 @@ try {
   const tgzPath = path.join(packDir, tgzName);
 
   // 2. Install the tarball into an isolated global prefix
-  runNpm(
-    [
-      "install",
-      "--global",
-      "--prefix",
-      prefixDir,
-      "--no-audit",
-      "--no-fund",
-      tgzPath,
-    ],
-    { cwd: tmpRoot, stdio: "pipe", encoding: "utf8" },
-  );
+  runNpm(["install", "--global", "--prefix", prefixDir, "--no-audit", "--no-fund", tgzPath], {
+    cwd: tmpRoot,
+    stdio: "pipe",
+    encoding: "utf8",
+  });
 
   const binPath =
     process.platform === "win32"
@@ -88,12 +78,7 @@ try {
     throw new Error(`Expected installed CLI entrypoint at ${installedEntry}`);
   }
   for (const bundled of ["skillctl", "extract-skill"]) {
-    const bundledSkillMd = path.join(
-      installedPkgRoot,
-      "skills",
-      bundled,
-      "SKILL.md",
-    );
+    const bundledSkillMd = path.join(installedPkgRoot, "skills", bundled, "SKILL.md");
     if (!fs.existsSync(bundledSkillMd)) {
       throw new Error(`Expected bundled skill in tarball: ${bundledSkillMd}`);
     }
@@ -140,9 +125,7 @@ try {
   // 3. Verify --version matches package.json
   const versionOut = runCli(["--version"]).trim();
   if (versionOut !== pkg.version) {
-    throw new Error(
-      `Version mismatch: expected "${pkg.version}", got "${versionOut}"`,
-    );
+    throw new Error(`Version mismatch: expected "${pkg.version}", got "${versionOut}"`);
   }
 
   // 4. Verify --help renders expected subcommands (including v0.13–v0.15 additions)
@@ -193,21 +176,15 @@ try {
   runCli(["new", "smoke-alpha", "--yes"]);
 
   // 6a. `rename` + automatic pre-rename snapshot (`rollback --list --json`)
-  const renameJson = JSON.parse(
-    runCli(["rename", "smoke-alpha", "smoke-beta", "--json"]),
-  );
+  const renameJson = JSON.parse(runCli(["rename", "smoke-alpha", "smoke-beta", "--json"]));
   if (
     renameJson.renamed !== true ||
     renameJson.oldName !== "smoke-alpha" ||
     renameJson.newName !== "smoke-beta"
   ) {
-    throw new Error(
-      `Unexpected rename --json output: ${JSON.stringify(renameJson)}`,
-    );
+    throw new Error(`Unexpected rename --json output: ${JSON.stringify(renameJson)}`);
   }
-  const rollbackListJson = JSON.parse(
-    runCli(["rollback", "smoke-alpha", "--list", "--json"]),
-  );
+  const rollbackListJson = JSON.parse(runCli(["rollback", "smoke-alpha", "--list", "--json"]));
   if (
     !Array.isArray(rollbackListJson.backups) ||
     rollbackListJson.backups.length < 1 ||
@@ -226,22 +203,13 @@ try {
     "utf8",
   );
   const splitJson = JSON.parse(
-    runCli([
-      "split",
-      "smoke-beta",
-      "--section",
-      "Reference Notes",
-      "--dry-run",
-      "--json",
-    ]),
+    runCli(["split", "smoke-beta", "--section", "Reference Notes", "--dry-run", "--json"]),
   );
   if (
     splitJson.dryRun !== true ||
     splitJson.sections?.[0]?.relPath !== "references/reference-notes.md"
   ) {
-    throw new Error(
-      `Unexpected split --dry-run --json output: ${JSON.stringify(splitJson)}`,
-    );
+    throw new Error(`Unexpected split --dry-run --json output: ${JSON.stringify(splitJson)}`);
   }
 
   // 6c. `outdated --json` (offline-safe with no remote sources)
@@ -251,9 +219,7 @@ try {
     !Array.isArray(outdatedJson.outdated) ||
     !Array.isArray(outdatedJson.skills)
   ) {
-    throw new Error(
-      `Unexpected outdated --json output: ${JSON.stringify(outdatedJson)}`,
-    );
+    throw new Error(`Unexpected outdated --json output: ${JSON.stringify(outdatedJson)}`);
   }
 
   // 6d. `audit --format sarif` (SARIF 2.1.0 schema & driver rules)
@@ -271,13 +237,9 @@ try {
   }
 
   // 6e. `eval init` + `eval --format junit` + `eval --format markdown`
-  const evalInitJson = JSON.parse(
-    runCli(["eval", "init", "smoke-beta", "--json"]),
-  );
+  const evalInitJson = JSON.parse(runCli(["eval", "init", "smoke-beta", "--json"]));
   if (!evalInitJson.created || !fs.existsSync(evalInitJson.created)) {
-    throw new Error(
-      `Expected evals.yaml created by eval init: ${JSON.stringify(evalInitJson)}`,
-    );
+    throw new Error(`Expected evals.yaml created by eval init: ${JSON.stringify(evalInitJson)}`);
   }
   const junitOut = runCli(["eval", "smoke-beta", "--format", "junit"]);
   if (
@@ -287,28 +249,18 @@ try {
     throw new Error(`Unexpected eval --format junit output:\n${junitOut}`);
   }
   const mdOut = runCli(["eval", "smoke-beta", "--format", "markdown"]);
-  if (
-    !mdOut.includes("## skillctl eval ✅ PASS") ||
-    !mdOut.includes("| `smoke-beta` | PASS |")
-  ) {
+  if (!mdOut.includes("## skillctl eval ✅ PASS") || !mdOut.includes("| `smoke-beta` | PASS |")) {
     throw new Error(`Unexpected eval --format markdown output:\n${mdOut}`);
   }
 
   // 6f. `--offline` mode (`doctor --offline --json` succeeds; `find --offline --json` exits 1)
-  const offlineDoctorJson = JSON.parse(
-    runCli(["doctor", "--offline", "--json"]),
-  );
+  const offlineDoctorJson = JSON.parse(runCli(["doctor", "--offline", "--json"]));
   if (offlineDoctorJson.offline !== true) {
     throw new Error(
       `Expected offline: true from doctor --offline --json: ${JSON.stringify(offlineDoctorJson)}`,
     );
   }
-  const offlineFindRes = runCliAllowFail([
-    "find",
-    "vitest",
-    "--offline",
-    "--json",
-  ]);
+  const offlineFindRes = runCliAllowFail(["find", "vitest", "--offline", "--json"]);
   const offlineFindJson = JSON.parse(offlineFindRes.stdout);
   if (offlineFindRes.code !== 1 || offlineFindJson.offline !== true) {
     throw new Error(
@@ -319,38 +271,23 @@ try {
   // 6f2. v0.19.0 diagnostics, JSON contracts, and GitHub annotations
   const infoJson = JSON.parse(runCli(["info", "smoke-beta", "--json"]));
   if (infoJson.name !== "smoke-beta" || !Array.isArray(infoJson.tags)) {
-    throw new Error(
-      `Unexpected info --json output: ${JSON.stringify(infoJson)}`,
-    );
+    throw new Error(`Unexpected info --json output: ${JSON.stringify(infoJson)}`);
   }
   const budgetJson = JSON.parse(runCli(["budget", "--json"]));
-  if (
-    !budgetJson.summary ||
-    typeof budgetJson.summary.estimatedDescriptionTokens !== "number"
-  ) {
-    throw new Error(
-      `Unexpected budget --json output: ${JSON.stringify(budgetJson)}`,
-    );
+  if (!budgetJson.summary || typeof budgetJson.summary.estimatedDescriptionTokens !== "number") {
+    throw new Error(`Unexpected budget --json output: ${JSON.stringify(budgetJson)}`);
   }
-  const routeJson = JSON.parse(
-    runCli(["route", "smoke", "testing", "--all", "--json"]),
-  );
+  const routeJson = JSON.parse(runCli(["route", "smoke", "testing", "--all", "--json"]));
   if (routeJson.scope !== "library" || !Array.isArray(routeJson.matches)) {
-    throw new Error(
-      `Unexpected route --all --json output: ${JSON.stringify(routeJson)}`,
-    );
+    throw new Error(`Unexpected route --all --json output: ${JSON.stringify(routeJson)}`);
   }
   const groupListJson = JSON.parse(runCli(["group", "list", "--json"]));
   if (typeof groupListJson.count !== "number" || !Array.isArray(groupListJson.groups)) {
-    throw new Error(
-      `Unexpected group list --json output: ${JSON.stringify(groupListJson)}`,
-    );
+    throw new Error(`Unexpected group list --json output: ${JSON.stringify(groupListJson)}`);
   }
   const globalListJson = JSON.parse(runCli(["global", "list", "--json"]));
   if (typeof globalListJson.count !== "number" || !Array.isArray(globalListJson.skills)) {
-    throw new Error(
-      `Unexpected global list --json output: ${JSON.stringify(globalListJson)}`,
-    );
+    throw new Error(`Unexpected global list --json output: ${JSON.stringify(globalListJson)}`);
   }
 
   // 6f3. v0.20.0 non-TTY / flag guardrails (`watch` requires TTY, `update -i --json` rejected)
@@ -365,32 +302,23 @@ try {
     );
   }
   const updateInteractiveJson = runCliAllowFail(["update", "-i", "--json"]);
-  if (
-    updateInteractiveJson.code !== 1 ||
-    !updateInteractiveJson.stderr.includes("--interactive")
-  ) {
+  if (updateInteractiveJson.code !== 1 || !updateInteractiveJson.stderr.includes("--interactive")) {
     throw new Error(
       `Expected update -i --json to exit 1 with error (got code=${updateInteractiveJson.code}, stderr=${updateInteractiveJson.stderr})`,
     );
   }
 
   // 6f4. v0.21.0 MCP config & named profiles
-  const mcpConfigJson = JSON.parse(
-    runCli(["mcp", "config", "--client", "claude", "--offline"]),
-  );
+  const mcpConfigJson = JSON.parse(runCli(["mcp", "config", "--client", "claude", "--offline"]));
   if (
     mcpConfigJson.mcpServers?.skillctl?.command !== "skillctl" ||
     !mcpConfigJson.mcpServers?.skillctl?.args?.includes("--offline")
   ) {
-    throw new Error(
-      `Unexpected mcp config output: ${JSON.stringify(mcpConfigJson)}`,
-    );
+    throw new Error(`Unexpected mcp config output: ${JSON.stringify(mcpConfigJson)}`);
   }
   const profileListJson = JSON.parse(runCli(["profile", "list", "--json"]));
   if (typeof profileListJson.count !== "number" || !Array.isArray(profileListJson.profiles)) {
-    throw new Error(
-      `Unexpected profile list --json output: ${JSON.stringify(profileListJson)}`,
-    );
+    throw new Error(`Unexpected profile list --json output: ${JSON.stringify(profileListJson)}`);
   }
   const raycastStatusJson = JSON.parse(runCli(["raycast", "status", "--json"]));
   if (!Array.isArray(raycastStatusJson.pinned)) {
@@ -409,22 +337,16 @@ try {
   runCli(["audit", "--format", "github"]);
 
   // 6g. `uninstall --yes --json` removes the skill cleanly from library
-  const uninstallJson = JSON.parse(
-    runCli(["uninstall", "smoke-beta", "--yes", "--json"]),
-  );
+  const uninstallJson = JSON.parse(runCli(["uninstall", "smoke-beta", "--yes", "--json"]));
   if (
     !Array.isArray(uninstallJson.removed) ||
     !uninstallJson.removed.includes("smoke-beta") ||
     fs.existsSync(path.join(smokeLibrary, "skills", "smoke-beta"))
   ) {
-    throw new Error(
-      `Unexpected uninstall --yes --json result: ${JSON.stringify(uninstallJson)}`,
-    );
+    throw new Error(`Unexpected uninstall --yes --json result: ${JSON.stringify(uninstallJson)}`);
   }
 
-  console.log(
-    `✓ Packaged CLI smoke test passed (${pkg.name}@${pkg.version}, ${tgzName})`,
-  );
+  console.log(`✓ Packaged CLI smoke test passed (${pkg.name}@${pkg.version}, ${tgzName})`);
 } finally {
   fs.rmSync(tmpRoot, { recursive: true, force: true });
 }

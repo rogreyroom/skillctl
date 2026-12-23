@@ -89,10 +89,7 @@ export async function runStatusCommand(options: {
     }
   }
   const projectActiveCount = combinedDescCharsBySkill.size;
-  const projectDescChars = [...combinedDescCharsBySkill.values()].reduce(
-    (sum, n) => sum + n,
-    0,
-  );
+  const projectDescChars = [...combinedDescCharsBySkill.values()].reduce((sum, n) => sum + n, 0);
   const projectPromptTokens = estimateTokens(projectDescChars);
   const projectBudgetHeavy =
     projectActiveCount > RECOMMENDED_MAX_PROJECT_SKILLS ||
@@ -213,8 +210,7 @@ export async function runStatusCommand(options: {
 
   const enabledTargets = [pc.cyan("~/.agents/skills")];
   if (config.agents.claude) enabledTargets.push(pc.cyan("~/.claude/skills"));
-  if (config.agents.antigravity)
-    enabledTargets.push(pc.cyan("~/.gemini/config/skills"));
+  if (config.agents.antigravity) enabledTargets.push(pc.cyan("~/.gemini/config/skills"));
   for (const extra of config.extraTargets?.global ?? []) {
     enabledTargets.push(pc.cyan(extra));
   }
@@ -226,9 +222,7 @@ export async function runStatusCommand(options: {
   const projectCounts = [
     pc.green(`${repoCount} repo`),
     pc.blue(`${localCount} local`),
-    unmanaged.length > 0
-      ? pc.yellow(`${unmanaged.length} unmanaged`)
-      : pc.dim("0 unmanaged"),
+    unmanaged.length > 0 ? pc.yellow(`${unmanaged.length} unmanaged`) : pc.dim("0 unmanaged"),
   ].join(pc.dim(" · "));
 
   const raycastValue = [
@@ -255,10 +249,7 @@ export async function runStatusCommand(options: {
     ...(config.activeProfile
       ? [["Profile", badge(config.activeProfile, "cyan")] as [string, string]]
       : []),
-    [
-      "Library",
-      `${pc.cyan(config.libraryPath)} ${pc.dim(`(${libraryCounts})`)}`,
-    ],
+    ["Library", `${pc.cyan(config.libraryPath)} ${pc.dim(`(${libraryCounts})`)}`],
     ...(config.extraLibraries && config.extraLibraries.length > 0
       ? [
           [
@@ -268,7 +259,12 @@ export async function runStatusCommand(options: {
         ]
       : []),
     ...(privateCount > 0
-      ? [["Private", `${pc.yellow(privateLibraryPath)} ${pc.dim("(git-ignored)")}`] as [string, string]]
+      ? [
+          ["Private", `${pc.yellow(privateLibraryPath)} ${pc.dim("(git-ignored)")}`] as [
+            string,
+            string,
+          ],
+        ]
       : []),
     ["Targets", enabledTargets.join(pc.dim(", "))],
     ...(config.extraTargets?.project?.length
@@ -297,10 +293,7 @@ export async function runStatusCommand(options: {
 
   if (options.workspaces) {
     console.log(
-      sectionHeader(
-        "Monorepo Workspaces",
-        `${workspaceSummaries.length} workspace manifest(s)`,
-      ),
+      sectionHeader("Monorepo Workspaces", `${workspaceSummaries.length} workspace manifest(s)`),
     );
     if (workspaceSummaries.length === 0) {
       console.log(

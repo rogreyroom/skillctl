@@ -15,11 +15,7 @@ import {
   resolveSafeChildPath,
 } from "../paths.js";
 import { sanitizeTerminalText } from "../ui.js";
-import {
-  compareSemver,
-  fetchLatestVersion,
-  writeUpdateCache,
-} from "../update-check.js";
+import { compareSemver, fetchLatestVersion, writeUpdateCache } from "../update-check.js";
 import { PKG_NAME, PKG_VERSION } from "../version.js";
 import { runInstallCommand } from "./install.js";
 
@@ -31,10 +27,7 @@ export interface UpgradeInstallDetection {
 }
 
 export function detectInstallMethod(
-  pkgRoot: string = path.resolve(
-    path.dirname(fileURLToPath(import.meta.url)),
-    "../..",
-  ),
+  pkgRoot: string = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../.."),
   argv1: string = process.argv[1] ?? "",
 ): UpgradeInstallDetection {
   const isLocalCheckout = fs.existsSync(path.join(pkgRoot, ".git"));
@@ -240,11 +233,7 @@ async function refreshBundledSkillsAfterUpgrade(options: {
       );
     }
     if (privateSkipped.length > 0) {
-      console.log(
-        pc.dim(
-          `${indent}Skipping private skill(s): ${privateSkipped.join(", ")}.`,
-        ),
-      );
+      console.log(pc.dim(`${indent}Skipping private skill(s): ${privateSkipped.join(", ")}.`));
     }
     if (thirdPartySkipped.length > 0) {
       console.log(
@@ -259,7 +248,11 @@ async function refreshBundledSkillsAfterUpgrade(options: {
   let excludeSkills: string[] | null = null;
   if (options.explicitBundled) {
     if (excludedList.length > 0) {
-      if (state && state.allBundled.every((n) => excludedList.includes(n)) && !options.useSubprocess) {
+      if (
+        state &&
+        state.allBundled.every((n) => excludedList.includes(n)) &&
+        !options.useSubprocess
+      ) {
         logSkippedNotes("");
         return;
       }
@@ -287,12 +280,8 @@ async function refreshBundledSkillsAfterUpgrade(options: {
     cliArgs.push("--global");
   }
 
-  const label = targetSkills
-    ? targetSkills.join(", ")
-    : "all built-in companion skills";
-  console.log(
-    `\n${pc.cyan("◆")} Refreshing bundled skill(s) (${pc.bold(label)})...`,
-  );
+  const label = targetSkills ? targetSkills.join(", ") : "all built-in companion skills";
+  console.log(`\n${pc.cyan("◆")} Refreshing bundled skill(s) (${pc.bold(label)})...`);
   logSkippedNotes("  ");
 
   try {
@@ -312,15 +301,9 @@ async function refreshBundledSkillsAfterUpgrade(options: {
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     console.error(
-      pc.yellow(
-        `! Could not refresh bundled skill(s) automatically: ${sanitizeTerminalText(msg)}`,
-      ),
+      pc.yellow(`! Could not refresh bundled skill(s) automatically: ${sanitizeTerminalText(msg)}`),
     );
-    console.error(
-      pc.dim(
-        `  Run manually: skillctl ${cliArgs.join(" ")}`,
-      ),
-    );
+    console.error(pc.dim(`  Run manually: skillctl ${cliArgs.join(" ")}`));
     process.exitCode = 1;
   }
 }
@@ -343,9 +326,7 @@ export interface UpgradeCommandOptions {
   runSkillctlFn?: (args: string[]) => void;
 }
 
-export async function runUpgradeCommand(
-  options: UpgradeCommandOptions = {},
-): Promise<void> {
+export async function runUpgradeCommand(options: UpgradeCommandOptions = {}): Promise<void> {
   const currentVersion = options.currentVersion ?? PKG_VERSION;
   const pkgName = options.pkgName ?? PKG_NAME;
   if (isOfflineMode(options.offline)) {
@@ -406,9 +387,7 @@ export async function runUpgradeCommand(
       );
     } else {
       console.error(
-        pc.red(
-          `Could not check latest version of ${pkgName} from registry.npmjs.org.`,
-        ),
+        pc.red(`Could not check latest version of ${pkgName} from registry.npmjs.org.`),
       );
     }
     process.exitCode = 1;
@@ -473,9 +452,7 @@ export async function runUpgradeCommand(
   }
 
   if (detected.isLocalCheckout && !options.manager) {
-    console.log(
-      `${pc.yellow("!")} skillctl appears to be running from a local git checkout.`,
-    );
+    console.log(`${pc.yellow("!")} skillctl appears to be running from a local git checkout.`);
     console.log(
       `  Update via ${pc.bold("git pull && pnpm build")}, or pass ${pc.bold("--manager npm|pnpm|bun")} to install globally.`,
     );
@@ -522,9 +499,7 @@ export async function runUpgradeCommand(
 
   try {
     runExec(upgradeCmd.cmd, upgradeCmd.args);
-    console.log(
-      `\n${pc.green("✓")} Upgraded ${pkgName} to ${pc.bold(`v${safeLatest}`)}!`,
-    );
+    console.log(`\n${pc.green("✓")} Upgraded ${pkgName} to ${pc.bold(`v${safeLatest}`)}!`);
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     console.error(pc.red(`\nUpgrade failed: ${sanitizeTerminalText(msg)}`));

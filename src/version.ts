@@ -7,10 +7,7 @@ interface PackageMeta {
 
 function readPackageMeta(): PackageMeta {
   try {
-    const raw = fs.readFileSync(
-      new URL("../package.json", import.meta.url),
-      "utf8",
-    );
+    const raw = fs.readFileSync(new URL("../package.json", import.meta.url), "utf8");
     const parsed = JSON.parse(raw) as Partial<PackageMeta>;
     return {
       name: typeof parsed.name === "string" ? parsed.name : "@rogreyroom/skillctl",

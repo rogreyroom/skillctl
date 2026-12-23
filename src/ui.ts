@@ -29,16 +29,11 @@ export function sanitizeTerminalMultiline(str: string): string {
 }
 
 function escapeGitHubData(str: string): string {
-  return sanitizeTerminalText(str)
-    .replace(/%/g, "%25")
-    .replace(/\r/g, "%0D")
-    .replace(/\n/g, "%0A");
+  return sanitizeTerminalText(str).replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
 }
 
 function escapeGitHubProperty(str: string): string {
-  return escapeGitHubData(str)
-    .replace(/:/g, "%3A")
-    .replace(/,/g, "%2C");
+  return escapeGitHubData(str).replace(/:/g, "%3A").replace(/,/g, "%2C");
 }
 
 /**
@@ -57,11 +52,7 @@ export function formatGitHubAnnotation(opts: {
   if (opts.file) {
     props.push(`file=${escapeGitHubProperty(opts.file)}`);
   }
-  if (
-    typeof opts.line === "number" &&
-    Number.isInteger(opts.line) &&
-    opts.line > 0
-  ) {
+  if (typeof opts.line === "number" && Number.isInteger(opts.line) && opts.line > 0) {
     props.push(`line=${opts.line}`);
   }
   if (opts.title) {
@@ -83,7 +74,12 @@ export function truncate(text: string, maxLen: number): string {
   if (maxLen <= 1) return "";
   const chars = Array.from(text);
   if (chars.length <= maxLen) return text;
-  return chars.slice(0, maxLen - 1).join("").trimEnd() + "…";
+  return (
+    chars
+      .slice(0, maxLen - 1)
+      .join("")
+      .trimEnd() + "…"
+  );
 }
 
 export function padEndVisible(str: string, targetLen: number): string {
@@ -176,10 +172,7 @@ export function renderCard(title: string, rows: Array<[string, string]>): string
   for (const [label, value] of rows) {
     const wrapped = wrapText(value, maxValueWidth);
     wrapped.forEach((line, idx) => {
-      const prefix =
-        idx === 0
-          ? pc.dim(padEndVisible(label, labelWidth))
-          : " ".repeat(labelWidth);
+      const prefix = idx === 0 ? pc.dim(padEndVisible(label, labelWidth)) : " ".repeat(labelWidth);
       contentLines.push(`${prefix}  ${line}`);
     });
   }
@@ -191,10 +184,7 @@ export function renderCard(title: string, rows: Array<[string, string]>): string
   const innerWidth = Math.min(Math.max(maxContentWidth, 44), maxInner);
 
   const titlePart = ` ${pc.bold(pc.cyan(displayTitle))} `;
-  const topFill = Math.max(
-    1,
-    innerWidth + 2 - visibleLength(titlePart) - 1,
-  );
+  const topFill = Math.max(1, innerWidth + 2 - visibleLength(titlePart) - 1);
   const top = `${pc.dim("╭─")}${titlePart}${pc.dim("─".repeat(topFill) + "╮")}`;
   const bottom = pc.dim(`╰${"─".repeat(innerWidth + 2)}╯`);
 
@@ -215,8 +205,7 @@ export function formatSkillRow(opts: {
   const termWidth = getTerminalWidth();
   const safeName = sanitizeTerminalText(opts.name);
   const paddedName = padEndVisible(pc.bold(safeName), opts.nameWidth);
-  const badgeStr =
-    opts.badges && opts.badges.length > 0 ? ` ${opts.badges.join(" ")}` : "";
+  const badgeStr = opts.badges && opts.badges.length > 0 ? ` ${opts.badges.join(" ")}` : "";
   const prefix = `  ${icons.bullet} ${paddedName}${badgeStr}`;
 
   if (!opts.description) return prefix;

@@ -33,10 +33,7 @@ import {
   syncProject,
   syncRaycast,
 } from "../linker.js";
-import {
-  parseNpmInstallSource,
-  resolveLocalSkillSource,
-} from "../install/sources.js";
+import { parseNpmInstallSource, resolveLocalSkillSource } from "../install/sources.js";
 import { runInstallCommand } from "./install.js";
 import {
   getPrivateLibraryPath,
@@ -104,19 +101,10 @@ export async function runProjectAddCommand(
   let projectDir: string;
   if (options.workspace) {
     try {
-      const resolved = await resolveWorkspaceProjectDir(
-        options.dir,
-        options.workspace,
-      );
+      const resolved = await resolveWorkspaceProjectDir(options.dir, options.workspace);
       projectDir = resolved.workspaceDir;
     } catch (err) {
-      console.error(
-        pc.red(
-          sanitizeTerminalText(
-            err instanceof Error ? err.message : String(err),
-          ),
-        ),
-      );
+      console.error(pc.red(sanitizeTerminalText(err instanceof Error ? err.message : String(err))));
       process.exitCode = 1;
       return;
     }
@@ -154,16 +142,12 @@ export async function runProjectAddCommand(
   if (targets.length === 0) {
     if (!isInteractiveTty()) {
       console.error(
-        pc.red(
-          "Provide at least one skill name (`skillctl add <skill>`) in non-interactive mode.",
-        ),
+        pc.red("Provide at least one skill name (`skillctl add <skill>`) in non-interactive mode."),
       );
       process.exitCode = 1;
       return;
     }
-    const candidates = librarySkills.filter(
-      (s) => !mergedSkills[s.name] && !globalSet.has(s.name),
-    );
+    const candidates = librarySkills.filter((s) => !mergedSkills[s.name] && !globalSet.has(s.name));
     if (candidates.length === 0) {
       console.log(pc.yellow("No additional library skills available to add."));
       return;
@@ -185,9 +169,7 @@ export async function runProjectAddCommand(
     const expanded = expandSkillTargets(targets, index);
     if (expanded.unknownGroups.length > 0) {
       console.error(
-        pc.red(
-          `Unknown skill group(s) in index.yaml: ${expanded.unknownGroups.join(", ")}`,
-        ),
+        pc.red(`Unknown skill group(s) in index.yaml: ${expanded.unknownGroups.join(", ")}`),
       );
       process.exitCode = 1;
       return;
@@ -197,9 +179,7 @@ export async function runProjectAddCommand(
 
   const missing = targets.filter((n) => !availableNames.has(n));
   if (missing.length > 0) {
-    console.error(
-      pc.red(`Unknown skill(s) not in library: ${missing.join(", ")}`),
-    );
+    console.error(pc.red(`Unknown skill(s) not in library: ${missing.join(", ")}`));
     process.exitCode = 1;
     return;
   }
@@ -243,12 +223,10 @@ export async function runProjectAddCommand(
   const blockedPrivateCopy: string[] = [];
 
   for (const name of targets) {
-    const isPrivateSkill = Boolean(
-      skillByName.get(name)?.isPrivate || index.skills[name]?.private,
-    );
+    const isPrivateSkill = Boolean(skillByName.get(name)?.isPrivate || index.skills[name]?.private);
     const mode = options.temp
       ? "link"
-      : explicitMode ?? index.skills[name]?.defaultMode ?? "link";
+      : (explicitMode ?? index.skills[name]?.defaultMode ?? "link");
 
     if (options.temp) {
       if (sharedManifest.skills[name]?.mode === "copy") {
@@ -350,9 +328,7 @@ export async function runProjectAddCommand(
 
   await trackProject(config, projectDir);
   const result = await syncProject(projectDir, config, undefined, {
-    ...(switchedToLinkNames.size > 0
-      ? { replaceRealDirSkills: switchedToLinkNames }
-      : {}),
+    ...(switchedToLinkNames.size > 0 ? { replaceRealDirSkills: switchedToLinkNames } : {}),
   });
 
   const addedNames = targets.filter((n) => !blockedPrivateCopy.includes(n));
@@ -372,19 +348,10 @@ export async function runProjectRmCommand(
   let projectDir: string;
   if (options.workspace) {
     try {
-      const resolved = await resolveWorkspaceProjectDir(
-        options.dir,
-        options.workspace,
-      );
+      const resolved = await resolveWorkspaceProjectDir(options.dir, options.workspace);
       projectDir = resolved.workspaceDir;
     } catch (err) {
-      console.error(
-        pc.red(
-          sanitizeTerminalText(
-            err instanceof Error ? err.message : String(err),
-          ),
-        ),
-      );
+      console.error(pc.red(sanitizeTerminalText(err instanceof Error ? err.message : String(err))));
       process.exitCode = 1;
       return;
     }
@@ -404,9 +371,7 @@ export async function runProjectRmCommand(
   if (targets.length === 0) {
     if (!isInteractiveTty()) {
       console.error(
-        pc.red(
-          "Provide at least one skill name (`skillctl rm <skill>`) in non-interactive mode.",
-        ),
+        pc.red("Provide at least one skill name (`skillctl rm <skill>`) in non-interactive mode."),
       );
       process.exitCode = 1;
       return;
@@ -428,9 +393,7 @@ export async function runProjectRmCommand(
     const expanded = expandSkillTargets(targets, index);
     if (expanded.unknownGroups.length > 0) {
       console.error(
-        pc.red(
-          `Unknown skill group(s) in index.yaml: ${expanded.unknownGroups.join(", ")}`,
-        ),
+        pc.red(`Unknown skill group(s) in index.yaml: ${expanded.unknownGroups.join(", ")}`),
       );
       process.exitCode = 1;
       return;
@@ -455,12 +418,7 @@ export async function runProjectRmCommand(
       found = true;
     }
     if (found) {
-      await removeProjectSkillFiles(
-        projectDir,
-        name,
-        useClaude,
-        config.extraTargets?.project,
-      );
+      await removeProjectSkillFiles(projectDir, name, useClaude, config.extraTargets?.project);
       if (wasTemp && isSafeSkillSegment(name)) {
         await fs.rm(resolveSafeChildPath(projectTempDir, name), {
           recursive: true,
@@ -522,9 +480,7 @@ async function installMissingProjectSkills(
     const resolved = await resolveSkillSourceDir(config, skillName);
     if (resolved) continue;
 
-    const isPrivate = Boolean(
-      entry.private || index.skills[skillName]?.private,
-    );
+    const isPrivate = Boolean(entry.private || index.skills[skillName]?.private);
     if (isPrivate) continue;
 
     const source = entry.source ?? index.skills[skillName]?.source;
@@ -562,7 +518,12 @@ async function installMissingProjectSkills(
 
   const attempted: string[] = [];
   const skippedOffline: string[] = [];
-  for (const { source, commit, names, expectedHashes: bucketHashes } of bySourceAndCommit.values()) {
+  for (const {
+    source,
+    commit,
+    names,
+    expectedHashes: bucketHashes,
+  } of bySourceAndCommit.values()) {
     if (offline) {
       const localDir = await resolveLocalSkillSource(source);
       if (!localDir) {
@@ -586,9 +547,7 @@ async function installMissingProjectSkills(
       overwrite: false,
       recordPin: false,
       strictIntegrity,
-      ...(Object.keys(bucketHashes).length > 0
-        ? { expectedHashes: bucketHashes }
-        : {}),
+      ...(Object.keys(bucketHashes).length > 0 ? { expectedHashes: bucketHashes } : {}),
       ...(commit ? { pin: commit } : {}),
     });
     attempted.push(...names);
@@ -653,7 +612,9 @@ export async function runProjectSyncCommand(options: {
     return;
   }
   if (options.all && (options.workspace || options.workspaces)) {
-    console.error(pc.red("Cannot combine --all with --workspace or --workspaces on `skillctl sync`."));
+    console.error(
+      pc.red("Cannot combine --all with --workspace or --workspaces on `skillctl sync`."),
+    );
     process.exitCode = 1;
     return;
   }
@@ -833,19 +794,10 @@ export async function runProjectSyncCommand(options: {
   let projectDir: string;
   if (options.workspace) {
     try {
-      const resolved = await resolveWorkspaceProjectDir(
-        options.dir,
-        options.workspace,
-      );
+      const resolved = await resolveWorkspaceProjectDir(options.dir, options.workspace);
       projectDir = resolved.workspaceDir;
     } catch (err) {
-      console.error(
-        pc.red(
-          sanitizeTerminalText(
-            err instanceof Error ? err.message : String(err),
-          ),
-        ),
-      );
+      console.error(pc.red(sanitizeTerminalText(err instanceof Error ? err.message : String(err))));
       process.exitCode = 1;
       return;
     }
@@ -858,16 +810,12 @@ export async function runProjectSyncCommand(options: {
   if (!existing.local) {
     const gitInfo = await resolveGitInfo(projectDir);
     if (gitInfo?.isWorktree && gitInfo.mainWorktreeDir !== projectDir) {
-      const mainLoaded = await loadMergedProjectManifest(
-        gitInfo.mainWorktreeDir,
-      );
+      const mainLoaded = await loadMergedProjectManifest(gitInfo.mainWorktreeDir);
       if (mainLoaded.local && Object.keys(mainLoaded.local.skills).length > 0) {
         await saveProjectLocalManifest(projectDir, mainLoaded.local);
         existing = await loadMergedProjectManifest(projectDir);
         console.log(
-          pc.dim(
-            `Inherited .skillctl.local.json from main worktree (${gitInfo.mainWorktreeDir}).`,
-          ),
+          pc.dim(`Inherited .skillctl.local.json from main worktree (${gitInfo.mainWorktreeDir}).`),
         );
       }
     }
@@ -889,10 +837,7 @@ export async function runProjectSyncCommand(options: {
       Boolean(options.strict),
       isOffline,
     );
-    if (
-      options.strict &&
-      (installRes.integrityFailed || installRes.skippedOffline.length > 0)
-    ) {
+    if (options.strict && (installRes.integrityFailed || installRes.skippedOffline.length > 0)) {
       console.error(
         pc.red(
           installRes.integrityFailed
@@ -928,9 +873,7 @@ export async function runProjectSyncCommand(options: {
     );
   }
   if (result.missing.length > 0) {
-    console.log(
-      pc.yellow(`Missing in library: ${result.missing.join(", ")}`),
-    );
+    console.log(pc.yellow(`Missing in library: ${result.missing.join(", ")}`));
     if (!options.installMissing) {
       console.log(
         pc.dim(
@@ -952,10 +895,12 @@ export async function runProjectSyncCommand(options: {
   }
 }
 
-export async function runPruneCommand(options: {
-  dryRun?: boolean;
-  json?: boolean;
-} = {}): Promise<void> {
+export async function runPruneCommand(
+  options: {
+    dryRun?: boolean;
+    json?: boolean;
+  } = {},
+): Promise<void> {
   const config = await loadConfig();
   const keptProjects: string[] = [];
   const removedProjects: string[] = [];
@@ -969,10 +914,7 @@ export async function runPruneCommand(options: {
   }
 
   let clearedRaycastActive: string | null = null;
-  if (
-    config.raycast.activeProject &&
-    !(await pathExists(config.raycast.activeProject))
-  ) {
+  if (config.raycast.activeProject && !(await pathExists(config.raycast.activeProject))) {
     clearedRaycastActive = config.raycast.activeProject;
   }
 
@@ -1008,20 +950,14 @@ export async function runPruneCommand(options: {
 
   if (!changed) {
     console.log(
-      pc.green(
-        `Nothing to prune (${keptProjects.length} tracked project(s) all exist).`,
-      ),
+      pc.green(`Nothing to prune (${keptProjects.length} tracked project(s) all exist).`),
     );
     return;
   }
 
   const verb = options.dryRun ? "Would remove" : "Removed";
   if (removedProjects.length > 0) {
-    console.log(
-      pc.yellow(
-        `${verb} ${removedProjects.length} stale tracked project(s):`,
-      ),
-    );
+    console.log(pc.yellow(`${verb} ${removedProjects.length} stale tracked project(s):`));
     for (const dir of removedProjects) {
       console.log(`  ${pc.dim("•")} ${dir}`);
     }
@@ -1102,7 +1038,7 @@ export async function runListCommand(options: {
   // Only consult ephemeral `temp` skill metadata in project mode (-p) so library mode never gets shadowed
   const getSkillMeta = (name: string): SkillInfo | undefined =>
     options.project && localSkills[name]?.temp
-      ? tempByName.get(name) ?? libraryByName.get(name)
+      ? (tempByName.get(name) ?? libraryByName.get(name))
       : libraryByName.get(name);
 
   if (options.json) {
@@ -1118,9 +1054,9 @@ export async function runListCommand(options: {
         const libMeta = libraryByName.get(name);
         return Boolean(
           libMeta?.isPrivate ||
-            sharedSkills[name]?.private ||
-            localSkills[name]?.private ||
-            (!libMeta?.isReadOnly && getOwnIndexEntry(name)?.private),
+          sharedSkills[name]?.private ||
+          localSkills[name]?.private ||
+          (!libMeta?.isReadOnly && getOwnIndexEntry(name)?.private),
         );
       });
     }
@@ -1136,10 +1072,10 @@ export async function runListCommand(options: {
         description: meta?.description ?? null,
         private: Boolean(
           libraryByName.get(name)?.isPrivate ||
-            meta?.isPrivate ||
-            sharedSkills[name]?.private ||
-            localSkills[name]?.private ||
-            (!meta?.isReadOnly && getOwnIndexEntry(name)?.private),
+          meta?.isPrivate ||
+          sharedSkills[name]?.private ||
+          localSkills[name]?.private ||
+          (!meta?.isReadOnly && getOwnIndexEntry(name)?.private),
         ),
         readOnly: Boolean(meta?.isReadOnly),
         ...(meta?.sourceLibrary ? { sourceLibrary: meta.sourceLibrary } : {}),
@@ -1148,7 +1084,7 @@ export async function runListCommand(options: {
         local: localSkills[name]?.mode ?? null,
         temp: Boolean(localSkills[name]?.temp),
         raycastPinned: raycastPinned.has(name),
-        tags: meta?.isReadOnly ? [] : getOwnIndexEntry(name)?.tags ?? [],
+        tags: meta?.isReadOnly ? [] : (getOwnIndexEntry(name)?.tags ?? []),
         issues: meta?.issues.length ?? 0,
       };
     });
@@ -1187,17 +1123,12 @@ export async function runListCommand(options: {
           (!options.private ||
             Boolean(
               libraryByName.get(name)?.isPrivate ||
-                sharedSkills[name]?.private ||
-                localSkills[name]?.private,
+              sharedSkills[name]?.private ||
+              localSkills[name]?.private,
             )),
       );
 
-    console.log(
-      sectionHeader(
-        `Project: ${path.basename(projectDir)}`,
-        projectDir,
-      ),
-    );
+    console.log(sectionHeader(`Project: ${path.basename(projectDir)}`, projectDir));
 
     const nameWidth = Math.min(
       30,
@@ -1217,19 +1148,17 @@ export async function runListCommand(options: {
         const meta = getSkillMeta(name);
         const isPrivate = Boolean(
           libraryByName.get(name)?.isPrivate ||
-            meta?.isPrivate ||
-            sharedSkills[name]?.private ||
-            localSkills[name]?.private ||
-            index.skills[name]?.private,
+          meta?.isPrivate ||
+          sharedSkills[name]?.private ||
+          localSkills[name]?.private ||
+          index.skills[name]?.private,
         );
         const badges: string[] = [];
         if (isPrivate) badges.push(badge("private", "yellow"));
         if (sharedSkills[name]) {
           badges.push(
             badge(
-              sharedSkills[name].private
-                ? "repo:private-ref"
-                : `repo:${sharedSkills[name].mode}`,
+              sharedSkills[name].private ? "repo:private-ref" : `repo:${sharedSkills[name].mode}`,
               "green",
             ),
           );
@@ -1241,9 +1170,7 @@ export async function runListCommand(options: {
               : badge(`local:${localSkills[name].mode}`, "blue"),
           );
         }
-        const installed = await pathExists(
-          path.join(getProjectAgentsSkillsDir(projectDir), name),
-        );
+        const installed = await pathExists(path.join(getProjectAgentsSkillsDir(projectDir), name));
         if (!installed) {
           badges.push(
             badge(
@@ -1282,9 +1209,7 @@ export async function runListCommand(options: {
 
     const filteredGlobals = index.global.filter((name) => hasTag(name));
     if (filteredGlobals.length > 0) {
-      console.log(
-        sectionHeader("Global skills", "also active in this project"),
-      );
+      console.log(sectionHeader("Global skills", "also active in this project"));
       for (const name of filteredGlobals) {
         const meta = libraryByName.get(name);
         const badges = [badge("global", "cyan")];
@@ -1322,11 +1247,7 @@ export async function runListCommand(options: {
 
   if (librarySkills.length === 0) {
     console.log(
-      pc.dim(
-        options.private
-          ? "  (no private skills installed)"
-          : "  (no skills in library)",
-      ),
+      pc.dim(options.private ? "  (no private skills installed)" : "  (no skills in library)"),
     );
   } else {
     for (const skill of librarySkills) {
@@ -1351,8 +1272,7 @@ export async function runListCommand(options: {
             : badge(`local:${localSkills[skill.name].mode}`, "blue"),
         );
       }
-      if (raycastPinned.has(skill.name))
-        badges.push(badge("raycast", "magenta"));
+      if (raycastPinned.has(skill.name)) badges.push(badge("raycast", "magenta"));
       if (!skill.isReadOnly) {
         for (const t of getOwnIndexEntry(skill.name)?.tags ?? []) {
           badges.push(badge(`#${t}`, "dim"));

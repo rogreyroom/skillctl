@@ -22,10 +22,7 @@ import {
   runUnpinCommand,
   runUpdateCommand,
 } from "../src/commands/install.js";
-import {
-  runProjectAddCommand,
-  runProjectSyncCommand,
-} from "../src/commands/project.js";
+import { runProjectAddCommand, runProjectSyncCommand } from "../src/commands/project.js";
 import { runTryCommand } from "../src/commands/try.js";
 import {
   createDefaultConfig,
@@ -40,9 +37,7 @@ import {
   discoverProjectUnmanagedSkills,
   inspectSkillDir,
   loadLibraryIndex,
-  saveLibraryIndex,
 } from "../src/library.js";
-import { syncProject } from "../src/linker.js";
 import {
   getGlobalAgentsSkillsDir,
   getLibrarySkillsDir,
@@ -154,9 +149,7 @@ describe("Phase 2 features: find, try, pinning/lockfile, evals, extract, AGENTS/
       const parsed = JSON.parse(logs.join("\n"));
       expect(parsed.count).toBe(1);
       expect(parsed.results[0].source).toBe("antfu/skills");
-      expect(parsed.results[0].installCommand).toBe(
-        "skillctl install antfu/skills --skill vitest",
-      );
+      expect(parsed.results[0].installCommand).toBe("skillctl install antfu/skills --skill vitest");
     } finally {
       spy.mockRestore();
     }
@@ -280,7 +273,9 @@ describe("Phase 2 features: find, try, pinning/lockfile, evals, extract, AGENTS/
         fs.access(path.join(getLibrarySkillsDir(libraryPath), "shelf-skill", "SKILL.md")),
       ).resolves.toBeUndefined();
       expect((await loadLibraryIndex(libraryPath)).global).not.toContain("shelf-skill");
-      expect((await loadMergedProjectManifest(projectDir)).local?.skills["shelf-skill"]).toBeUndefined();
+      expect(
+        (await loadMergedProjectManifest(projectDir)).local?.skills["shelf-skill"],
+      ).toBeUndefined();
 
       // Conflicting scope flags fail cleanly
       process.exitCode = 0;
@@ -302,9 +297,7 @@ describe("Phase 2 features: find, try, pinning/lockfile, evals, extract, AGENTS/
       await runTryCommand(undefined, { clean: true, dir: projectDir, json: true });
       const cleanJson = JSON.parse(logs.join("\n"));
       expect(cleanJson.removed).toEqual(["lib-temp"]);
-      await expect(
-        fs.access(getProjectTempSkillsDir(projectDir)),
-      ).rejects.toThrow();
+      await expect(fs.access(getProjectTempSkillsDir(projectDir))).rejects.toThrow();
     } finally {
       logSpy.mockRestore();
       errSpy.mockRestore();
@@ -495,8 +488,7 @@ describe("Phase 2 features: find, try, pinning/lockfile, evals, extract, AGENTS/
         agent: "claude",
         strict: true,
         json: true,
-        agentRunner: async ({ prompt }) =>
-          `Verified vitest output for prompt: ${prompt}`,
+        agentRunner: async ({ prompt }) => `Verified vitest output for prompt: ${prompt}`,
       });
       expect(process.exitCode).toBe(0);
       const evalRes = JSON.parse(logs.join("\n"));
@@ -565,10 +557,7 @@ describe("Phase 2 features: find, try, pinning/lockfile, evals, extract, AGENTS/
       expect(extJson.skill).toBe("database-migrations");
       expect(extJson.replacedInSource).toBe(true);
 
-      const extractedDir = path.join(
-        getLibrarySkillsDir(libraryPath),
-        "database-migrations",
-      );
+      const extractedDir = path.join(getLibrarySkillsDir(libraryPath), "database-migrations");
       const extInfo = await inspectSkillDir(extractedDir);
       expect(extInfo.issues).toEqual([]);
       const extAudit = await auditSkillDir(extractedDir, "database-migrations");
@@ -667,7 +656,8 @@ describe("Phase 2 features: find, try, pinning/lockfile, evals, extract, AGENTS/
     const libraryPath = path.join(tmpHome, "dotfiles", "agent-skills");
     const projectDir = path.join(tmpHome, "projects", "hardening-app");
     await fs.mkdir(projectDir, { recursive: true });
-    const config = createDefaultConfig(libraryPath);
+    const config = createDefaultConfig();
+    config.libraryPath = libraryPath;
     config.agents.claude = false;
     await saveConfig(config);
 
@@ -692,7 +682,9 @@ describe("Phase 2 features: find, try, pinning/lockfile, evals, extract, AGENTS/
       );
       await execFileAsync("git", ["add", "."], { cwd: gitRepo });
       await execFileAsync("git", ["commit", "-m", "init"], { cwd: gitRepo });
-      const { stdout: shaOut } = await execFileAsync("git", ["rev-parse", "HEAD"], { cwd: gitRepo });
+      const { stdout: shaOut } = await execFileAsync("git", ["rev-parse", "HEAD"], {
+        cwd: gitRepo,
+      });
       const sha = shaOut.trim();
 
       await saveProjectManifest(projectDir, {
@@ -800,11 +792,7 @@ describe("Phase 2 features: find, try, pinning/lockfile, evals, extract, AGENTS/
       // Symlink escaping project dir is blocked (uses directory junction on win32 so it runs without admin)
       const outsideDir = path.join(tmpHome, "outside-secret-dir");
       await fs.mkdir(outsideDir, { recursive: true });
-      await fs.writeFile(
-        path.join(outsideDir, "secret.md"),
-        "## Secret\nSensitive text\n",
-        "utf8",
-      );
+      await fs.writeFile(path.join(outsideDir, "secret.md"), "## Secret\nSensitive text\n", "utf8");
       await fs.symlink(
         outsideDir,
         path.join(projectDir, "escape-link"),
@@ -828,9 +816,9 @@ describe("Phase 2 features: find, try, pinning/lockfile, evals, extract, AGENTS/
       expect(process.exitCode).toBe(1);
 
       // 4. `find` rejects NaN limit and shell metacharacters / traversal sources
-      await expect(
-        searchRemoteSkills("vitest", { limit: Number.NaN }),
-      ).rejects.toThrow(/Invalid --limit/);
+      await expect(searchRemoteSkills("vitest", { limit: Number.NaN })).rejects.toThrow(
+        /Invalid --limit/,
+      );
 
       const maliciousFetch: typeof fetch = async () =>
         new Response(
@@ -860,19 +848,13 @@ describe("Phase 2 features: find, try, pinning/lockfile, evals, extract, AGENTS/
       const findJson = JSON.parse(logs.join("\n"));
       expect(findJson.results[0].isGitHubRepo).toBe(false);
       expect(findJson.results[0].installCommand).toBeNull();
-      expect(findJson.results[1].installCommand).toBe(
-        "skillctl install org/repo --skill ok-skill",
-      );
-      expect(findJson.results[1].tryCommand).toBe(
-        "skillctl try org/repo --skill ok-skill",
-      );
+      expect(findJson.results[1].installCommand).toBe("skillctl install org/repo --skill ok-skill");
+      expect(findJson.results[1].tryCommand).toBe("skillctl try org/repo --skill ok-skill");
 
       // skills.sh URL parsing + helpful error for bare https://skills.sh
       expect(parseGitSource("https://skills.sh")).toBeNull();
       expect(parseGitSource("https://skills.sh/")).toBeNull();
-      expect(
-        parseGitSource("https://skills.sh/tailscale/tailscale-skill/tailscale"),
-      ).toEqual({
+      expect(parseGitSource("https://skills.sh/tailscale/tailscale-skill/tailscale")).toEqual({
         repoUrl: "https://github.com/tailscale/tailscale-skill.git",
         canonicalSource: "tailscale/tailscale-skill",
         skillHint: "tailscale",
@@ -903,9 +885,7 @@ describe("Phase 2 features: find, try, pinning/lockfile, evals, extract, AGENTS/
         agent: "claude",
         agentRunner: async ({ cwd }) => {
           try {
-            await fs.access(
-              path.join(cwd, ".agents", "skills", "eval-strip", "evals.yaml"),
-            );
+            await fs.access(path.join(cwd, ".agents", "skills", "eval-strip", "evals.yaml"));
             evalYamlVisibleInWorkspace = true;
           } catch {
             evalYamlVisibleInWorkspace = false;
@@ -919,10 +899,7 @@ describe("Phase 2 features: find, try, pinning/lockfile, evals, extract, AGENTS/
       // 6. Stateless CI `doctor` passes for committed --copy skills when central library doesn't exist,
       //    and catches tampered on-disk hash mismatch
       const ciProjectDir = path.join(tmpHome, "ci-repo");
-      const committedSkillDir = path.join(
-        getProjectAgentsSkillsDir(ciProjectDir),
-        "repo-skill",
-      );
+      const committedSkillDir = path.join(getProjectAgentsSkillsDir(ciProjectDir), "repo-skill");
       await fs.mkdir(committedSkillDir, { recursive: true });
       await fs.writeFile(
         path.join(committedSkillDir, "SKILL.md"),
@@ -946,9 +923,7 @@ describe("Phase 2 features: find, try, pinning/lockfile, evals, extract, AGENTS/
       // Tamper committed copy -> doctor catches copied-skill-hash-mismatch
       await fs.appendFile(path.join(committedSkillDir, "SKILL.md"), "\nTampered!\n");
       const ciTamperedIssues = await runDoctor(statelessConfig, ciProjectDir);
-      expect(
-        ciTamperedIssues.some((i) => i.code === "copied-skill-hash-mismatch"),
-      ).toBe(true);
+      expect(ciTamperedIssues.some((i) => i.code === "copied-skill-hash-mismatch")).toBe(true);
     } finally {
       logSpy.mockRestore();
       errSpy.mockRestore();

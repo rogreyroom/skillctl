@@ -58,13 +58,7 @@ import {
   resolveProjectDir,
   resolveSafeChildPath,
 } from "../paths.js";
-import {
-  badge,
-  icons,
-  isInteractiveTty,
-  sanitizeTerminalText,
-  sectionHeader,
-} from "../ui.js";
+import { badge, icons, isInteractiveTty, sanitizeTerminalText, sectionHeader } from "../ui.js";
 import {
   findSkillDirsRecursive,
   formatInvalidSourceHint,
@@ -120,9 +114,7 @@ export async function runTryCommand(
         `Refusing to try project skills in your home directory (${projectDir}) because ~/.agents/skills is your global directory.`,
       ),
     );
-    console.error(
-      pc.dim("  Run inside a project repository or pass --dir <project>."),
-    );
+    console.error(pc.dim("  Run inside a project repository or pass --dir <project>."));
     process.exitCode = 1;
     return;
   }
@@ -144,21 +136,12 @@ export async function runTryCommand(
 
     if (options.json) {
       console.log(
-        JSON.stringify(
-          { projectDir, count: tempEntries.length, skills: tempEntries },
-          null,
-          2,
-        ),
+        JSON.stringify({ projectDir, count: tempEntries.length, skills: tempEntries }, null, 2),
       );
       return;
     }
 
-    console.log(
-      sectionHeader(
-        "Temporary skills",
-        sanitizeTerminalText(path.basename(projectDir)),
-      ),
-    );
+    console.log(sectionHeader("Temporary skills", sanitizeTerminalText(path.basename(projectDir))));
     if (tempEntries.length === 0) {
       console.log(`  ${pc.dim("No temporary skills active in this project.")}\n`);
       return;
@@ -184,12 +167,7 @@ export async function runTryCommand(
       for (const [name, entry] of Object.entries(localManifest.skills)) {
         if (!entry.temp) continue;
         delete localManifest.skills[name];
-        await removeProjectSkillFiles(
-          projectDir,
-          name,
-          useClaude,
-          config.extraTargets?.project,
-        );
+        await removeProjectSkillFiles(projectDir, name, useClaude, config.extraTargets?.project);
         removed.push(name);
       }
       await saveProjectLocalManifest(projectDir, localManifest);
@@ -259,14 +237,8 @@ export async function runTryCommand(
         getLibrarySkillsDir(config.libraryPath),
         keepName,
       );
-      const existingPrivDir = resolveSafeChildPath(
-        getPrivateLibraryPath(config),
-        keepName,
-      );
-      if (
-        !(await pathExists(existingLibDir)) &&
-        !(await pathExists(existingPrivDir))
-      ) {
+      const existingPrivDir = resolveSafeChildPath(getPrivateLibraryPath(config), keepName);
+      if (!(await pathExists(existingLibDir)) && !(await pathExists(existingPrivDir))) {
         console.error(
           pc.red(
             `Temporary skill files for "${sanitizeTerminalText(keepName)}" are missing from ${tempSkillDir}. Re-run \`skillctl try <source>\` or \`skillctl try --clean\`.`,
@@ -284,10 +256,7 @@ export async function runTryCommand(
         getLibrarySkillsDir(config.libraryPath),
         keepName,
       );
-      const destPrivateDir = resolveSafeChildPath(
-        getPrivateLibraryPath(config),
-        keepName,
-      );
+      const destPrivateDir = resolveSafeChildPath(getPrivateLibraryPath(config), keepName);
       if (await pathExists(destPrivateDir)) {
         console.error(
           pc.red(
@@ -327,9 +296,7 @@ export async function runTryCommand(
             console.error(`    ${pc.dim(sanitizeTerminalText(r.snippet))}`);
           }
         }
-        console.error(
-          pc.dim("  Review the temporary skill, or pass --allow-unsafe to override."),
-        );
+        console.error(pc.dim("  Review the temporary skill, or pass --allow-unsafe to override."));
         process.exitCode = 1;
         return;
       }
@@ -339,8 +306,7 @@ export async function runTryCommand(
             audit.findings
               .filter(
                 (f) =>
-                  (f.severity === "critical" ||
-                    (effectiveStrictAudit && f.severity === "warn")) &&
+                  (f.severity === "critical" || (effectiveStrictAudit && f.severity === "warn")) &&
                   isValidAuditRuleCode(f.code),
               )
               .map((f) => f.code),
@@ -365,11 +331,7 @@ export async function runTryCommand(
           ? "project"
           : "project";
 
-    if (
-      scopeFlags.length === 0 &&
-      !options.json &&
-      isInteractiveTty()
-    ) {
+    if (scopeFlags.length === 0 && !options.json && isInteractiveTty()) {
       const tokenNote = descTokens > 0 ? ` (~${descTokens} desc tokens in every session)` : "";
       const chosenScope = await p.select<KeepScope>({
         message: `Where should "${sanitizeTerminalText(keepName)}" be active after saving to your library?`,
@@ -463,12 +425,7 @@ export async function runTryCommand(
     } else {
       // Remove from current project so there is no duplicate with global or leftover temp link
       delete localManifest!.skills[keepName];
-      await removeProjectSkillFiles(
-        projectDir,
-        keepName,
-        useClaude,
-        config.extraTargets?.project,
-      );
+      await removeProjectSkillFiles(projectDir, keepName, useClaude, config.extraTargets?.project);
       await saveProjectLocalManifest(projectDir, localManifest!);
       await removeManifestIfEmpty(getProjectLocalManifestPath(projectDir));
       await syncProject(projectDir, config);
@@ -491,9 +448,7 @@ export async function runTryCommand(
             skill: keepName,
             scope: targetScope,
             savedAuditIgnore:
-              shouldSaveIgnore && overriddenCritCodes.length > 0
-                ? overriddenCritCodes
-                : [],
+              shouldSaveIgnore && overriddenCritCodes.length > 0 ? overriddenCritCodes : [],
           },
           null,
           2,
@@ -562,9 +517,7 @@ export async function runTryCommand(
       }
       const parsed = parseGitSource(source);
       if (!parsed) {
-        console.error(
-          pc.red(formatInvalidSourceHint(source, "try", options.skill)),
-        );
+        console.error(pc.red(formatInvalidSourceHint(source, "try", options.skill)));
         process.exitCode = 1;
         return;
       }
@@ -607,13 +560,8 @@ export async function runTryCommand(
       }
       cloneArgs.push("--", parsed.repoUrl, cloneTempDir);
       await execFileAsync("git", cloneArgs);
-      searchRoot = parsed.subpath
-        ? path.resolve(cloneTempDir, parsed.subpath)
-        : cloneTempDir;
-      if (
-        !pathsEqual(searchRoot, cloneTempDir) &&
-        !isPathInside(searchRoot, cloneTempDir)
-      ) {
+      searchRoot = parsed.subpath ? path.resolve(cloneTempDir, parsed.subpath) : cloneTempDir;
+      if (!pathsEqual(searchRoot, cloneTempDir) && !isPathInside(searchRoot, cloneTempDir)) {
         console.error(
           pc.red(`Unsafe subpath "${sanitizeTerminalText(parsed.subpath ?? "")}" in URL.`),
         );
@@ -625,12 +573,11 @@ export async function runTryCommand(
           fs.realpath(cloneTempDir),
           fs.realpath(searchRoot),
         ]);
-        if (
-          !pathsEqual(realSearch, realClone) &&
-          !isPathInside(realSearch, realClone)
-        ) {
+        if (!pathsEqual(realSearch, realClone) && !isPathInside(realSearch, realClone)) {
           console.error(
-            pc.red(`Unsafe symlink subpath "${sanitizeTerminalText(parsed.subpath ?? "")}" resolves outside cloned repository.`),
+            pc.red(
+              `Unsafe symlink subpath "${sanitizeTerminalText(parsed.subpath ?? "")}" resolves outside cloned repository.`,
+            ),
           );
           process.exitCode = 1;
           return;
@@ -738,11 +685,7 @@ export async function runTryCommand(
       }
 
       if (sourceGhOwner) {
-        const tw = checkSkillTyposquatting(
-          item.name,
-          sourceGhOwner,
-          config.trustedOwners,
-        );
+        const tw = checkSkillTyposquatting(item.name, sourceGhOwner, config.trustedOwners);
         if (tw) typosquatWarnings.push(tw);
       }
 
@@ -754,7 +697,9 @@ export async function runTryCommand(
             `${summary.totalFiles} file(s)`,
             `${kb} KB`,
             ...(summary.scriptFiles.length > 0
-              ? [`${summary.scriptFiles.length} script(s): ${summary.scriptFiles.slice(0, 4).map(sanitizeTerminalText).join(", ")}${summary.scriptFiles.length > 4 ? ", ..." : ""}`]
+              ? [
+                  `${summary.scriptFiles.length} script(s): ${summary.scriptFiles.slice(0, 4).map(sanitizeTerminalText).join(", ")}${summary.scriptFiles.length > 4 ? ", ..." : ""}`,
+                ]
               : []),
             ...(summary.hasNodeModules
               ? [pc.red(`node_modules/ (${summary.nodeModulesFiles} file(s))`)]
@@ -806,10 +751,8 @@ export async function runTryCommand(
       return;
     }
 
-    if (typosquatWarnings.length > 0) {
-      for (const tw of typosquatWarnings) {
-        console.warn(`${badge("TYPOSQUAT?", "red")} ${pc.yellow(sanitizeTerminalText(tw))}`);
-      }
+    for (const tw of typosquatWarnings) {
+      console.warn(`${badge("TYPOSQUAT?", "red")} ${pc.yellow(sanitizeTerminalText(tw))}`);
     }
     if (tried.length > 0) {
       console.log(
@@ -833,9 +776,7 @@ export async function runTryCommand(
           }
         }
       }
-      console.error(
-        pc.dim("  Pass --allow-unsafe to override if you trust this source."),
-      );
+      console.error(pc.dim("  Pass --allow-unsafe to override if you trust this source."));
       process.exitCode = 1;
     }
   } finally {

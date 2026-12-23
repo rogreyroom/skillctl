@@ -3,15 +3,9 @@ import path from "node:path";
 import YAML from "yaml";
 import { normalizeProjectTargetPath } from "./config.js";
 import { isPathInside, isSafeSkillSegment, pathsEqual } from "./paths.js";
-import type {
-  DetectionMatch,
-  GroupDetectionMatch,
-  LibraryIndex,
-  SkillMatchRule,
-} from "./types.js";
+import type { DetectionMatch, GroupDetectionMatch, LibraryIndex, SkillMatchRule } from "./types.js";
 
-const SAFE_NPM_DEP_NAME_RE =
-  /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/i;
+const SAFE_NPM_DEP_NAME_RE = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/i;
 
 function isSafeNpmDepName(dep: string): boolean {
   if (!dep || dep.includes("..") || dep.includes("\\") || dep.includes("\0")) {
@@ -111,13 +105,7 @@ async function expandWorkspacePattern(
   }
 
   if (!head.includes("*")) {
-    await expandWorkspacePattern(
-      path.join(baseDir, head),
-      rest,
-      out,
-      visited,
-      dirDepth + 1,
-    );
+    await expandWorkspacePattern(path.join(baseDir, head), rest, out, visited, dirDepth + 1);
     return;
   }
 
@@ -146,18 +134,13 @@ async function expandWorkspacePattern(
  * Discover monorepo workspace directories from pnpm-workspace.yaml and
  * package.json#workspaces (array or { packages: [...] }).
  */
-export async function discoverWorkspaceDirs(
-  projectDir: string,
-): Promise<string[]> {
+export async function discoverWorkspaceDirs(projectDir: string): Promise<string[]> {
   const rootDir = path.resolve(projectDir);
   const rawPatterns: string[] = [];
 
   // 1. pnpm-workspace.yaml
   try {
-    const raw = await fs.readFile(
-      path.join(rootDir, "pnpm-workspace.yaml"),
-      "utf8",
-    );
+    const raw = await fs.readFile(path.join(rootDir, "pnpm-workspace.yaml"), "utf8");
     const parsed = YAML.parse(raw) as { packages?: unknown } | null;
     if (parsed && Array.isArray(parsed.packages)) {
       for (const item of parsed.packages) {
@@ -233,9 +216,7 @@ export async function discoverWorkspaceDirs(
   return results.sort();
 }
 
-export async function discoverPackageSkills(
-  projectDir: string,
-): Promise<PackageBundledSkill[]> {
+export async function discoverPackageSkills(projectDir: string): Promise<PackageBundledSkill[]> {
   const workspaceDirs = await discoverWorkspaceDirs(projectDir);
   const dirsToCheck = [projectDir, ...workspaceDirs];
   const found = new Map<string, PackageBundledSkill>();
@@ -302,9 +283,7 @@ export interface ProjectFacts {
   workspaces: string[];
 }
 
-async function readJsonSafe(
-  filePath: string,
-): Promise<Record<string, unknown> | null> {
+async function readJsonSafe(filePath: string): Promise<Record<string, unknown> | null> {
   try {
     const raw = await fs.readFile(filePath, "utf8");
     return JSON.parse(raw) as Record<string, unknown>;
@@ -420,7 +399,10 @@ async function scanSingleDirFacts(
         ) {
           const eq = line.indexOf("=");
           if (eq > 0) {
-            const pkgName = line.slice(0, eq).trim().replace(/^["']|["']$/g, "");
+            const pkgName = line
+              .slice(0, eq)
+              .trim()
+              .replace(/^["']|["']$/g, "");
             if (pkgName && pkgName.toLowerCase() !== "python") {
               deps.add(pkgName.toLowerCase());
             }
@@ -542,9 +524,7 @@ export async function scanProjectFacts(
 
   await scanSingleDirFacts(projectDir, deps, files);
   const workspaces =
-    options.scanWorkspaces === false
-      ? []
-      : await discoverWorkspaceDirs(projectDir);
+    options.scanWorkspaces === false ? [] : await discoverWorkspaceDirs(projectDir);
   for (const wsDir of workspaces) {
     await scanSingleDirFacts(wsDir, deps, files);
   }
@@ -628,11 +608,7 @@ async function evaluateMatchRule(
   }
 
   for (const filePattern of rule.files ?? []) {
-    const matched = await projectHasFilePattern(
-      searchDirs,
-      facts.files,
-      filePattern,
-    );
+    const matched = await projectHasFilePattern(searchDirs, facts.files, filePattern);
     if (matched) {
       reasons.push(`file "${matched}"`);
     }
@@ -654,13 +630,9 @@ export async function detectProjectGroups(
   const matches: GroupDetectionMatch[] = [];
 
   for (const [groupName, rule] of Object.entries(index.groupMatch)) {
-    const members = Object.hasOwn(index.groups, groupName)
-      ? index.groups[groupName]
-      : undefined;
+    const members = Object.hasOwn(index.groups, groupName) ? index.groups[groupName] : undefined;
     if (!Array.isArray(members) || members.length === 0) continue;
-    const validMembers = members
-      .filter((s) => availableSkillNames.has(s))
-      .sort();
+    const validMembers = members.filter((s) => availableSkillNames.has(s)).sort();
     if (validMembers.length === 0) continue;
 
     const reasons = await evaluateMatchRule(rule, facts, lowerDeps, searchDirs);
@@ -699,12 +671,7 @@ export async function detectProjectSkills(
   }
 
   // Also include skills from matched @group bundles
-  const groupMatches = await detectProjectGroups(
-    projectDir,
-    index,
-    availableSkillNames,
-    facts,
-  );
+  const groupMatches = await detectProjectGroups(projectDir, index, availableSkillNames, facts);
   for (const gm of groupMatches) {
     const groupTag = `@${gm.group} (${gm.reasons.join(", ")})`;
     for (const skillName of gm.skills) {

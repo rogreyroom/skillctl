@@ -61,12 +61,7 @@ import {
   resolveSafeChildPath,
   writeFileAtomic,
 } from "./paths.js";
-import type {
-  AppConfig,
-  DoctorIssue,
-  LibraryIndex,
-  SkillInfo,
-} from "./types.js";
+import type { AppConfig, DoctorIssue, LibraryIndex, SkillInfo } from "./types.js";
 
 async function checkBrokenSymlinks(
   dirPath: string,
@@ -128,9 +123,7 @@ async function checkTokenLeaks(
     try {
       const content = await fs.readFile(file, "utf8");
       let leaked = false;
-      const tokenMatches = content.matchAll(
-        /--token(?:=|\s+)(?:"([^"]+)"|'([^']+)'|([^\s"']+))/gi,
-      );
+      const tokenMatches = content.matchAll(/--token(?:=|\s+)(?:"([^"]+)"|'([^']+)'|([^\s"']+))/gi);
       for (const m of tokenMatches) {
         const val = (m[1] ?? m[2] ?? m[3] ?? "").trim();
         if (val && !TOKEN_PLACEHOLDER_RE.test(val)) {
@@ -138,10 +131,7 @@ async function checkTokenLeaks(
           break;
         }
       }
-      if (
-        !leaked &&
-        HARDCODED_SECRET_PATTERNS.some((pat) => pat.re.test(content))
-      ) {
+      if (!leaked && HARDCODED_SECRET_PATTERNS.some((pat) => pat.re.test(content))) {
         leaked = true;
       }
       if (leaked) {
@@ -171,10 +161,7 @@ async function checkInstructionFileConsistency(
   let agentsStat;
   let claudeStat;
   try {
-    [agentsStat, claudeStat] = await Promise.all([
-      fs.lstat(agentsPath),
-      fs.lstat(claudePath),
-    ]);
+    [agentsStat, claudeStat] = await Promise.all([fs.lstat(agentsPath), fs.lstat(claudePath)]);
   } catch {
     return; // One or both do not exist
   }
@@ -242,10 +229,7 @@ async function checkProjectDoctorIssues(
   await checkInstructionFileConsistency(projectDir, issues, prefix);
 
   await checkTokenLeaks(
-    [
-      getProjectManifestPath(projectDir),
-      getProjectLocalManifestPath(projectDir),
-    ],
+    [getProjectManifestPath(projectDir), getProjectLocalManifestPath(projectDir)],
     "project",
     issues,
     projectDir,
@@ -271,13 +255,7 @@ async function checkProjectDoctorIssues(
     if (!normalizedRel) continue;
     const resolvedExtra = path.resolve(projectDir, normalizedRel);
     if (resolvedExtra.startsWith(path.resolve(projectDir) + path.sep)) {
-      await checkBrokenSymlinks(
-        resolvedExtra,
-        "project",
-        issues,
-        projectDir,
-        prefix,
-      );
+      await checkBrokenSymlinks(resolvedExtra, "project", issues, projectDir, prefix);
     }
   }
 
@@ -323,7 +301,10 @@ async function checkProjectDoctorIssues(
   }
 
   // Combined project + global context budget & trigger collision checks
-  const activeSkillsMap = new Map<string, { name: string; description?: string; descriptionChars: number }>();
+  const activeSkillsMap = new Map<
+    string,
+    { name: string; description?: string; descriptionChars: number }
+  >();
   for (const gName of index.global) {
     const info = skillByName.get(gName);
     if (info) {
@@ -368,14 +349,10 @@ async function checkProjectDoctorIssues(
     }
   }
 
-  const hasProjectSkills =
-    Object.keys(manifest?.skills ?? {}).length > 0 || unmanaged.length > 0;
+  const hasProjectSkills = Object.keys(manifest?.skills ?? {}).length > 0 || unmanaged.length > 0;
   if (hasProjectSkills) {
     const activeList = [...activeSkillsMap.values()];
-    const totalDescChars = activeList.reduce(
-      (sum, s) => sum + s.descriptionChars,
-      0,
-    );
+    const totalDescChars = activeList.reduce((sum, s) => sum + s.descriptionChars, 0);
     if (
       activeList.length > RECOMMENDED_MAX_PROJECT_SKILLS ||
       totalDescChars > RECOMMENDED_MAX_PROJECT_DESC_CHARS
@@ -434,9 +411,7 @@ async function checkProjectDoctorIssues(
       continue;
     }
     const isPrivateSkill = Boolean(
-      privateNames.has(skillName) ||
-        entry.private ||
-        index.skills[skillName]?.private,
+      privateNames.has(skillName) || entry.private || index.skills[skillName]?.private,
     );
 
     // Guardrail: private skills must never be copied into a repo or .skillctl.json with mode "copy"
@@ -453,9 +428,7 @@ async function checkProjectDoctorIssues(
 
     // Guardrail: check across ALL project targets (always including .claude/skills/) BEFORE continuing
     if (isPrivateSkill) {
-      const privateCheckDirs = projectTargetDirs.includes(
-        getProjectClaudeSkillsDir(projectDir),
-      )
+      const privateCheckDirs = projectTargetDirs.includes(getProjectClaudeSkillsDir(projectDir))
         ? projectTargetDirs
         : [...projectTargetDirs, getProjectClaudeSkillsDir(projectDir)];
       for (const targetDir of privateCheckDirs) {
@@ -481,10 +454,7 @@ async function checkProjectDoctorIssues(
     // Missing in library (skip optional private refs, ephemeral temp skills, and committed repo copies in stateless CI without a local library)
     if (!availableNames.has(skillName)) {
       if (entry.temp) {
-        const tempPath = resolveSafeChildPath(
-          getProjectTempSkillsDir(projectDir),
-          skillName,
-        );
+        const tempPath = resolveSafeChildPath(getProjectTempSkillsDir(projectDir), skillName);
         if (await pathExists(tempPath)) {
           continue;
         }
@@ -510,8 +480,7 @@ async function checkProjectDoctorIssues(
 
     // Duplicate with global
     const isSharedCopyOnly =
-      sharedManifest?.skills[skillName]?.mode === "copy" &&
-      !localManifest?.skills[skillName];
+      sharedManifest?.skills[skillName]?.mode === "copy" && !localManifest?.skills[skillName];
     if (globalSet.has(skillName)) {
       issues.push({
         severity: "warn",
@@ -535,9 +504,7 @@ async function checkProjectDoctorIssues(
                 if (latest.local?.skills[skillName]) {
                   delete latest.local.skills[skillName];
                   await saveProjectLocalManifest(projectDir, latest.local);
-                  await removeManifestIfEmpty(
-                    getProjectLocalManifestPath(projectDir),
-                  );
+                  await removeManifestIfEmpty(getProjectLocalManifestPath(projectDir));
                 }
                 await removeProjectSkillFiles(
                   projectDir,
@@ -552,10 +519,7 @@ async function checkProjectDoctorIssues(
     }
 
     // Missing link/copy on disk
-    const installedPath = resolveSafeChildPath(
-      getProjectAgentsSkillsDir(projectDir),
-      skillName,
-    );
+    const installedPath = resolveSafeChildPath(getProjectAgentsSkillsDir(projectDir), skillName);
     if (!(await pathExists(installedPath))) {
       // Optional private ref in .skillctl.json for a teammate without that skill is valid
       if (isPrivateSkill && !availableNames.has(skillName)) {
@@ -650,15 +614,9 @@ async function checkProjectDoctorIssues(
                 }
                 const freshLib = await resolveSkillSourceDir(config, skillName);
                 if (!freshLib) return;
-                const newHash = await copySkillDir(
-                  freshLib.dir,
-                  installedPath,
-                );
+                const newHash = await copySkillDir(freshLib.dir, installedPath);
                 for (const targetDir of projectTargetDirs.slice(1)) {
-                  await copySkillDir(
-                    freshLib.dir,
-                    resolveSafeChildPath(targetDir, skillName),
-                  );
+                  await copySkillDir(freshLib.dir, resolveSafeChildPath(targetDir, skillName));
                 }
                 const libCommit = index.skills[skillName]?.commit;
                 // Update only the effective manifest layer (local overrides shared)
@@ -729,9 +687,7 @@ async function runCoreDoctor(
     config.extraLibraries,
   );
   const availableNames = new Set(librarySkills.map((s) => s.name));
-  const privateNames = new Set(
-    librarySkills.filter((s) => s.isPrivate).map((s) => s.name),
-  );
+  const privateNames = new Set(librarySkills.filter((s) => s.isPrivate).map((s) => s.name));
 
   // Check private-skills directory gitignore protection when inside a git repo
   const privateLibraryDir = getPrivateLibraryPath(config);
@@ -843,9 +799,7 @@ async function runCoreDoctor(
           code: valIssue.code,
           message: `[${skill.name}] ${valIssue.message}`,
           skill: skill.name,
-          file: valIssue.relPath
-            ? path.join(skill.dirPath, valIssue.relPath)
-            : skill.skillMdPath,
+          file: valIssue.relPath ? path.join(skill.dirPath, valIssue.relPath) : skill.skillMdPath,
           fixable: false,
         });
         continue;
@@ -880,10 +834,11 @@ async function runCoreDoctor(
                 fix = async () => {
                   const dirSt = await fs.lstat(scriptsDirPath);
                   if (!dirSt.isDirectory() || dirSt.isSymbolicLink()) {
-                    throw new Error(`Refusing to chmod script inside symlinked scripts/ directory: ${scriptsDirPath}`);
+                    throw new Error(
+                      `Refusing to chmod script inside symlinked scripts/ directory: ${scriptsDirPath}`,
+                    );
                   }
-                  const flags =
-                    fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0);
+                  const flags = fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0);
                   const fh = await fs.open(scriptPath, flags);
                   try {
                     const fhStat = await fh.stat();
@@ -909,11 +864,7 @@ async function runCoreDoctor(
             // unreadable or symlinked script
           }
         }
-      } else if (
-        !skill.isReadOnly &&
-        skillDirIsReal &&
-        valIssue.code === "invalid-frontmatter"
-      ) {
+      } else if (!skill.isReadOnly && skillDirIsReal && valIssue.code === "invalid-frontmatter") {
         try {
           const st = await fs.lstat(skill.skillMdPath);
           if (st.isFile() && !st.isSymbolicLink()) {
@@ -923,7 +874,9 @@ async function runCoreDoctor(
               fix = async () => {
                 const dirSt = await fs.lstat(skill.dirPath);
                 if (!dirSt.isDirectory() || dirSt.isSymbolicLink()) {
-                  throw new Error(`Refusing to modify SKILL.md inside symlinked skill directory: ${skill.dirPath}`);
+                  throw new Error(
+                    `Refusing to modify SKILL.md inside symlinked skill directory: ${skill.dirPath}`,
+                  );
                 }
                 const latestStat = await fs.lstat(skill.skillMdPath);
                 if (!latestStat.isFile() || latestStat.isSymbolicLink()) {
@@ -932,7 +885,9 @@ async function runCoreDoctor(
                 const freshMd = await fs.readFile(skill.skillMdPath, "utf8");
                 const repaired = tryFixSingleLineFrontmatterDescription(freshMd);
                 if (!repaired) {
-                  throw new Error(`SKILL.md changed and is no longer safely auto-fixable: ${skill.skillMdPath}`);
+                  throw new Error(
+                    `SKILL.md changed and is no longer safely auto-fixable: ${skill.skillMdPath}`,
+                  );
                 }
                 await writeFileAtomic(skill.skillMdPath, repaired);
                 if (!isTampered) {
@@ -954,9 +909,7 @@ async function runCoreDoctor(
         code: valIssue.code,
         message: `[${skill.name}] ${valIssue.message}`,
         skill: skill.name,
-        file: valIssue.relPath
-          ? path.join(skill.dirPath, valIssue.relPath)
-          : skill.skillMdPath,
+        file: valIssue.relPath ? path.join(skill.dirPath, valIssue.relPath) : skill.skillMdPath,
         fixable,
         ...(fix ? { fix } : {}),
       });
@@ -1015,11 +968,7 @@ async function runCoreDoctor(
     await checkBrokenSymlinks(getGlobalClaudeSkillsDir(), "global", issues);
   }
   if (config.agents.antigravity) {
-    await checkBrokenSymlinks(
-      getGlobalAntigravitySkillsDir(),
-      "global",
-      issues,
-    );
+    await checkBrokenSymlinks(getGlobalAntigravitySkillsDir(), "global", issues);
   }
   for (const extraGlobal of config.extraTargets?.global ?? []) {
     if (extraGlobal.trim()) {
@@ -1047,8 +996,7 @@ async function runCoreDoctor(
           const libSource = await resolveSkillSourceDir(config, entry.name);
           if (libSource) {
             isSafeToDelete =
-              (await computeDirHash(dupPath)) ===
-              (await computeDirHash(libSource.dir));
+              (await computeDirHash(dupPath)) === (await computeDirHash(libSource.dir));
           }
         }
       } catch {
@@ -1089,8 +1037,7 @@ async function runCoreDoctor(
           const libSource = await resolveSkillSourceDir(config, entry.name);
           if (libSource) {
             matchesLibrary =
-              (await computeDirHash(dupPath)) ===
-              (await computeDirHash(libSource.dir));
+              (await computeDirHash(dupPath)) === (await computeDirHash(libSource.dir));
           }
         } catch {
           matchesLibrary = false;
@@ -1134,9 +1081,7 @@ async function runCoreDoctor(
           fix: async () => {
             await fs.rm(dupPath, { recursive: true, force: true });
             if (config.raycast.pinned.includes(name)) {
-              config.raycast.pinned = config.raycast.pinned.filter(
-                (p) => p !== name,
-              );
+              config.raycast.pinned = config.raycast.pinned.filter((p) => p !== name);
               await saveConfig(config);
             }
           },
@@ -1179,13 +1124,8 @@ async function runCoreDoctor(
         projectDir: dir,
         fixable: true,
         fix: async () => {
-          config.trackedProjects = config.trackedProjects.filter(
-            (p) => !pathsEqual(p, dir),
-          );
-          if (
-            config.raycast.activeProject &&
-            pathsEqual(config.raycast.activeProject, dir)
-          ) {
+          config.trackedProjects = config.trackedProjects.filter((p) => !pathsEqual(p, dir));
+          if (config.raycast.activeProject && pathsEqual(config.raycast.activeProject, dir)) {
             delete config.raycast.activeProject;
             await syncRaycast(config, index);
           }
@@ -1218,13 +1158,7 @@ export async function runDoctor(
   projectDir?: string,
   options: DoctorOptions = {},
 ): Promise<DoctorIssue[]> {
-  return runCoreDoctor(
-    config,
-    projectDir ? [projectDir] : [],
-    false,
-    false,
-    options,
-  );
+  return runCoreDoctor(config, projectDir ? [projectDir] : [], false, false, options);
 }
 
 export async function runDoctorAll(
@@ -1323,10 +1257,7 @@ export async function runDoctorWorkspaces(
     const combinedCharsByName = new Map<string, number>();
     for (const name of [...index.global, ...rootSkillNames, ...wsSkillNames]) {
       if (!combinedCharsByName.has(name)) {
-        combinedCharsByName.set(
-          name,
-          skillByName.get(name)?.descriptionChars ?? 0,
-        );
+        combinedCharsByName.set(name, skillByName.get(name)?.descriptionChars ?? 0);
       }
     }
     for (const u of [...rootUnmanaged, ...wsUnmanaged]) {
@@ -1334,10 +1265,7 @@ export async function runDoctorWorkspaces(
         combinedCharsByName.set(u.name, u.info.descriptionChars ?? 0);
       }
     }
-    const combinedChars = [...combinedCharsByName.values()].reduce(
-      (sum, n) => sum + n,
-      0,
-    );
+    const combinedChars = [...combinedCharsByName.values()].reduce((sum, n) => sum + n, 0);
     if (
       combinedCharsByName.size > RECOMMENDED_MAX_PROJECT_SKILLS ||
       combinedChars > RECOMMENDED_MAX_PROJECT_DESC_CHARS

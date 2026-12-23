@@ -4,13 +4,7 @@ import { loadConfig, loadMergedProjectManifest } from "../config.js";
 import { listLibrarySkills, loadLibraryIndex } from "../library.js";
 import { pathExists } from "../linker.js";
 import { getPrivateLibraryPath } from "../paths.js";
-import {
-  badge,
-  formatSkillRow,
-  icons,
-  renderCard,
-  sectionHeader,
-} from "../ui.js";
+import { badge, formatSkillRow, icons, renderCard, sectionHeader } from "../ui.js";
 
 export interface SkillUsageStat {
   name: string;
@@ -123,10 +117,7 @@ export async function collectLibraryStats(): Promise<LibraryStatsReport> {
   }
 
   const privateSkills = librarySkills.filter((s) => s.isPrivate).length;
-  const totalLibraryTokens = librarySkills.reduce(
-    (sum, s) => sum + (s.estimatedTokens ?? 0),
-    0,
-  );
+  const totalLibraryTokens = librarySkills.reduce((sum, s) => sum + (s.estimatedTokens ?? 0), 0);
 
   return {
     libraryPath: config.libraryPath,
@@ -148,9 +139,11 @@ export async function collectLibraryStats(): Promise<LibraryStatsReport> {
   };
 }
 
-export async function runUnusedCommand(options: {
-  json?: boolean;
-} = {}): Promise<void> {
+export async function runUnusedCommand(
+  options: {
+    json?: boolean;
+  } = {},
+): Promise<void> {
   const report = await collectLibraryStats();
 
   if (options.json) {
@@ -189,10 +182,7 @@ export async function runUnusedCommand(options: {
     return;
   }
 
-  const nameWidth = Math.min(
-    30,
-    Math.max(14, ...report.unused.map((s) => s.name.length)),
-  );
+  const nameWidth = Math.min(30, Math.max(14, ...report.unused.map((s) => s.name.length)));
   for (const item of report.unused) {
     const badges: string[] = [];
     if (item.isPrivate) badges.push(badge("private", "yellow"));
@@ -215,10 +205,12 @@ export async function runUnusedCommand(options: {
   console.log("");
 }
 
-export async function runStatsCommand(options: {
-  unused?: boolean;
-  json?: boolean;
-} = {}): Promise<void> {
+export async function runStatsCommand(
+  options: {
+    unused?: boolean;
+    json?: boolean;
+  } = {},
+): Promise<void> {
   if (options.unused) {
     await runUnusedCommand({ json: options.json });
     return;
@@ -246,9 +238,7 @@ export async function runStatsCommand(options: {
     ],
     [
       "Unused skills",
-      report.unused.length > 0
-        ? pc.yellow(`${report.unused.length} unused`)
-        : pc.green("0 unused"),
+      report.unused.length > 0 ? pc.yellow(`${report.unused.length} unused`) : pc.green("0 unused"),
     ],
   ];
 
@@ -278,9 +268,7 @@ export async function runStatsCommand(options: {
   if (report.demoteCandidates.length > 0) {
     console.log(`\n  ${pc.bold("Consider moving from global to per-project")}`);
     for (const item of report.demoteCandidates) {
-      console.log(
-        `    ${icons.warn} ${pc.yellow(item.name)} ${pc.dim(`— ${item.reason}`)}`,
-      );
+      console.log(`    ${icons.warn} ${pc.yellow(item.name)} ${pc.dim(`— ${item.reason}`)}`);
     }
   }
 

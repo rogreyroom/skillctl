@@ -2,10 +2,7 @@ import { loadMergedProjectManifest } from "./config.js";
 import { normalizePathForCompare } from "./paths.js";
 import type { LibraryIndex } from "./types.js";
 
-export function findGlobalDuplicates(
-  skillNames: string[],
-  index: LibraryIndex,
-): string[] {
+export function findGlobalDuplicates(skillNames: string[], index: LibraryIndex): string[] {
   const globalSet = new Set(index.global);
   return [...new Set(skillNames)].filter((name) => globalSet.has(name));
 }
