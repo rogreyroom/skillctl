@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { constants as fsConstants } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import YAML from "yaml";
@@ -1095,43 +1096,88 @@ export async function listLibrarySkills(
   return [...byName.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
+const MAX_HASH_DEPTH = 15;
+const MAX_HASH_FILES = 2000;
+const MAX_HASH_TOTAL_BYTES = 100 * 1024 * 1024;
+const HASH_CHUNK_BYTES = 64 * 1024;
+
 export async function computeDirHash(dirPath: string): Promise<string> {
   const hash = crypto.createHash("sha256");
+  let filesHashed = 0;
+  let bytesHashed = 0;
 
-  async function walk(currentDir: string, relBase: string): Promise<void> {
+  async function walk(
+    currentDir: string,
+    relBase: string,
+    depth: number,
+  ): Promise<void> {
+    if (
+      depth > MAX_HASH_DEPTH ||
+      filesHashed >= MAX_HASH_FILES ||
+      bytesHashed >= MAX_HASH_TOTAL_BYTES
+    ) {
+      hash.update(`truncated:${relBase}\n`);
+      return;
+    }
     const entries = await fs.readdir(currentDir, { withFileTypes: true });
     // Deterministic code-unit ordering across OS locales
     entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 
     for (const entry of entries) {
+      if (
+        filesHashed >= MAX_HASH_FILES ||
+        bytesHashed >= MAX_HASH_TOTAL_BYTES
+      ) {
+        hash.update(`truncated:${relBase}\n`);
+        break;
+      }
       if (entry.name === ".DS_Store") continue;
+      if (entry.isSymbolicLink()) continue;
       const fullPath = path.join(currentDir, entry.name);
       const relPath = relBase ? `${relBase}/${entry.name}` : entry.name;
 
       if (entry.isDirectory()) {
         hash.update(`dir:${relPath}\n`);
-        await walk(fullPath, relPath);
+        await walk(fullPath, relPath, depth + 1);
       } else if (entry.isFile()) {
-        let modeSuffix = "";
-        if (process.platform !== "win32") {
-          try {
-            const stat = await fs.stat(fullPath);
-            if ((stat.mode & 0o111) !== 0) {
-              modeSuffix = ":x";
-            }
-          } catch {
-            // ignore
+        filesHashed++;
+        const flags = fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0);
+        let fh;
+        try {
+          fh = await fs.open(fullPath, flags);
+          const stat = await fh.stat();
+          if (!stat.isFile()) continue;
+          let modeSuffix = "";
+          if (process.platform !== "win32" && (stat.mode & 0o111) !== 0) {
+            modeSuffix = ":x";
           }
+          hash.update(`file:${relPath}${modeSuffix}\n`);
+
+          const buf = Buffer.allocUnsafe(HASH_CHUNK_BYTES);
+          let pos = 0;
+          while (bytesHashed < MAX_HASH_TOTAL_BYTES) {
+            const remaining = MAX_HASH_TOTAL_BYTES - bytesHashed;
+            const toRead = Math.min(HASH_CHUNK_BYTES, remaining);
+            const { bytesRead } = await fh.read(buf, 0, toRead, pos);
+            if (bytesRead <= 0) break;
+            hash.update(buf.subarray(0, bytesRead));
+            pos += bytesRead;
+            bytesHashed += bytesRead;
+          }
+          if (pos < stat.size) {
+            hash.update(`:capped:${stat.size}`);
+          }
+          hash.update("\n");
+        } catch {
+          // ignore disappeared or symlink-swapped file
+        } finally {
+          await fh?.close().catch(() => {});
         }
-        hash.update(`file:${relPath}${modeSuffix}\n`);
-        const data = await fs.readFile(fullPath);
-        hash.update(data);
-        hash.update("\n");
       }
     }
   }
 
-  await walk(dirPath, "");
+  await walk(dirPath, "", 0);
   return hash.digest("hex").slice(0, 16);
 }
 

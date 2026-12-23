@@ -160,6 +160,8 @@ try {
     "split",
     "audit",
     "eval",
+    "ui",
+    "watch",
   ]) {
     if (!helpOut.includes(cmd)) {
       throw new Error(`Expected "${cmd}" in --help output`);
@@ -346,6 +348,27 @@ try {
   if (typeof globalListJson.count !== "number" || !Array.isArray(globalListJson.skills)) {
     throw new Error(
       `Unexpected global list --json output: ${JSON.stringify(globalListJson)}`,
+    );
+  }
+
+  // 6f3. v0.20.0 non-TTY / flag guardrails (`watch` requires TTY, `update -i --json` rejected)
+  const watchHelp = runCli(["watch", "--help"]);
+  if (!watchHelp.includes("--sync") || !watchHelp.includes("--no-eval")) {
+    throw new Error(`Unexpected watch --help output:\n${watchHelp}`);
+  }
+  const watchNonTty = runCliAllowFail(["watch", "smoke-beta"]);
+  if (watchNonTty.code !== 1 || !watchNonTty.stderr.includes("TTY")) {
+    throw new Error(
+      `Expected watch to refuse non-TTY shell with code 1 (got code=${watchNonTty.code}, stderr=${watchNonTty.stderr})`,
+    );
+  }
+  const updateInteractiveJson = runCliAllowFail(["update", "-i", "--json"]);
+  if (
+    updateInteractiveJson.code !== 1 ||
+    !updateInteractiveJson.stderr.includes("--interactive")
+  ) {
+    throw new Error(
+      `Expected update -i --json to exit 1 with error (got code=${updateInteractiveJson.code}, stderr=${updateInteractiveJson.stderr})`,
     );
   }
   const raycastStatusJson = JSON.parse(runCli(["raycast", "status", "--json"]));

@@ -915,7 +915,22 @@ export async function removeProjectSkillFiles(
       dirs.push(resolvedExtra);
     }
   }
+  const realProjectDir = await fs.realpath(resolvedProjectDir).catch(() => resolvedProjectDir);
   for (const dir of dirs) {
+    let dirStat;
+    try {
+      dirStat = await fs.lstat(dir);
+    } catch {
+      continue;
+    }
+    if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) continue;
+    let realDir: string;
+    try {
+      realDir = await fs.realpath(dir);
+    } catch {
+      continue;
+    }
+    if (!isPathInside(realDir, realProjectDir)) continue;
     const p = resolveSafeChildPath(dir, skillName);
     await fs.rm(p, { recursive: true, force: true });
   }

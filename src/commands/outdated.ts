@@ -11,6 +11,7 @@ import {
 } from "../install/sources.js";
 import { isOfflineMode, loadLibraryIndex } from "../library.js";
 import { redactUrlCredentials } from "../paths.js";
+import type { AppConfig, LibraryIndex } from "../types.js";
 import { badge, icons, sanitizeTerminalText, sectionHeader } from "../ui.js";
 
 const execFileAsync = promisify(execFile);
@@ -29,6 +30,7 @@ export interface OutdatedSkillDetail {
   status: OutdatedStatus;
   localCommit?: string;
   remoteCommit?: string;
+  compareUrl?: string;
   pinned?: boolean;
   ref?: string;
   hasNewerUpstream?: boolean;
@@ -45,6 +47,106 @@ export interface OutdatedCommandOptions {
   offline?: boolean;
   json?: boolean;
   lsRemoteRunner?: LsRemoteRunner;
+}
+
+export interface CollectOutdatedOptions {
+  skillNames?: string[];
+  group?: string;
+  offline?: boolean;
+  lsRemoteRunner?: LsRemoteRunner;
+  config?: AppConfig;
+  index?: LibraryIndex;
+}
+
+export interface CollectOutdatedResult {
+  isOffline: boolean;
+  missingGroup?: string;
+  details: OutdatedSkillDetail[];
+}
+
+const VALID_HEX_SHA_RE = /^[0-9a-f]{7,40}$/i;
+const SAFE_REPO_SEGMENT_RE = /^[A-Za-z0-9._-]+$/;
+
+/**
+ * Build a safe HTTPS compare URL for GitHub or GitLab repositories when both
+ * local and remote commit SHAs are known and differ. Never leaks credentials
+ * and returns null for local paths, npm packages, or unrecognized hosts.
+ */
+export function buildUpstreamCompareUrl(
+  source: string,
+  fromCommit?: string,
+  toCommit?: string,
+): string | null {
+  if (
+    !fromCommit ||
+    !toCommit ||
+    !VALID_HEX_SHA_RE.test(fromCommit) ||
+    !VALID_HEX_SHA_RE.test(toCommit)
+  ) {
+    return null;
+  }
+  const fromLower = fromCommit.toLowerCase();
+  const toLower = toCommit.toLowerCase();
+  if (
+    fromLower === toLower ||
+    fromLower.startsWith(toLower) ||
+    toLower.startsWith(fromLower)
+  ) {
+    return null;
+  }
+  const parsed = parseGitSource(source);
+  if (!parsed) return null;
+
+  const repoUrl = parsed.repoUrl.trim();
+  const fromShort = fromLower.slice(0, 12);
+  const toShort = toLower.slice(0, 12);
+
+  let host: string | null = null;
+  let repoPath: string | null = null;
+
+  const scpMatch = repoUrl.match(
+    /^git@([A-Za-z0-9.-]+):(.+?)\/?(?:\.git)?\/?$/i,
+  );
+  if (scpMatch) {
+    host = scpMatch[1]!.toLowerCase();
+    repoPath = scpMatch[2]!.replace(/\/+$/, "").replace(/\.git$/i, "");
+  } else {
+    try {
+      const url = new URL(repoUrl);
+      if (url.protocol !== "https:" && url.protocol !== "http:") {
+        return null;
+      }
+      host = url.hostname.toLowerCase();
+      repoPath = url.pathname
+        .replace(/^\/+/, "")
+        .replace(/\/+$/, "")
+        .replace(/\.git$/i, "");
+    } catch {
+      return null;
+    }
+  }
+
+  if (!host || !repoPath) return null;
+  const segments = repoPath.split("/").filter(Boolean);
+  if (
+    segments.length < 2 ||
+    segments.some(
+      (seg) => seg === "." || seg === ".." || !SAFE_REPO_SEGMENT_RE.test(seg),
+    )
+  ) {
+    return null;
+  }
+
+  if (host === "github.com") {
+    if (segments.length !== 2) return null;
+    return `https://github.com/${segments[0]}/${segments[1]}/compare/${fromShort}...${toShort}`;
+  }
+
+  if (host === "gitlab.com") {
+    return `https://gitlab.com/${segments.join("/")}/-/compare/${fromShort}...${toShort}`;
+  }
+
+  return null;
 }
 
 function parseLsRemoteSha(stdout: string): string | null {
@@ -97,30 +199,31 @@ export async function defaultLsRemote(
   return null;
 }
 
-export async function runOutdatedCommand(
-  options: OutdatedCommandOptions = {},
-): Promise<void> {
+export async function collectOutdatedDetails(
+  options: CollectOutdatedOptions = {},
+): Promise<CollectOutdatedResult> {
   const isOffline = isOfflineMode(options.offline);
-  const config = await loadConfig();
-  const index = await loadLibraryIndex(config.libraryPath);
+  const config = options.config ?? (await loadConfig());
+  const index = options.index ?? (await loadLibraryIndex(config.libraryPath));
   const lsRemote = options.lsRemoteRunner ?? defaultLsRemote;
 
   let candidateNames: string[];
-  if (options.group !== undefined) {
+  if (options.skillNames !== undefined) {
+    candidateNames = options.skillNames.filter(
+      (name) => Object.hasOwn(index.skills, name) && Boolean(index.skills[name]?.source),
+    );
+  } else if (options.group !== undefined) {
     const groupName = options.group.trim().replace(/^@/, "");
     const members =
       index.groups && Object.hasOwn(index.groups, groupName)
         ? index.groups[groupName]
         : undefined;
     if (!Array.isArray(members)) {
-      const msg = `Group "@${sanitizeTerminalText(groupName)}" not found in index.yaml.`;
-      if (options.json) {
-        console.log(JSON.stringify({ error: msg, checked: 0, skills: [] }, null, 2));
-      } else {
-        console.error(pc.red(msg));
-      }
-      process.exitCode = 1;
-      return;
+      return {
+        isOffline,
+        missingGroup: groupName,
+        details: [],
+      };
     }
     candidateNames = members.filter((name) => Boolean(index.skills[name]?.source));
   } else {
@@ -130,35 +233,8 @@ export async function runOutdatedCommand(
   }
 
   candidateNames = [...new Set(candidateNames)].sort();
-
   if (candidateNames.length === 0) {
-    if (options.json) {
-      console.log(
-        JSON.stringify(
-          {
-            ...(isOffline ? { offline: true } : {}),
-            checked: 0,
-            outdated: [],
-            upToDate: [],
-            pinned: [],
-            unknown: [],
-            errors: [],
-            skills: [],
-          },
-          null,
-          2,
-        ),
-      );
-      return;
-    }
-    console.log(
-      pc.yellow(
-        options.group
-          ? `No skills with a tracked upstream source in group @${sanitizeTerminalText(options.group.replace(/^@/, ""))}.`
-          : "No skills with a tracked upstream source in index.yaml.",
-      ),
-    );
-    return;
+    return { isOffline, details: [] };
   }
 
   // Group by source so each upstream repository is queried only once
@@ -315,6 +391,7 @@ export async function runOutdatedCommand(
         });
         continue;
       }
+      const compareUrl = buildUpstreamCompareUrl(source, localCommit, remoteSha);
       if (localCommit && localCommit === remoteSha) {
         details.push({
           name,
@@ -332,6 +409,7 @@ export async function runOutdatedCommand(
           status: "pinned",
           ...(localCommit ? { localCommit } : {}),
           remoteCommit: remoteSha,
+          ...(compareUrl ? { compareUrl } : {}),
           pinned: true,
           ...(entry.ref ? { ref: entry.ref } : {}),
           hasNewerUpstream: true,
@@ -351,12 +429,65 @@ export async function runOutdatedCommand(
           status: "outdated",
           localCommit,
           remoteCommit: remoteSha,
+          ...(compareUrl ? { compareUrl } : {}),
         });
       }
     }
   }
 
   details.sort((a, b) => a.name.localeCompare(b.name));
+  return { isOffline, details };
+}
+
+export async function runOutdatedCommand(
+  options: OutdatedCommandOptions = {},
+): Promise<void> {
+  const { isOffline, missingGroup, details } = await collectOutdatedDetails({
+    group: options.group,
+    offline: options.offline,
+    lsRemoteRunner: options.lsRemoteRunner,
+  });
+
+  if (missingGroup !== undefined) {
+    const msg = `Group "@${sanitizeTerminalText(missingGroup)}" not found in index.yaml.`;
+    if (options.json) {
+      console.log(JSON.stringify({ error: msg, checked: 0, skills: [] }, null, 2));
+    } else {
+      console.error(pc.red(msg));
+    }
+    process.exitCode = 1;
+    return;
+  }
+
+  if (details.length === 0) {
+    if (options.json) {
+      console.log(
+        JSON.stringify(
+          {
+            ...(isOffline ? { offline: true } : {}),
+            checked: 0,
+            outdated: [],
+            upToDate: [],
+            pinned: [],
+            unknown: [],
+            errors: [],
+            skills: [],
+          },
+          null,
+          2,
+        ),
+      );
+      return;
+    }
+    console.log(
+      pc.yellow(
+        options.group
+          ? `No skills with a tracked upstream source in group @${sanitizeTerminalText(options.group.replace(/^@/, ""))}.`
+          : "No skills with a tracked upstream source in index.yaml.",
+      ),
+    );
+    return;
+  }
 
   const outdated = details.filter((d) => d.status === "outdated").map((d) => d.name);
   const upToDate = details.filter((d) => d.status === "up-to-date").map((d) => d.name);

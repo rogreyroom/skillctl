@@ -63,7 +63,7 @@ export interface BudgetCommandOptions {
   json?: boolean;
 }
 
-async function measureReferencesDir(
+export async function measureReferencesDir(
   skillDir: string,
 ): Promise<{ chars: number; fileCount: number }> {
   const refsDir = path.join(skillDir, "references");

@@ -192,9 +192,17 @@ program
 program
   .command("ui")
   .alias("dashboard")
-  .description("Open interactive terminal dashboard to toggle project/global skills and inspect live token budgets")
+  .description("Open interactive terminal dashboard (filterable 100+ skills, @group toggles, link/copy switch, token deltas, tools)")
   .option("--dir <path>", "Target project directory")
   .action(lazy(() => import("./commands/dashboard.js").then((m) => m.runDashboardCommand)));
+
+program
+  .command("watch [skill]")
+  .description("Watch a library skill live on save (lints, token deltas, security audit, eval triggers, optional --copy sync)")
+  .option("--dir <path>", "Target project directory (with --sync)")
+  .option("--sync", "Automatically re-sync modified --copy skill into the target project directory")
+  .option("--no-eval", "Skip offline evals.yaml trigger heuristics on each save")
+  .action(lazy(() => import("./commands/watch.js").then((m) => m.runWatchCommand)));
 
 program
   .command("edit [skill]")
@@ -552,6 +560,7 @@ libraryCmd
 program
   .command("update [skills...]")
   .description("Re-pull installed skill(s) from their recorded upstream source in index.yaml")
+  .option("-i, --interactive", "Interactively review outdated skills (compare links, diff preview, update, pin at current commit, or skip)")
   .option("--group <name>", "Update all skills belonging to a @group in index.yaml")
   .option("--dry-run", "Preview upstream changes without overwriting local library files")
   .option("-f, --force", "Update even if a skill is pinned in index.yaml")

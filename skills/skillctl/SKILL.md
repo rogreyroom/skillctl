@@ -108,7 +108,7 @@ skillctl install --bundled --global  # install built-in skillctl & extract-skill
 skillctl install owner/repo --list
 skillctl install owner/repo --plugin <name> --group <name> [--pin <tag|sha>] [--project|--global|--yes]
 skillctl install @scope/pkg@latest --token=<YOUR_TOKEN>
-skillctl update [skills...] [--group @name] [--dry-run] [--force] [--allow-unsafe --save-ignore] [--json]
+skillctl update [skills...] [-i|--interactive] [--group @name] [--dry-run] [--force] [--allow-unsafe --save-ignore] [--json]
 skillctl outdated [--group @name] [--json]       # lightweight git ls-remote check without full clones
 skillctl pin [skill...] [--ref <tag|sha>] [--list] [--json]
 skillctl unpin [skill...] [--json]
@@ -121,7 +121,8 @@ skillctl eval <skill> --agent <claude|codex|gemini|opencode> [--concurrency <n>]
 # Automation hooks, Raycast bridge (macOS), TUI dashboard, and self-upgrade
 skillctl hook install|uninstall|status
 skillctl raycast use|clear|add|rm|status [--json]|hook <zsh|bash|fish>
-skillctl ui                          # interactive TUI dashboard (default bare `skillctl` in TTY)
+skillctl ui                          # scalable interactive TUI dashboard (default bare `skillctl` in TTY)
+skillctl watch [skill] [--sync --dir <project>] [--no-eval]  # live authoring loop (lints, token deltas, audit, evals)
 skillctl upgrade [--check] [--bundled|--no-bundled] [--global] [--offline] [--manager <npm|pnpm|bun>]  # upgrades CLI & auto-refreshes installed bundled skills
 ```
 

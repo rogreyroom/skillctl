@@ -5,6 +5,22 @@ All notable changes to `skillctl` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.20.0] - 2026-12-23
+
+### Added
+- **Interactive Upstream Updater (`skillctl update -i` / `--interactive`)**:
+  - Powered by lightweight `git ls-remote` pre-checks (`collectOutdatedDetails`), surfacing only outdated or changeable skills with current→upstream short SHAs, safe HTTPS GitHub/GitLab compare links (`buildUpstreamCompareUrl`), and an on-demand isolated diff & security audit preview (`previewUpstreamSkillDiff`).
+  - Lets users pick **Update**, **Preview diff**, **Pin at current commit**, or **Skip** per skill while preserving automatic pre-update snapshots, `SAFE_GIT_CLONE_PREFIX`, private-skill handling, `--strict` / `blockOnWarn`, and static security audit gates.
+  - Hardened `collectRelativeFiles` and `computeDirHash` with chunked `O_NOFOLLOW` streaming and depth/file/byte caps, and added uniform credential redaction on `git clone` failures and `--json` details.
+- **Scalable Interactive Dashboard (`skillctl ui` 2.0)**:
+  - Added keyword, `#tag` / `tag:<name>`, and `@group` pre-filtering (`DASHBOARD_FILTER_THRESHOLD = 25`) before multiselects so libraries with 100+ skills stay fast and unfiltered skills remain untouched.
+  - Added `@group` bundle toggling, safe `link` ↔ `copy` mode switching (with private-skill blocking, `sanitizeSharedManifestSource` stripping local/relative/`file://` paths & URL credentials, multi-target drift checks, and scoped `replaceRealDirSkills` replacement), and live before/after description token budget deltas (`computeTokenBudgetDelta`).
+  - Added quick dashboard submenus for `budget`, `outdated` / `update -i`, `try` (`list` / `keep` / `clean`), and skill tools (`info` / `edit` / `split` / `rollback`).
+- **Live Skill Authoring Loop (`skillctl watch [skill]`)**:
+  - Watches `SKILL.md`, `references/`, `scripts/`, and `evals.yaml` with cross-platform per-directory watchers (inode-tracked, bounded depth/count, ignoring `.git`, `node_modules`, symlinks, and editor swap files) and serialized debounced re-evaluation.
+  - Prints a live status panel on each save with quality lints, description & body+references token counts and deltas, static security `audit` findings, and offline trigger heuristics from `evals.yaml` (`--no-eval` to skip).
+  - Supports `--sync [--dir <project>]` for scoped re-syncing of `--copy` skills with pre-`mkdir` symlink-ancestor containment checks, local drift protection, private-skill blocking, and `critical`/`blockOnWarn` security gates, plus clean `SIGINT`/`SIGTERM` watcher teardown and non-TTY guard.
+
 ## [0.19.0] - 2026-12-23
 
 ### Added

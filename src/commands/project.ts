@@ -58,16 +58,21 @@ import {
   sectionHeader,
 } from "../ui.js";
 
-function sanitizeSharedManifestSource(rawSource?: string): string | undefined {
+export function sanitizeSharedManifestSource(rawSource?: string): string | undefined {
   if (!rawSource) return undefined;
   const trimmed = rawSource.trim();
   if (!trimmed) return undefined;
-  // Never commit local machine filesystem paths into shared .skillctl.json
+  // Never commit local machine filesystem paths or file:// URLs into shared .skillctl.json
   if (
     path.isAbsolute(trimmed) ||
+    trimmed === "." ||
+    trimmed === ".." ||
+    /^\.\.?[\\/]/.test(trimmed) ||
     trimmed.startsWith("~/") ||
     trimmed.startsWith("~\\") ||
-    /^[a-zA-Z]:[\\/]/.test(trimmed)
+    trimmed.startsWith("\\\\") ||
+    /^[a-zA-Z]:[\\/]/.test(trimmed) ||
+    /^file:/i.test(trimmed)
   ) {
     return undefined;
   }
