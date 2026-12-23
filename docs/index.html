@@ -4102,56 +4102,60 @@ jobs:
       },
       {
         base: "skillctl status",
-        args: ["--json"],
+        args: ["--workspaces", "--dir <path>", "--json"],
         copy: "skillctl status",
         cat: "project",
-        desc: "Show library path, enabled global and extra targets, global token budget, project skill counts, worktree state, and Raycast bridge.",
+        desc: "Show library path, active profile, <code>extraLibraries</code> overlays, enabled global and extra targets, global token budget, project skill counts, worktree state, Raycast bridge, and optional monorepo <code>--workspaces</code> budgets.",
         examples: [
           { cmd: "skillctl status", note: "Human-readable overview for current repo" },
+          { cmd: "skillctl status --workspaces", note: "Include nested monorepo workspace manifests and combined budgets" },
           { cmd: "skillctl status --json", note: "Machine-readable output for scripts" }
         ]
       },
       {
         base: "skillctl init",
-        args: ["--copy", "--link", "--claude", "--yes"],
+        args: ["--copy", "--link", "--claude", "--workspace <relPath>", "--yes"],
         copy: "skillctl init",
         cat: "project",
-        desc: "Scan project and monorepo workspaces (<code>pnpm-workspace.yaml</code>, <code>workspaces</code>), capture unmanaged local skills, suggest stack matches, and sync personal, shared, or mixed manifests.",
+        desc: "Scan project (or an isolated monorepo <code>--workspace &lt;relPath&gt;</code> without cross-polluting sibling apps), capture unmanaged local skills, suggest stack matches, and sync personal, shared, or mixed manifests.",
         examples: [
-          { cmd: "skillctl init", note: "Detect stack and configure skills for current repo" }
+          { cmd: "skillctl init", note: "Detect stack and configure skills for current repo" },
+          { cmd: "skillctl init --workspace apps/web --yes", note: "Initialize an isolated workspace manifest for apps/web" }
         ]
       },
       {
         base: "skillctl add",
-        args: ["[skills...|@group]", "--link", "--copy", "--temp", "--private-ref"],
+        args: ["[skills...|@group]", "--link", "--copy", "--temp", "--private-ref", "--workspace <relPath>"],
         copy: "skillctl add",
         cat: "project",
-        desc: "Add skills or <code>@group</code> bundles to the current project as personal symlinks (<code>--link</code>), committed team copies (<code>--copy</code>), ephemeral tryouts (<code>--temp</code>), or opt-in private references (<code>--private-ref</code>).",
+        desc: "Add skills or <code>@group</code> bundles to the current project or monorepo workspace as personal symlinks (<code>--link</code>), committed team copies (<code>--copy</code>), ephemeral tryouts (<code>--temp</code>), or opt-in private references (<code>--private-ref</code>).",
         examples: [
           { cmd: "skillctl add vitest @nuxt", note: "Link personal skills and a group bundle" },
           { cmd: "skillctl add drizzle-migration --copy", note: "Commit a shared copy in .skillctl.json" },
+          { cmd: "skillctl add vitest --workspace apps/web", note: "Add a skill to a nested monorepo workspace manifest" },
           { cmd: "skillctl add emil-design-eng --private-ref", note: "Add a reference-only private skill for licensed teammates" }
         ]
       },
       {
         base: "skillctl rm",
-        args: ["[skills...|@group]"],
+        args: ["[skills...|@group]", "--workspace <relPath>"],
         copy: "skillctl rm",
         cat: "project",
-        desc: "Remove skills or <code>@group</code> bundles from the current project manifest and clean their symlinks or copies.",
+        desc: "Remove skills or <code>@group</code> bundles from the current project or monorepo workspace manifest and clean their symlinks or copies.",
         examples: [
           { cmd: "skillctl rm vitest", note: "Remove one skill from the project" },
-          { cmd: "skillctl rm @nuxt", note: "Remove an entire @group bundle" }
+          { cmd: "skillctl rm @nuxt --workspace apps/web", note: "Remove a @group bundle from a workspace" }
         ]
       },
       {
         base: "skillctl sync",
-        args: ["--all", "--install-missing", "--strict", "--offline", "--from-packages", "--force", "--gitignore"],
+        args: ["--all", "--workspaces", "--workspace <relPath>", "--install-missing", "--strict", "--offline", "--from-packages", "--force", "--gitignore"],
         copy: "skillctl sync",
         cat: "project",
-        desc: "Rebuild symlinks and copies from any subdirectory, auto-install missing public skills at locked commits with <code>--strict</code> hash verification, link <code>node_modules</code> bundled skills, and update git ignores.",
+        desc: "Rebuild symlinks and copies from any subdirectory (or across monorepo root + nested workspaces via <code>--workspaces</code>), auto-install missing public skills at locked commits with <code>--strict</code> hash verification, link <code>node_modules</code> bundled skills, and update git ignores.",
         examples: [
           { cmd: "skillctl sync --install-missing", note: "Restore links and fetch missing public skills" },
+          { cmd: "skillctl sync --workspaces", note: "Sync monorepo root and all nested workspace manifests" },
           { cmd: "skillctl sync --all", note: "Re-sync every tracked project on this machine" },
           { cmd: "skillctl sync --from-packages --gitignore", note: "Link node_modules skills and write fenced .gitignore block" }
         ]
@@ -4169,36 +4173,37 @@ jobs:
       },
       {
         base: "skillctl diff / promote",
-        args: ["[skill]", "--yes", "--allow-unsafe", "--dir <path>"],
+        args: ["[skill]", "--exit-code", "--yes", "--allow-unsafe", "--dir <path>", "--json"],
         copy: "skillctl diff",
         cat: "project",
-        desc: "Compare copied (<code>--copy</code>) project skills against your central library and push verified improvements back up to dotfiles (interactive picker in TTY when multiple skills drifted).",
+        desc: "Compare copied (<code>--copy</code>) project skills against your central library (<code>--exit-code</code> returns 1 on drift for CI) and push verified improvements back up to dotfiles (interactive picker in TTY when multiple skills drifted).",
         examples: [
-          { cmd: "skillctl diff", note: "Show file diffs for drifted copied skills" },
+          { cmd: "skillctl diff --exit-code --json", note: "Fail CI when any copied skill drifted from the library" },
           { cmd: "skillctl promote", note: "Interactively pick which drifted skills to promote" },
           { cmd: "skillctl promote drizzle-migration", note: "Copy repo edits back into ~/dotfiles/agent-skills" }
         ]
       },
       {
         base: "skillctl list",
-        args: ["-p|--project", "--private", "--json"],
+        args: ["-p|--project", "--private", "--tag <tag>", "--json"],
         copy: "skillctl list -p",
         cat: "library",
-        desc: "List library skills with status and <code>PRIVATE</code> badges, filter to private skills only, or pass <code>-p</code> to inspect active project and global skills.",
+        desc: "List library and read-only overlay skills with status, <code>PRIVATE</code>, <code>OVERLAY</code>, and <code>#tag</code> badges, filter by <code>--tag</code> or <code>--private</code>, or pass <code>-p</code> to inspect active project and global skills.",
         examples: [
           { cmd: "skillctl list -p", note: "Verify all active skills in current repo" },
+          { cmd: "skillctl list --tag testing", note: "Filter library skills by a kebab-case tag" },
           { cmd: "skillctl list --private", note: "Show only paid/private skills" }
         ]
       },
       {
         base: "skillctl new",
-        args: ["[name]", "--template <type>", "--with-scripts", "--with-references", "--with-assets", "--yes"],
+        args: ["[name]", "--template <type>", "--with-scripts", "--with-references", "--with-assets", "--tags <list>", "--yes"],
         copy: "skillctl new my-skill --template workflow",
         cat: "library",
-        desc: "Scaffold a new kebab-case skill with spec-valid YAML frontmatter (<code>basic|workflow|scripted|reference</code>), optional <code>scripts/</code>, <code>references/</code>, <code>assets/</code>, <code>--license</code>, <code>--compatibility</code>, and match rules. Launches a quick template &amp; folder wizard in TTY when flags are omitted.",
+        desc: "Scaffold a new kebab-case skill with spec-valid YAML frontmatter (<code>basic|workflow|scripted|reference</code>), optional <code>scripts/</code>, <code>references/</code>, <code>assets/</code>, <code>--tags</code>, <code>--license</code>, <code>--compatibility</code>, and match rules. Launches a quick template &amp; folder wizard in TTY when flags are omitted.",
         examples: [
           { cmd: "skillctl new", note: "Launch interactive skill scaffolding wizard" },
-          { cmd: "skillctl new release-ops --template workflow --with-scripts", note: "Scaffold a procedural skill with an executable script dir" }
+          { cmd: "skillctl new release-ops --template workflow --with-scripts --tags ci,ops", note: "Scaffold a tagged procedural skill with an executable script dir" }
         ]
       },
       {
@@ -4237,12 +4242,12 @@ jobs:
       },
       {
         base: "skillctl ui",
-        args: ["(or bare skillctl in TTY)"],
+        args: ["--dir <path>", "(or bare skillctl in TTY)"],
         copy: "skillctl ui",
         cat: "project",
-        desc: "Open an interactive terminal dashboard to toggle project and global skills while inspecting live description token budgets.",
+        desc: "Open the scalable interactive terminal dashboard (100+ skills) with keyword/<code>#tag</code>/<code>@group</code> filtering, <code>@group</code> bundle toggles, <code>link</code>↔<code>copy</code> mode switching, live token budget deltas, and submenus for <code>budget</code>, <code>outdated</code>/<code>update -i</code>, <code>try</code>, <code>info</code>/<code>edit</code>/<code>split</code>/<code>rollback</code>, <code>doctor</code>, and <code>audit</code>.",
         examples: [
-          { cmd: "skillctl ui", note: "Launch live interactive dashboard" }
+          { cmd: "skillctl ui", note: "Launch scalable interactive dashboard for current repo" }
         ]
       },
       {
@@ -4268,33 +4273,33 @@ jobs:
       },
       {
         base: "skillctl search",
-        args: ["<query>", "--remote", "--owner <owner>", "--limit <n>", "--offline"],
+        args: ["<query>", "--tag <tag>", "--remote", "--owner <owner>", "--limit <n>", "--trusted-only", "--include-untrusted", "--offline", "--json"],
         copy: "skillctl search nuxt",
         cat: "library",
-        desc: "Search local library skills by name, description, <code>@group</code>, or match rules — or pass <code>--remote</code> to search the public <code>skills.sh</code> registry.",
+        desc: "Search local library and overlay skills by name, description, <code>@group</code>, <code>--tag</code>, or match rules — or pass <code>--remote</code> to search the public <code>skills.sh</code> registry.",
         examples: [
-          { cmd: "skillctl search migration", note: "Find matching skills across public and private libraries" },
-          { cmd: "skillctl search vitest --remote", note: "Search community skills on skills.sh" }
+          { cmd: "skillctl search migration --tag db", note: "Find matching tagged skills across public, private, and overlay libraries" },
+          { cmd: "skillctl search vitest --remote --trusted-only", note: "Search verified GitHub owners on skills.sh" }
         ]
       },
       {
         base: "skillctl find",
-        args: ["<query>", "--limit <n>", "--owner <owner>", "--try", "--install", "--offline", "--json"],
+        args: ["<query>", "--limit <n>", "--owner <owner>", "--trusted-only", "--include-untrusted", "--try", "--install", "--offline", "--json"],
         copy: "skillctl find vitest",
         cat: "library",
-        desc: "Discover community Agent Skills directly from the public <code>skills.sh</code> registry and optionally try (<code>--try</code>) or install (<code>--install</code>) one interactively.",
+        desc: "Discover community Agent Skills directly from the public <code>skills.sh</code> registry with untrusted-host filtering, GitHub provenance checks, typosquatting warnings, and optional interactive <code>--try</code> or <code>--install</code>.",
         examples: [
           { cmd: "skillctl find playwright --limit 10", note: "Search public registry for Playwright skills" },
           { cmd: "skillctl find tailscale --try", note: "Interactively pick a result to try in this project" },
-          { cmd: "skillctl find react --owner vercel-labs --install", note: "Filter by GitHub owner and pick one to install" }
+          { cmd: "skillctl find react --owner vercel-labs --trusted-only --install", note: "Filter by trusted GitHub owner and pick one to install" }
         ]
       },
       {
         base: "skillctl try",
-        args: ["[source]", "--skill <name>", "--list", "--keep <skill>", "--global|--library|--project", "--clean"],
+        args: ["[source]", "--skill <name>", "--list", "--keep <skill>", "--global|--library|--project", "--clean", "--strict", "--offline"],
         copy: "skillctl try owner/repo --skill vitest",
         cat: "project",
-        desc: "Test a remote (<code>owner/repo</code>, git URL, or <code>https://skills.sh/owner/repo/skill</code>) or local skill temporarily in the current project (with full security audit) without adding it to your dotfiles library. <code>--keep</code> lets you pick whether to keep it in this project, enable it globally, or save to the library only.",
+        desc: "Test a remote (<code>owner/repo</code>, git URL, or <code>https://skills.sh/owner/repo/skill</code>) or local skill temporarily in the current project (with full security audit and provenance checks) without adding it to your dotfiles library. <code>--keep</code> lets you pick whether to keep it in this project, enable it globally, or save to the library only.",
         examples: [
           { cmd: "skillctl try antfu/skills --skill vitest", note: "Try a skill in this project only" },
           { cmd: "skillctl try https://skills.sh/tailscale/tailscale-skill/tailscale", note: "Try directly from a skills.sh skill URL" },
@@ -4305,24 +4310,25 @@ jobs:
       },
       {
         base: "skillctl info",
-        args: ["[skill]"],
+        args: ["[skill]", "--json"],
         copy: "skillctl info",
         cat: "library",
-        desc: "Inspect full metadata, body line/token size, bundled <code>scripts/</code>/<code>references/</code>/<code>assets/</code>, <code>evals.yaml</code>, upstream commit SHA, match rules, and tracked project usage (opens an interactive picker in TTY when omitted).",
+        desc: "Inspect full metadata, tags, read-only overlay origin, body line/token size, bundled <code>scripts/</code>/<code>references/</code>/<code>assets/</code>, <code>evals.yaml</code>, upstream commit SHA, match rules, and tracked project usage (opens an interactive picker in TTY when omitted).",
         examples: [
           { cmd: "skillctl info", note: "Pick a skill interactively to inspect" },
-          { cmd: "skillctl info vitest", note: "Inspect metadata, size, and repos using vitest" }
+          { cmd: "skillctl info vitest --json", note: "Inspect metadata, tags, and tracked usage as JSON" }
         ]
       },
       {
         base: "skillctl group",
-        args: ["list|add|rm"],
+        args: ["list|add|rm|match", "--deps <list>", "--files <list>", "--clear", "--json"],
         copy: "skillctl group list",
         cat: "library",
-        desc: "Create and manage <code>@group</code> bundles in <code>index.yaml</code> usable anywhere skill names are accepted.",
+        desc: "Create and manage <code>@group</code> bundles and auto-detection match rules (<code>group add --deps/--files</code> or <code>group match &lt;group&gt;</code>) in <code>index.yaml</code>.",
         examples: [
-          { cmd: "skillctl group add nuxt nuxt-api-development vitest", note: "Create or extend @nuxt bundle" },
-          { cmd: "skillctl group list", note: "List all configured @groups" }
+          { cmd: "skillctl group add nuxt nuxt-api-development vitest --deps nuxt", note: "Create @nuxt bundle with auto-detection match rule" },
+          { cmd: "skillctl group match nuxt --files nuxt.config.*", note: "Update auto-detection file rules for @nuxt" },
+          { cmd: "skillctl group list --json", note: "List all configured @groups as JSON" }
         ]
       },
       {
@@ -4387,11 +4393,12 @@ jobs:
       },
       {
         base: "skillctl update",
-        args: ["[skills...]", "--group <name>", "--dry-run", "--force", "--token", "--allow-unsafe", "--save-ignore", "--json"],
-        copy: "skillctl update --dry-run",
+        args: ["[skills...]", "-i|--interactive", "--group <name>", "--dry-run", "--force", "--offline", "--token", "--strict", "--allow-unsafe", "--save-ignore", "--json"],
+        copy: "skillctl update -i",
         cat: "library",
-        desc: "Re-pull installed skills (or an entire <code>--group @name</code>) from their recorded upstream source with automatic pre-update snapshots, file-level diffs, security audit gating, pin protection (pass <code>--force</code> to override), and commit SHA tracking.",
+        desc: "Re-pull installed skills (or an entire <code>--group @name</code>) from their recorded upstream source with automatic pre-update snapshots, file-level diffs, security audit gating, pin protection, and interactive review (<code>-i</code>) with GitHub/GitLab compare links, diff previews, update, pin, or skip.",
         examples: [
+          { cmd: "skillctl update -i", note: "Interactively review outdated skills with compare links, diff preview, update, or pin" },
           { cmd: "skillctl update --dry-run", note: "Preview upstream file changes before applying" },
           { cmd: "skillctl update --group @web", note: "Update all skills in the @web group" },
           { cmd: "skillctl update --force", note: "Update including pinned skills" }
@@ -4399,10 +4406,10 @@ jobs:
       },
       {
         base: "skillctl outdated",
-        args: ["--group <name>", "--json"],
+        args: ["--group <name>", "--offline", "--json"],
         copy: "skillctl outdated",
         cat: "library",
-        desc: "Check tracked upstream skills for newer commits using lightweight <code>git ls-remote</code> without full repository clones.",
+        desc: "Check tracked upstream skills for newer commits using lightweight <code>git ls-remote</code> without full repository clones (emits GitHub/GitLab compare URLs in <code>--json</code>).",
         examples: [
           { cmd: "skillctl outdated", note: "Check all tracked upstream skills" },
           { cmd: "skillctl outdated --group @web --json", note: "Check a single @group as JSON" }
@@ -4433,40 +4440,41 @@ jobs:
       },
       {
         base: "skillctl audit",
-        args: ["[skills...]", "-p", "--format text|json|sarif", "--ignore", "--unignore", "--no-allowlist", "--verbose", "--strict|--ci", "--json"],
+        args: ["[skills...]", "-p", "-a|--all", "--format text|json|sarif|github", "--ignore", "--unignore", "--no-allowlist", "--verbose", "--strict|--ci", "--json"],
         copy: "skillctl audit --project --ci",
         cat: "security",
-        desc: "Scan library or project skills for prompt injection, hidden Unicode (Bidi/Tag smuggling), credential exfiltration, hardcoded secrets, and unsafe shell patterns, with per-skill <code>auditIgnore</code> allowlists.",
+        desc: "Scan library, project (<code>-p</code>), or library + unmanaged global agent folders (<code>-a, --all</code>) for prompt injection, hidden Unicode, supply-chain loaders, credential exfiltration, hardcoded secrets, and unsafe shell patterns, with per-skill <code>auditIgnore</code> allowlists, SARIF 2.1.0, and GitHub workflow annotations.",
         examples: [
-          { cmd: "skillctl audit", note: "Scan your entire central library" },
-          { cmd: "skillctl audit --project --ci", note: "Fail CI on warnings as well as critical issues in repo skills" },
+          { cmd: "skillctl audit --all", note: "Scan central library plus unmanaged global agent skill folders" },
+          { cmd: "skillctl audit --project --ci --format github", note: "Emit inline GitHub PR annotations and fail CI on warnings" },
           { cmd: "skillctl audit --ignore", note: "Interactively allowlist verified false positives" },
           { cmd: "skillctl audit --no-allowlist --verbose", note: "Full raw scan including suppressed and INFO items" }
         ]
       },
       {
         base: "skillctl eval",
-        args: ["[skills...]", "init [skill]", "--agent claude|codex|gemini|opencode", "--concurrency <n>", "--format text|json|junit|markdown", "--timeout <seconds>", "--strict|--ci", "--json"],
+        args: ["[skills...]", "init [skill]", "-p|--project", "--agent claude|codex|gemini|opencode", "--concurrency <n>", "--format text|json|junit|markdown", "--timeout <seconds>", "--strict|--ci", "--json"],
         copy: "skillctl eval",
         cat: "security",
-        desc: "Validate <code>evals.yaml</code> harnesses (including ReDoS-safe <code>expect_matches</code>/<code>expect_not_matches</code> regex assertions), score trigger heuristics offline, run bounded parallel live cases via <code>claude</code>, <code>codex</code>, <code>gemini</code>, or <code>opencode</code>, and export JUnit XML or Markdown reports.",
+        desc: "Validate <code>evals.yaml</code> harnesses across library or active project skills (<code>--project</code>), score trigger heuristics offline, run bounded parallel live cases via <code>claude</code>, <code>codex</code>, <code>gemini</code>, or <code>opencode</code>, and export JUnit XML or Markdown reports.",
         examples: [
           { cmd: "skillctl eval init", note: "Pick a skill without evals.yaml interactively" },
-          { cmd: "skillctl eval init vitest", note: "Scaffold a starter evals.yaml for vitest" },
+          { cmd: "skillctl eval --project --format markdown", note: "Evaluate committed/active repo skills for $GITHUB_STEP_SUMMARY" },
           { cmd: "skillctl eval --strict", note: "Validate schemas and trigger heuristics across your library" },
           { cmd: "skillctl eval vitest --agent claude", note: "Execute eval task cases live with Claude Code" }
         ]
       },
       {
         base: "skillctl doctor",
-        args: ["--all", "--fix", "--no-allowlist", "--offline", "--strict|--ci", "--json"],
+        args: ["[skills...]", "--all", "--workspaces", "--fix", "--ignore [codes]", "--unignore [codes]", "--no-allowlist", "--offline", "--format text|json|github", "--strict|--ci", "--json"],
         copy: "skillctl doctor --fix",
         cat: "security",
-        desc: "Audit current or all tracked projects for broken links, duplicates, copy drift, quality lints (with per-skill <code>doctorIgnore</code> in <code>index.yaml</code>), <code>evals.yaml</code> errors, <code>AGENTS.md</code>↔<code>CLAUDE.md</code> drift, combined context budgets, trigger collisions, and private-skill guardrails.",
+        desc: "Audit current project, all tracked projects (<code>--all</code>), or monorepo root + nested workspaces (<code>--workspaces</code>, detecting root↔workspace duplicates &amp; combined budgets) for broken links, duplicates, copy drift, quality lints (<code>doctorIgnore</code>), <code>evals.yaml</code> errors, <code>AGENTS.md</code>↔<code>CLAUDE.md</code> drift, context budgets, and trigger collisions.",
         examples: [
           { cmd: "skillctl doctor --fix", note: "Repair broken links, duplicates, non-executable scripts, unquoted description colons, and drifted copies" },
+          { cmd: "skillctl doctor --workspaces", note: "Audit monorepo root and nested workspace manifests for duplicates and budgets" },
           { cmd: "skillctl doctor --all --no-allowlist", note: "Audit every tracked project bypassing doctorIgnore suppressions" },
-          { cmd: "skillctl doctor --strict", note: "Exit non-zero on warnings or copy drift in CI" }
+          { cmd: "skillctl doctor --strict --format github", note: "Emit GitHub PR annotations and fail CI on warnings or copy drift" }
         ]
       },
       {
@@ -4563,32 +4571,38 @@ jobs:
       },
       {
         base: "skillctl watch",
-        args: ["--dir <path>", "--sync", "--no-eval"],
+        args: ["[skill]", "--dir <path>", "--sync", "--no-eval"],
         copy: "skillctl watch",
         cat: "library",
-        desc: "Watch a library skill live on save (lints, token deltas, security audit, eval triggers, optional --copy sync)",
+        desc: "Live skill authoring loop watching <code>SKILL.md</code>, <code>references/</code>, <code>scripts/</code>, and <code>evals.yaml</code> with debounced quality lints, description &amp; body token deltas, static security audit, offline trigger heuristics, and optional scoped <code>--copy</code> project sync.",
         examples: [
-          { cmd: "skillctl watch", note: "Watch a library skill live on save (lints, token deltas, security audit, eval triggers, optional --copy sync)" }
+          { cmd: "skillctl watch my-skill", note: "Watch my-skill live on save with lints, token deltas, audit, and evals" },
+          { cmd: "skillctl watch my-skill --sync --dir .", note: "Auto-sync modified --copy skill into the target project on each clean save" },
+          { cmd: "skillctl watch my-skill --no-eval", note: "Watch without running evals.yaml trigger heuristics" }
         ]
       },
       {
         base: "skillctl mcp",
-        args: ["--dir <path>", "--offline"],
-        copy: "skillctl mcp",
-        cat: "library",
-        desc: "Run local read-only stdio MCP server (or print client config via `skillctl mcp config`)",
+        args: ["[config]", "--client <claude|cursor|codex|windsurf|gemini>", "--dir <path>", "--offline", "--no-private"],
+        copy: "skillctl mcp config --client claude",
+        cat: "integrations",
+        desc: "Run a zero-dependency local read-only JSON-RPC 2.0 stdio MCP server exposing 7 tools (<code>list_skills</code>, <code>search_skills</code>, <code>read_skill</code>, <code>get_project_status</code>, <code>suggest_skills</code>, <code>route_prompt</code>, <code>audit_skill</code>) and <code>skill://&lt;name&gt;/SKILL.md</code> resources, or print ready-to-paste client config via <code>skillctl mcp config</code>.",
         examples: [
-          { cmd: "skillctl mcp", note: "Run local read-only stdio MCP server (or print client config via `skillctl mcp config`)" }
+          { cmd: "skillctl mcp --dir . --no-private", note: "Start read-only stdio MCP server pinned to current project without private skills" },
+          { cmd: "skillctl mcp config --client claude", note: "Print ready-to-paste Claude Code / .mcp.json configuration" },
+          { cmd: "skillctl mcp config --client codex --offline", note: "Print Codex TOML MCP server snippet with --offline" }
         ]
       },
       {
         base: "skillctl profile",
-        args: [],
-        copy: "skillctl profile",
-        cat: "library",
-        desc: "Manage named profiles (personal/work library sets, extraLibraries overlays, and agent targets)",
+        args: ["list|create|use|rm", "--library <path>", "--extra-library <path>", "--use", "--sync", "--json"],
+        copy: "skillctl profile list",
+        cat: "setup",
+        desc: "Manage named profiles for switching between personal and work/client library sets, ordered read-only <code>extraLibraries</code> overlays, and agent targets.",
         examples: [
-          { cmd: "skillctl profile", note: "Manage named profiles (personal/work library sets, extraLibraries overlays, and agent targets)" }
+          { cmd: "skillctl profile create work --library ~/work/skills --extra-library ~/work/team-skills --use", note: "Create and activate a work profile with a read-only team overlay" },
+          { cmd: "skillctl profile use default --sync", note: "Switch back to default profile and re-sync global/Raycast links" },
+          { cmd: "skillctl profile list --json", note: "List all configured profiles as JSON" }
         ]
       }
     ];

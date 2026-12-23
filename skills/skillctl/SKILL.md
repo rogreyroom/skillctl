@@ -70,6 +70,7 @@ skillctl promote [skill] [--yes] [--allow-unsafe]
 # Health, quality lints, budgets, AGENTS/CLAUDE drift, evals.yaml & trigger collisions
 skillctl doctor [skills...] --json
 skillctl doctor --all --fix                  # audit & repair links, scripts, unquoted YAML colons, duplicates
+skillctl doctor --workspaces [--json]        # audit monorepo root + nested workspaces (duplicates & combined budgets)
 skillctl doctor <skill> --ignore <code>      # manage doctorIgnore warning allowlist in index.yaml (or --unignore)
 skillctl doctor --strict|--ci --no-allowlist [--offline] [--format text|json|github]
 
@@ -123,8 +124,8 @@ skillctl hook install|uninstall|status
 skillctl raycast use|clear|add|rm|status [--json]|hook <zsh|bash|fish>
 skillctl ui                          # scalable interactive TUI dashboard (default bare `skillctl` in TTY)
 skillctl watch [skill] [--sync --dir <project>] [--no-eval]  # live authoring loop (lints, token deltas, audit, evals)
-skillctl mcp [--dir <path>] [--offline]                      # local read-only stdio MCP server
-skillctl mcp config [--client claude|cursor|codex|windsurf|gemini]  # print MCP client config (read-only)
+skillctl mcp [--dir <path>] [--offline] [--no-private]                      # local read-only stdio MCP server
+skillctl mcp config [--client claude|cursor|codex|windsurf|gemini] [--no-private]  # print MCP client config (read-only)
 skillctl profile list|create|use|rm [--json]                 # switch personal/work libraries, extraLibraries & targets
 skillctl upgrade [--check] [--bundled|--no-bundled] [--global] [--offline] [--manager <npm|pnpm|bun>]  # upgrades CLI & auto-refreshes installed bundled skills
 ```
