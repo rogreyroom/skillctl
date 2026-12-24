@@ -315,7 +315,7 @@ describe("Phase 12 (v0.22.0): Team Security Policy, Eval 2.0 & Static HTML Repor
           "    expect_not_files:",
           '      - "forbidden.tmp"',
           "    expect_command:",
-          `      run: 'node -e "const fs=require(\\"fs\\"); console.log(fs.readFileSync(\\"hello.txt\\",\\"utf8\\"), \\"SECRET=\\" + (process.env.ANTHROPIC_API_KEY||\\"NONE\\"))"'`,
+          `      run: "node -e \\"const fs=require('fs'); console.log(fs.readFileSync('hello.txt','utf8'), 'SECRET=' + (process.env.ANTHROPIC_API_KEY||'NONE'))\\""`,
           '      expect_contains: ["hello world", "SECRET=NONE"]',
         ].join("\n"),
       },
@@ -629,7 +629,11 @@ describe("Phase 12 (v0.22.0): Team Security Policy, Eval 2.0 & Static HTML Repor
       },
     );
     const symlinkRunner: EvalAgentRunner = async ({ cwd }) => {
-      await fs.symlink(tmpRoot, path.join(cwd, "escape"));
+      await fs.symlink(
+        tmpRoot,
+        path.join(cwd, "escape"),
+        process.platform === "win32" ? "junction" : "dir",
+      );
       return "done";
     };
     const symEvalOut = await captureConsole(async () => {
@@ -684,7 +688,7 @@ describe("Phase 12 (v0.22.0): Team Security Policy, Eval 2.0 & Static HTML Repor
     const realOutDir = path.join(tmpRoot, "real-out-dir");
     const symOutDir = path.join(tmpRoot, "sym-out-dir");
     await fs.mkdir(realOutDir, { recursive: true });
-    await fs.symlink(realOutDir, symOutDir);
+    await fs.symlink(realOutDir, symOutDir, process.platform === "win32" ? "junction" : "dir");
     process.exitCode = 0;
     await captureConsole(async () => {
       await runReportCommand({ html: true, out: path.join(symOutDir, "nested", "r.html") });
