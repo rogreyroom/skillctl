@@ -1,8 +1,15 @@
 import { createHash, randomBytes } from "node:crypto";
+import { constants as fsConstants } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import zlib from "node:zlib";
-import { expandHome, isPathInside, isSafeSkillSegment, pathsEqual } from "./paths.js";
+import {
+  expandHome,
+  isPathInside,
+  isSafeSkillSegment,
+  pathsEqual,
+  resolvePathThroughExistingAncestor,
+} from "./paths.js";
 
 export type ArchiveFormat = "skill" | "zip" | "tar.gz";
 
@@ -12,7 +19,7 @@ export const MAX_ARCHIVE_SINGLE_FILE_BYTES = 10 * 1024 * 1024; // 10 MB
 export const MAX_ARCHIVE_ENTRIES = 500;
 
 const ARCHIVE_SKIP_NAMES = new Set([".ds_store", "thumbs.db", "desktop.ini", "__macosx", ".git"]);
-const WINDOWS_RESERVED_NAME_RE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i;
+const WINDOWS_RESERVED_NAME_RE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\s*\.|$)/i;
 const WINDOWS_ILLEGAL_CHAR_RE = /[<>:"|?*]/;
 const UNSAFE_UNICODE_CTRL_RE = /[\x00-\x1f\x7f-\x9f\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
 
@@ -222,7 +229,33 @@ async function collectSkillFilesForArchive(
         );
       }
 
-      const data = await fs.readFile(fullPath);
+      const openFlags =
+        process.platform === "win32"
+          ? fsConstants.O_RDONLY
+          : fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW;
+      let data: Buffer;
+      let fh;
+      try {
+        fh = await fs.open(fullPath, openFlags);
+        const fhStat = await fh.stat();
+        if (!fhStat.isFile()) {
+          continue;
+        }
+        if (fhStat.size > MAX_ARCHIVE_SINGLE_FILE_BYTES) {
+          throw new Error(
+            `File "${rel}" (${fhStat.size} bytes) exceeds maximum single-file archive limit (${MAX_ARCHIVE_SINGLE_FILE_BYTES} bytes).`,
+          );
+        }
+        data = await fh.readFile();
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException)?.code === "ELOOP") {
+          skippedSymlinks.push(rel);
+          continue;
+        }
+        throw err;
+      } finally {
+        await fh?.close().catch(() => {});
+      }
       if (data.length > MAX_ARCHIVE_SINGLE_FILE_BYTES) {
         throw new Error(
           `File "${rel}" (${data.length} bytes) exceeds maximum single-file archive limit (${MAX_ARCHIVE_SINGLE_FILE_BYTES} bytes).`,
@@ -419,7 +452,12 @@ export function buildTarGzBuffer(files: CollectedArchiveFile[]): Buffer {
   // Two 512-byte zero blocks terminate a tar archive
   blocks.push(Buffer.alloc(1024, 0));
   const tarBuf = Buffer.concat(blocks);
-  return zlib.gzipSync(tarBuf, { level: 9 });
+  const gzBuf = zlib.gzipSync(tarBuf, { level: 9 });
+  // Normalize RFC 1952 gzip OS header byte (byte 9) to Unix (0x03) for cross-platform determinism
+  if (gzBuf.length >= 10) {
+    gzBuf[9] = 0x03;
+  }
+  return gzBuf;
 }
 
 /**
@@ -914,6 +952,14 @@ export async function extractSkillArchive(
       throw new Error(`Archive entry "${entry.relPath}" resolves outside extraction directory.`);
     }
     const parentDir = path.dirname(targetPath);
+    // Validate existing ancestor containment BEFORE mkdir so pre-existing symlinks cannot be traversed
+    const ancestorResolvedParent = await resolvePathThroughExistingAncestor(parentDir);
+    if (
+      !pathsEqual(ancestorResolvedParent, realDest) &&
+      !isPathInside(ancestorResolvedParent, realDest)
+    ) {
+      throw new Error(`Archive entry "${entry.relPath}" parent escapes extraction directory.`);
+    }
     await fs.mkdir(parentDir, { recursive: true });
     const realParent = await fs.realpath(parentDir);
     if (!pathsEqual(realParent, realDest) && !isPathInside(realParent, realDest)) {

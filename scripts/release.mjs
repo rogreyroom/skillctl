@@ -91,6 +91,29 @@ function main() {
     }
   }
 
+  // 1b. Pre-flight check: ensure tag v<nextVersion> does not already exist locally or on origin
+  const releaseTag = `v${nextVersion}`;
+  try {
+    run("git", ["rev-parse", "-q", "--verify", `refs/tags/${releaseTag}`], { capture: true });
+    console.error(`Error: local git tag "${releaseTag}" already exists.`);
+    process.exit(1);
+  } catch {
+    // Expected: tag does not exist locally
+  }
+  if (!dryRun) {
+    try {
+      const remoteTag = run("git", ["ls-remote", "--tags", "origin", `refs/tags/${releaseTag}`], {
+        capture: true,
+      }).trim();
+      if (remoteTag) {
+        console.error(`Error: remote git tag "${releaseTag}" already exists on origin.`);
+        process.exit(1);
+      }
+    } catch {
+      console.warn(`Warning: could not check remote tags on origin (offline or unreachable).`);
+    }
+  }
+
   // 2. Verify local npm auth only when --local-npm is explicitly requested
   if (localNpm) {
     try {
@@ -147,11 +170,11 @@ function main() {
   // 5. Rebuild dist/
   run("pnpm", ["build"]);
 
-  // 6. Commit, tag, push (tag push triggers .github/workflows/release.yml)
+  // 6. Commit, tag, push only main + the new release tag (triggers .github/workflows/release.yml)
   run("git", ["add", ...filesToStage]);
-  run("git", ["commit", "-m", `chore: release v${nextVersion}`]);
-  run("git", ["tag", "-a", `v${nextVersion}`, "-m", `v${nextVersion}`]);
-  run("git", ["push", "origin", "main", "--tags"]);
+  run("git", ["commit", "-m", `chore: release ${releaseTag}`]);
+  run("git", ["tag", "-a", releaseTag, "-m", releaseTag]);
+  run("git", ["push", "origin", "main", releaseTag]);
 
   // 7. Optional local npm publish (default is GitHub Actions with provenance)
   if (localNpm) {

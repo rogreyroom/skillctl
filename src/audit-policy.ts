@@ -1,3 +1,4 @@
+import { constants as fsConstants } from "node:fs";
 import fs from "node:fs/promises";
 import net from "node:net";
 import path from "node:path";
@@ -61,11 +62,30 @@ function isPlainObject(val: unknown): val is Record<string, unknown> {
 }
 
 function normalizeDomainOrIp(raw: string): string {
-  return raw
+  const cleaned = raw
     .trim()
     .toLowerCase()
     .replace(/^\[|\]$/g, "")
     .replace(/\.+$/, "");
+  if (!cleaned) return "";
+  if (cleaned.includes(":") && net.isIPv6(cleaned)) {
+    try {
+      const canonical = new URL(`http://[${cleaned}]`).hostname
+        .toLowerCase()
+        .replace(/^\[|\]$/g, "");
+      // Canonicalize IPv4-mapped IPv6 (`::ffff:c000:201` -> `192.0.2.1`) so IPv4 & IPv6 rules match consistently
+      const mappedHex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i.exec(canonical);
+      if (mappedHex?.[1] && mappedHex[2]) {
+        const hi = Number.parseInt(mappedHex[1], 16);
+        const lo = Number.parseInt(mappedHex[2], 16);
+        return `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
+      }
+      return canonical;
+    } catch {
+      return cleaned;
+    }
+  }
+  return cleaned;
 }
 
 /**
@@ -104,11 +124,23 @@ function splitToolExpr(normalized: string): { base: string; arg: string | null }
   };
 }
 
+const UNRESTRICTED_TOOL_ARG_RE = /^\*+(?:[:\s]+\*+)*$/;
+
+function extractWildcardPrefix(arg: string): string | null {
+  if (arg.endsWith(":*") || arg.endsWith(" *")) {
+    return arg.slice(0, -2).trim();
+  }
+  if (arg.endsWith("*") && arg.length > 1) {
+    return arg.slice(0, -1).trim();
+  }
+  return null;
+}
+
 /**
  * Check whether a single `allowed-tools` token matches a policy `disallowedTools` entry.
  * Handles exact match, bare tool match (`Bash` blocks `Bash(...)`), broader grants
- * (`*`, `Bash`, `Bash(*)`, `Bash(*:*)` violate narrower `Bash(rm:*)` bans), and
- * `:*)` / ` *)` wildcard prefixes with proper delimiter boundaries.
+ * (`*`, `Bash`, `Bash(*)`, `Bash(**)`, `Bash(*:*)` violate narrower `Bash(rm:*)` bans),
+ * wildcard prefixes (`Bash(curl:*)`, `Bash(curl*)`), and broader prefix grants subsuming narrower bans.
  */
 export function matchesDisallowedTool(toolToken: string, disallowedPattern: string): boolean {
   const tok = normalizeToolToken(toolToken);
@@ -116,7 +148,7 @@ export function matchesDisallowedTool(toolToken: string, disallowedPattern: stri
   if (!tok || !pat) return false;
   if (tok === pat) return true;
   // Unrestricted wildcard grant (`*`) violates any disallowed tool rule
-  if (tok === "*") return true;
+  if (tok === "*" || UNRESTRICTED_TOOL_ARG_RE.test(tok)) return true;
 
   const tokParts = splitToolExpr(tok);
   const patParts = splitToolExpr(pat);
@@ -126,24 +158,47 @@ export function matchesDisallowedTool(toolToken: string, disallowedPattern: stri
   }
 
   // Policy bans the entire tool (e.g. `Bash` or `WebFetch`): blocks `Bash(...)` too
-  if (patParts.arg === null || patParts.arg === "*" || patParts.arg === "*:*") {
+  if (patParts.arg === null || UNRESTRICTED_TOOL_ARG_RE.test(patParts.arg)) {
     return true;
   }
 
-  // Skill grants the entire tool unrestricted (`Bash`, `Bash(*)`, `Bash(*:*)`):
+  // Skill grants the entire tool unrestricted (`Bash`, `Bash(*)`, `Bash(**)`, `Bash(*:*)`):
   // violates any narrower `Bash(<subcommand>)` disallow rule!
-  if (tokParts.arg === null || tokParts.arg === "*" || tokParts.arg === "*:*") {
+  if (tokParts.arg === null || UNRESTRICTED_TOOL_ARG_RE.test(tokParts.arg)) {
     return true;
   }
 
-  // Wildcard prefix inside parens: `Bash(rm:*)` or `Bash(rm *)`
-  if (patParts.arg.endsWith(":*") || patParts.arg.endsWith(" *")) {
-    const prefix = patParts.arg.slice(0, -2).trim();
-    if (!prefix) return true;
-    if (tokParts.arg === prefix) return true;
-    if (tokParts.arg.startsWith(prefix)) {
-      const boundaryChar = tokParts.arg[prefix.length];
-      if (boundaryChar === ":" || boundaryChar === " " || boundaryChar === "\t") {
+  // Wildcard prefix inside parens: `Bash(rm:*)`, `Bash(rm *)`, or `Bash(rm*)`
+  const patPrefix = extractWildcardPrefix(patParts.arg);
+  if (patPrefix !== null) {
+    if (!patPrefix) return true;
+    if (tokParts.arg === patPrefix) return true;
+    if (tokParts.arg.startsWith(patPrefix)) {
+      const boundaryChar = tokParts.arg[patPrefix.length];
+      if (
+        boundaryChar === ":" ||
+        boundaryChar === " " ||
+        boundaryChar === "\t" ||
+        boundaryChar === "*"
+      ) {
+        return true;
+      }
+    }
+  }
+
+  // Broader wildcard grant in skill (e.g. `Bash(curl:*)`) subsumes narrower policy ban (e.g. `Bash(curl -s *)`)
+  const tokPrefix = extractWildcardPrefix(tokParts.arg);
+  if (tokPrefix !== null) {
+    if (!tokPrefix) return true;
+    if (patParts.arg === tokPrefix) return true;
+    if (patParts.arg.startsWith(tokPrefix)) {
+      const boundaryChar = patParts.arg[tokPrefix.length];
+      if (
+        boundaryChar === ":" ||
+        boundaryChar === " " ||
+        boundaryChar === "\t" ||
+        boundaryChar === "*"
+      ) {
         return true;
       }
     }
@@ -154,20 +209,42 @@ export function matchesDisallowedTool(toolToken: string, disallowedPattern: stri
 
 export async function loadAuditPolicy(filePath: string): Promise<LoadedAuditPolicy> {
   const resolved = path.resolve(filePath);
-  const st = await fs.lstat(resolved);
-  if (st.isSymbolicLink()) {
-    throw new Error(`Refusing to load symlinked audit policy file: ${resolved}`);
+  const openFlags =
+    process.platform === "win32"
+      ? fsConstants.O_RDONLY
+      : fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW;
+  let raw: string;
+  let fh;
+  try {
+    const lstat = await fs.lstat(resolved);
+    if (lstat.isSymbolicLink()) {
+      throw new Error(`Refusing to load symlinked audit policy file: ${resolved}`);
+    }
+    fh = await fs.open(resolved, openFlags);
+    const st = await fh.stat();
+    if (!st.isFile()) {
+      throw new Error(`Audit policy path is not a regular file: ${resolved}`);
+    }
+    if (st.size > MAX_POLICY_BYTES) {
+      throw new Error(
+        `Audit policy file exceeds ${Math.round(MAX_POLICY_BYTES / 1024)} KB limit: ${resolved}`,
+      );
+    }
+    const buf = await fh.readFile();
+    if (buf.length > MAX_POLICY_BYTES) {
+      throw new Error(
+        `Audit policy file exceeds ${Math.round(MAX_POLICY_BYTES / 1024)} KB limit: ${resolved}`,
+      );
+    }
+    raw = buf.toString("utf8");
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code === "ELOOP") {
+      throw new Error(`Refusing to load symlinked audit policy file: ${resolved}`, { cause: err });
+    }
+    throw err;
+  } finally {
+    await fh?.close().catch(() => {});
   }
-  if (!st.isFile()) {
-    throw new Error(`Audit policy path is not a regular file: ${resolved}`);
-  }
-  if (st.size > MAX_POLICY_BYTES) {
-    throw new Error(
-      `Audit policy file exceeds ${Math.round(MAX_POLICY_BYTES / 1024)} KB limit: ${resolved}`,
-    );
-  }
-
-  const raw = await fs.readFile(resolved, "utf8");
   let parsed: unknown;
   try {
     const doc = YAML.parseDocument(raw, { strict: true, uniqueKeys: true });

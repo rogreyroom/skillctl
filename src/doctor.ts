@@ -2,6 +2,7 @@ import { constants as fsConstants } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { HARDCODED_SECRET_PATTERNS } from "./audit.js";
+import { createSkillBackup } from "./backups.js";
 import { detectTriggerCollisions } from "./collisions.js";
 import { discoverWorkspaceDirs } from "./detect.js";
 import {
@@ -254,7 +255,7 @@ async function checkProjectDoctorIssues(
     const normalizedRel = normalizeProjectTargetPath(extraRel);
     if (!normalizedRel) continue;
     const resolvedExtra = path.resolve(projectDir, normalizedRel);
-    if (resolvedExtra.startsWith(path.resolve(projectDir) + path.sep)) {
+    if (isPathInside(resolvedExtra, projectDir)) {
       await checkBrokenSymlinks(resolvedExtra, "project", issues, projectDir, prefix);
     }
   }
@@ -481,6 +482,24 @@ async function checkProjectDoctorIssues(
     // Duplicate with global
     const isSharedCopyOnly =
       sharedManifest?.skills[skillName]?.mode === "copy" && !localManifest?.skills[skillName];
+    let hasLocalCopyDrift = false;
+    if (!isSharedCopyOnly && localManifest?.skills[skillName]?.mode === "copy") {
+      const localPath = resolveSafeChildPath(getProjectAgentsSkillsDir(projectDir), skillName);
+      if (await pathExists(localPath)) {
+        try {
+          const curHash = await computeDirHash(localPath);
+          const recorded = localManifest.skills[skillName]?.hash;
+          const libSource = await resolveSkillSourceDir(config, skillName);
+          const libHash = libSource ? await computeDirHash(libSource.dir) : undefined;
+          if ((recorded && curHash !== recorded) || (libHash && curHash !== libHash)) {
+            hasLocalCopyDrift = true;
+          }
+        } catch {
+          hasLocalCopyDrift = true;
+        }
+      }
+    }
+    const canAutoFixGlobalDup = !isSharedCopyOnly && !hasLocalCopyDrift;
     if (globalSet.has(skillName)) {
       issues.push({
         severity: "warn",
@@ -488,23 +507,28 @@ async function checkProjectDoctorIssues(
         code: "project-global-duplicate",
         message: isSharedCopyOnly
           ? `${prefix}"${skillName}" is enabled both globally and as a team-shared copy in .skillctl.json (remove from global or project manually).`
-          : `${prefix}"${skillName}" is enabled both globally and in this project.`,
+          : hasLocalCopyDrift
+            ? `${prefix}"${skillName}" is enabled both globally and as a locally modified copy in this project (review/promote edits before removing).`
+            : `${prefix}"${skillName}" is enabled both globally and in this project.`,
         projectDir,
-        fixable: !isSharedCopyOnly,
-        ...(isSharedCopyOnly
-          ? {}
-          : {
+        fixable: canAutoFixGlobalDup,
+        ...(canAutoFixGlobalDup
+          ? {
               fix: async () => {
                 const latest = await loadMergedProjectManifest(projectDir);
                 if (latest.shared?.skills[skillName]?.mode === "link") {
                   delete latest.shared.skills[skillName];
                   await saveProjectManifest(projectDir, latest.shared);
-                  await removeManifestIfEmpty(getProjectManifestPath(projectDir));
+                  await removeManifestIfEmpty(getProjectManifestPath(projectDir), {
+                    claude: config.agents.claude,
+                  });
                 }
                 if (latest.local?.skills[skillName]) {
                   delete latest.local.skills[skillName];
                   await saveProjectLocalManifest(projectDir, latest.local);
-                  await removeManifestIfEmpty(getProjectLocalManifestPath(projectDir));
+                  await removeManifestIfEmpty(getProjectLocalManifestPath(projectDir), {
+                    claude: config.agents.claude,
+                  });
                 }
                 await removeProjectSkillFiles(
                   projectDir,
@@ -514,7 +538,8 @@ async function checkProjectDoctorIssues(
                 );
                 await syncProject(projectDir, config);
               },
-            }),
+            }
+          : {}),
       });
     }
 
@@ -596,40 +621,54 @@ async function checkProjectDoctorIssues(
             }
           }
           if (libHash !== localHash || secondaryTargetDrifted) {
+            // 3-way drift guard: if local copy was modified relative to its recorded hash AND differs from library,
+            // do not auto-overwrite user edits in `doctor --fix`.
+            const hasLocalEdits = Boolean(
+              entry.hash && localHash !== entry.hash && localHash !== libHash,
+            );
             issues.push({
               severity: "warn",
               scope: "project",
               code: "copied-skill-drift",
               message:
                 libHash !== localHash
-                  ? `${prefix}Copied skill "${skillName}" differs from the library version (local: ${localHash}, library: ${libHash}).`
+                  ? hasLocalEdits
+                    ? `${prefix}Copied skill "${skillName}" has local edits differing from both its lock hash (${entry.hash}) and the library (${libHash}); run \`skillctl promote ${skillName}\` or \`skillctl sync --force\`.`
+                    : `${prefix}Copied skill "${skillName}" differs from the library version (local: ${localHash}, library: ${libHash}).`
                   : `${prefix}Copied skill "${skillName}" differs in a secondary target (.claude/skills or extraTargets) from the library version.`,
               projectDir,
-              fixable: true,
-              fix: async () => {
-                // Abort if an earlier fix (e.g. project-global-duplicate) already removed this skill
-                const latest = await loadMergedProjectManifest(projectDir);
-                if (latest.merged?.skills[skillName]?.mode !== "copy") {
-                  return;
-                }
-                const freshLib = await resolveSkillSourceDir(config, skillName);
-                if (!freshLib) return;
-                const newHash = await copySkillDir(freshLib.dir, installedPath);
-                for (const targetDir of projectTargetDirs.slice(1)) {
-                  await copySkillDir(freshLib.dir, resolveSafeChildPath(targetDir, skillName));
-                }
-                const libCommit = index.skills[skillName]?.commit;
-                // Update only the effective manifest layer (local overrides shared)
-                if (latest.local?.skills[skillName]) {
-                  latest.local.skills[skillName].hash = newHash;
-                  if (libCommit) latest.local.skills[skillName].commit = libCommit;
-                  await saveProjectLocalManifest(projectDir, latest.local);
-                } else if (latest.shared?.skills[skillName]) {
-                  latest.shared.skills[skillName].hash = newHash;
-                  if (libCommit) latest.shared.skills[skillName].commit = libCommit;
-                  await saveProjectManifest(projectDir, latest.shared);
-                }
-              },
+              fixable: !hasLocalEdits,
+              ...(!hasLocalEdits
+                ? {
+                    fix: async () => {
+                      // Abort if an earlier fix (e.g. project-global-duplicate) already removed this skill
+                      const latest = await loadMergedProjectManifest(projectDir);
+                      if (latest.merged?.skills[skillName]?.mode !== "copy") {
+                        return;
+                      }
+                      const freshLib = await resolveSkillSourceDir(config, skillName);
+                      if (!freshLib || freshLib.isPrivate) return;
+                      const newHash = await copySkillDir(freshLib.dir, installedPath);
+                      for (const targetDir of projectTargetDirs.slice(1)) {
+                        await copySkillDir(
+                          freshLib.dir,
+                          resolveSafeChildPath(targetDir, skillName),
+                        );
+                      }
+                      const libCommit = index.skills[skillName]?.commit;
+                      // Update only the effective manifest layer (local overrides shared)
+                      if (latest.local?.skills[skillName]) {
+                        latest.local.skills[skillName].hash = newHash;
+                        if (libCommit) latest.local.skills[skillName].commit = libCommit;
+                        await saveProjectLocalManifest(projectDir, latest.local);
+                      } else if (latest.shared?.skills[skillName]) {
+                        latest.shared.skills[skillName].hash = newHash;
+                        if (libCommit) latest.shared.skills[skillName].commit = libCommit;
+                        await saveProjectManifest(projectDir, latest.shared);
+                      }
+                    },
+                  }
+                : {}),
             });
           }
         } catch {
@@ -712,30 +751,54 @@ async function runCoreDoctor(
       const privPath = resolveSafeChildPath(privateLibraryDir, privName);
       const pubDupPath = resolveSafeChildPath(librarySkillsDir, privName);
       if ((await pathExists(privPath)) && (await pathExists(pubDupPath))) {
+        let canAutoFixShadow = false;
+        try {
+          const privLstat = await fs.lstat(privPath);
+          if (privLstat.isDirectory() && !privLstat.isSymbolicLink()) {
+            const realPriv = await fs.realpath(privPath);
+            const realPub = await fs.realpath(pubDupPath).catch(() => path.resolve(pubDupPath));
+            canAutoFixShadow = !pathsEqual(realPriv, realPub);
+          }
+        } catch {
+          canAutoFixShadow = false;
+        }
         issues.push({
           severity: "warn",
           scope: "library",
           code: "private-shadows-public",
           message: `Skill "${privName}" exists in both private-skills/ and agent-skills/skills/ (private version takes precedence).`,
-          fixable: true,
-          fix: async () => {
-            // Confirm private version is still present before removing superseded public copy
-            if (!(await pathExists(privPath))) return;
-            await fs.rm(pubDupPath, { recursive: true, force: true });
-            await syncGlobal(config, index);
-            await syncRaycast(config, index);
-            const allDirs = [
-              ...new Set([
-                ...projectDirs.map((d) => path.resolve(d)),
-                ...config.trackedProjects.map((d) => path.resolve(d)),
-              ]),
-            ];
-            for (const dir of allDirs) {
-              if (await pathExists(dir)) {
-                await syncProject(dir, config);
+          fixable: canAutoFixShadow,
+          ...(canAutoFixShadow
+            ? {
+                fix: async () => {
+                  // Re-verify private version is a distinct real directory before removing superseded public copy
+                  const privLstat = await fs.lstat(privPath).catch(() => null);
+                  if (!privLstat || privLstat.isSymbolicLink() || !privLstat.isDirectory()) return;
+                  const realPriv = await fs.realpath(privPath).catch(() => null);
+                  const realPub = await fs.realpath(pubDupPath).catch(() => null);
+                  if (!realPriv || (realPub && pathsEqual(realPriv, realPub))) return;
+                  await createSkillBackup(pubDupPath, {
+                    skill: privName,
+                    reason: "manual",
+                    isPrivate: false,
+                  }).catch(() => {});
+                  await fs.rm(pubDupPath, { recursive: true, force: true });
+                  await syncGlobal(config, index);
+                  await syncRaycast(config, index);
+                  const allDirs = [
+                    ...new Set([
+                      ...projectDirs.map((d) => path.resolve(d)),
+                      ...config.trackedProjects.map((d) => path.resolve(d)),
+                    ]),
+                  ];
+                  for (const dir of allDirs) {
+                    if (await pathExists(dir)) {
+                      await syncProject(dir, config);
+                    }
+                  }
+                },
               }
-            }
-          },
+            : {}),
         });
       }
     }
@@ -771,7 +834,18 @@ async function runCoreDoctor(
       !skill.isReadOnly && Object.hasOwn(index.skills, skill.name)
         ? index.skills[skill.name]?.hash
         : undefined;
-    if (recordedHash && skillDirIsReal) {
+    if (recordedHash && !skillDirIsReal) {
+      isTampered = true;
+      issues.push({
+        severity: "warn",
+        scope: "library",
+        code: "library-skill-tampered",
+        message: `[${skill.name}] Tracked library skill directory is now a symlink instead of a real directory (recorded install hash: ${recordedHash}). Inspect for tampering or run \`skillctl audit ${skill.name}\`.`,
+        skill: skill.name,
+        file: skill.skillMdPath,
+        fixable: false,
+      });
+    } else if (recordedHash && skillDirIsReal) {
       try {
         const actualHash = await computeDirHash(skill.dirPath);
         if (actualHash !== recordedHash) {
@@ -990,13 +1064,20 @@ async function runCoreDoctor(
       let isSafeToDelete = false;
       try {
         const st = await fs.lstat(dupPath);
-        if (st.isSymbolicLink()) {
-          isSafeToDelete = true;
-        } else if (st.isDirectory()) {
-          const libSource = await resolveSkillSourceDir(config, entry.name);
-          if (libSource) {
-            isSafeToDelete =
-              (await computeDirHash(dupPath)) === (await computeDirHash(libSource.dir));
+        const libSource = await resolveSkillSourceDir(config, entry.name);
+        if (libSource) {
+          const realLib = await fs.realpath(libSource.dir).catch(() => path.resolve(libSource.dir));
+          if (st.isSymbolicLink()) {
+            const rawTarget = await fs.readlink(dupPath);
+            const resolvedTarget = path.resolve(path.dirname(dupPath), rawTarget);
+            const realTarget = await fs.realpath(resolvedTarget).catch(() => resolvedTarget);
+            isSafeToDelete = pathsEqual(realTarget, realLib);
+          } else if (st.isDirectory()) {
+            const realDup = await fs.realpath(dupPath).catch(() => path.resolve(dupPath));
+            if (!pathsEqual(realDup, realLib)) {
+              isSafeToDelete =
+                (await computeDirHash(dupPath)) === (await computeDirHash(libSource.dir));
+            }
           }
         }
       } catch {
@@ -1036,8 +1117,14 @@ async function runCoreDoctor(
         try {
           const libSource = await resolveSkillSourceDir(config, entry.name);
           if (libSource) {
-            matchesLibrary =
-              (await computeDirHash(dupPath)) === (await computeDirHash(libSource.dir));
+            const realLib = await fs
+              .realpath(libSource.dir)
+              .catch(() => path.resolve(libSource.dir));
+            const realDup = await fs.realpath(dupPath).catch(() => path.resolve(dupPath));
+            if (!pathsEqual(realDup, realLib)) {
+              matchesLibrary =
+                (await computeDirHash(dupPath)) === (await computeDirHash(libSource.dir));
+            }
           }
         } catch {
           matchesLibrary = false;
@@ -1072,19 +1159,58 @@ async function runCoreDoctor(
       if (name.startsWith(".") || !isSafeSkillSegment(name)) continue;
       if (globalSet.has(name)) {
         const dupPath = resolveSafeChildPath(raycastDir, name);
+        let isSafeToDelete = false;
+        try {
+          const st = await fs.lstat(dupPath);
+          const libSource = await resolveSkillSourceDir(config, name);
+          if (libSource) {
+            const realLib = await fs
+              .realpath(libSource.dir)
+              .catch(() => path.resolve(libSource.dir));
+            if (st.isSymbolicLink()) {
+              const rawTarget = await fs.readlink(dupPath);
+              const resolvedTarget = path.resolve(path.dirname(dupPath), rawTarget);
+              const realTarget = await fs.realpath(resolvedTarget).catch(() => resolvedTarget);
+              isSafeToDelete = pathsEqual(realTarget, realLib);
+            } else if (st.isDirectory()) {
+              const realDup = await fs.realpath(dupPath).catch(() => path.resolve(dupPath));
+              if (!pathsEqual(realDup, realLib)) {
+                isSafeToDelete =
+                  (await computeDirHash(dupPath)) === (await computeDirHash(libSource.dir));
+              }
+            }
+          }
+        } catch {
+          isSafeToDelete = false;
+        }
         issues.push({
           severity: "warn",
           scope: "raycast",
           code: "raycast-global-duplicate",
-          message: `"${name}" is in both ~/.agents/skills (global) and ~/.config/raycast/skills.`,
-          fixable: true,
-          fix: async () => {
-            await fs.rm(dupPath, { recursive: true, force: true });
-            if (config.raycast.pinned.includes(name)) {
-              config.raycast.pinned = config.raycast.pinned.filter((p) => p !== name);
-              await saveConfig(config);
-            }
-          },
+          message: isSafeToDelete
+            ? `"${name}" is in both ~/.agents/skills (global) and ~/.config/raycast/skills.`
+            : `"${name}" in ~/.config/raycast/skills differs from your central library; review before removing manually.`,
+          fixable: isSafeToDelete,
+          ...(isSafeToDelete
+            ? {
+                fix: async () => {
+                  const st = await fs.lstat(dupPath).catch(() => null);
+                  if (!st) return;
+                  if (!st.isSymbolicLink()) {
+                    const libSource = await resolveSkillSourceDir(config, name);
+                    if (!libSource) return;
+                    if ((await computeDirHash(dupPath)) !== (await computeDirHash(libSource.dir))) {
+                      return;
+                    }
+                  }
+                  await fs.rm(dupPath, { recursive: true, force: true });
+                  if (config.raycast.pinned.includes(name)) {
+                    config.raycast.pinned = config.raycast.pinned.filter((p) => p !== name);
+                    await saveConfig(config);
+                  }
+                },
+              }
+            : {}),
         });
       }
     }

@@ -124,9 +124,14 @@ export async function ensureSymlink(
       try {
         await fs.rename(tmpLink, linkPath);
         return "updated";
-      } catch {
+      } catch (renameErr) {
         await fs.rm(tmpLink, { recursive: true, force: true }).catch(() => {});
-        // Fallback for Windows junctions where rename over existing link may fail
+        // Fallback for Windows junctions (or cross-type link replacement) where rename over existing link may fail.
+        // Re-verify linkPath is still a symlink so a concurrent swap to a real directory is never deleted.
+        const currentStat = await fs.lstat(linkPath).catch(() => null);
+        if (!currentStat?.isSymbolicLink()) {
+          throw renameErr;
+        }
         const bakLink = path.join(
           path.dirname(linkPath),
           `.${path.basename(linkPath)}.skillctl-bak-${nonce}`,
@@ -138,7 +143,13 @@ export async function ensureSymlink(
           await fs.rename(bakLink, linkPath).catch(() => {});
           throw symErr;
         }
-        await fs.rm(bakLink, { recursive: true, force: true }).catch(() => {});
+        try {
+          await fs.unlink(bakLink);
+        } catch {
+          if (process.platform === "win32") {
+            await fs.rmdir(bakLink).catch(() => {});
+          }
+        }
         return "updated";
       }
     }
@@ -383,6 +394,42 @@ function stripManagedLines(
   return { base, hadBlock: true };
 }
 
+async function withFileLock<T>(filePath: string, fn: () => Promise<T>): Promise<T> {
+  const lockPath = `${path.resolve(filePath)}.skillctl-lock`;
+  await fs.mkdir(path.dirname(lockPath), { recursive: true });
+  let acquired = false;
+  for (let attempt = 0; attempt < 25; attempt++) {
+    try {
+      const fh = await fs.open(lockPath, "wx");
+      await fh.writeFile(`${process.pid}\n`, "utf8").catch(() => {});
+      await fh.close().catch(() => {});
+      acquired = true;
+      break;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "EEXIST") {
+        break;
+      }
+      try {
+        const st = await fs.lstat(lockPath);
+        if (Date.now() - st.mtimeMs > 10_000) {
+          await fs.unlink(lockPath).catch(() => {});
+          continue;
+        }
+      } catch {
+        continue;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+  }
+  try {
+    return await fn();
+  } finally {
+    if (acquired) {
+      await fs.unlink(lockPath).catch(() => {});
+    }
+  }
+}
+
 async function writeManagedIgnoreFile(
   filePath: string,
   patterns: string[],
@@ -390,44 +437,46 @@ async function writeManagedIgnoreFile(
   startMarker = GIT_EXCLUDE_START,
   endMarker = GIT_EXCLUDE_END,
 ): Promise<boolean> {
-  let existing = "";
-  let fileExisted = false;
-  try {
-    existing = await fs.readFile(filePath, "utf8");
-    fileExisted = true;
-  } catch {
-    existing = "";
-  }
+  return withFileLock(filePath, async () => {
+    let existing = "";
+    let fileExisted = false;
+    try {
+      existing = await fs.readFile(filePath, "utf8");
+      fileExisted = true;
+    } catch {
+      existing = "";
+    }
 
-  const uniquePatterns = [...new Set(patterns)].sort();
-  if (!fileExisted && uniquePatterns.length === 0 && !createIfEmpty) {
-    return false;
-  }
+    const uniquePatterns = [...new Set(patterns)].sort();
+    if (!fileExisted && uniquePatterns.length === 0 && !createIfEmpty) {
+      return false;
+    }
 
-  const { base: strippedBase, hadBlock } = stripManagedLines(existing, startMarker, endMarker);
+    const { base: strippedBase, hadBlock } = stripManagedLines(existing, startMarker, endMarker);
 
-  // Never rewrite an existing file (e.g. tracked .gitignore) when no managed block exists and no patterns are added
-  if (fileExisted && !hadBlock && uniquePatterns.length === 0) {
-    return false;
-  }
+    // Never rewrite an existing file (e.g. tracked .gitignore) when no managed block exists and no patterns are added
+    if (fileExisted && !hadBlock && uniquePatterns.length === 0) {
+      return false;
+    }
 
-  const base = hadBlock ? strippedBase : existing.trimEnd();
+    const base = hadBlock ? strippedBase : existing.trimEnd();
 
-  let nextContent = base;
-  if (uniquePatterns.length > 0) {
-    const block = [startMarker, ...uniquePatterns, endMarker].join("\n");
-    nextContent = base ? `${base}\n\n${block}\n` : `${block}\n`;
-  } else if (nextContent && !nextContent.endsWith("\n")) {
-    nextContent += "\n";
-  }
+    let nextContent = base;
+    if (uniquePatterns.length > 0) {
+      const block = [startMarker, ...uniquePatterns, endMarker].join("\n");
+      nextContent = base ? `${base}\n\n${block}\n` : `${block}\n`;
+    } else if (nextContent && !nextContent.endsWith("\n")) {
+      nextContent += "\n";
+    }
 
-  if (fileExisted && nextContent === existing) {
-    return false;
-  }
+    if (fileExisted && nextContent === existing) {
+      return false;
+    }
 
-  await fs.mkdir(path.dirname(filePath), { recursive: true });
-  await writeFileAtomic(filePath, nextContent);
-  return true;
+    await fs.mkdir(path.dirname(filePath), { recursive: true });
+    await writeFileAtomic(filePath, nextContent);
+    return true;
+  });
 }
 
 /**
@@ -898,7 +947,7 @@ export async function removeProjectSkillFiles(
     const normalizedRel = normalizeProjectTargetPath(extraRel);
     if (!normalizedRel) continue;
     const resolvedExtra = path.resolve(resolvedProjectDir, normalizedRel);
-    if (resolvedExtra.startsWith(resolvedProjectDir + path.sep)) {
+    if (isPathInside(resolvedExtra, resolvedProjectDir)) {
       dirs.push(resolvedExtra);
     }
   }

@@ -762,12 +762,13 @@ describe("Security, data-integrity, and regression hardening", () => {
       ).isSymbolicLink(),
     ).toBe(true);
 
-    // 5. writeFileAtomic preserves symlinked file target and file mode
+    // 5. writeFileAtomic refuses symlinks by default and preserves symlinked target + mode with followSymlinks: true
     const realTarget = path.join(tmpHome, "dotfiles", "real-cfg.json");
     const linkTarget = path.join(tmpHome, "linked-cfg.json");
     await fs.writeFile(realTarget, '{"v":1}', { mode: 0o600 });
     await fs.symlink(realTarget, linkTarget);
-    await writeFileAtomic(linkTarget, '{"v":2}');
+    await expect(writeFileAtomic(linkTarget, '{"v":2}')).rejects.toThrow(/symlink/i);
+    await writeFileAtomic(linkTarget, '{"v":2}', { followSymlinks: true });
     expect((await fs.lstat(linkTarget)).isSymbolicLink()).toBe(true);
     expect(await fs.readFile(realTarget, "utf8")).toBe('{"v":2}');
     if (process.platform !== "win32") {

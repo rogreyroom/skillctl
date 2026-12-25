@@ -160,6 +160,7 @@ export function validateSafeRegexPattern(
   // Linear scan tracking character classes, escapes, group nesting, quantifiers, and alternations
   interface GroupFrame {
     hasVariableQuantifier: boolean;
+    maxFixedRepeat: number;
     hasAlternation: boolean;
     branchUnboundedCount: number;
     branchWildcardCount: number;
@@ -171,6 +172,7 @@ export function validateSafeRegexPattern(
   }
   const createFrame = (isLookaround = false): GroupFrame => ({
     hasVariableQuantifier: false,
+    maxFixedRepeat: 1,
     hasAlternation: false,
     branchUnboundedCount: 0,
     branchWildcardCount: 0,
@@ -181,6 +183,8 @@ export function validateSafeRegexPattern(
     isLookaround,
   });
   const stack: GroupFrame[] = [createFrame()];
+  let totalBranchingPoints = 0;
+  const MAX_BRANCHING_POINTS = 16;
   let inCharClass = false;
   let charClassStart = -1;
   let lastAtomToken: string | null = null;
@@ -240,6 +244,7 @@ export function validateSafeRegexPattern(
     variable: boolean;
     nullable: boolean;
     excessiveBound: boolean;
+    fixedCount: number;
     endIdx: number;
   } => {
     const ch = pattern[idx];
@@ -253,6 +258,7 @@ export function validateSafeRegexPattern(
         variable: true,
         nullable: ch === "*",
         excessiveBound: false,
+        fixedCount: 1,
         endIdx,
       };
     }
@@ -266,6 +272,7 @@ export function validateSafeRegexPattern(
         variable: true,
         nullable: true,
         excessiveBound: false,
+        fixedCount: 1,
         endIdx,
       };
     }
@@ -284,6 +291,7 @@ export function validateSafeRegexPattern(
           variable,
           nullable: min === 0,
           excessiveBound: min > 1000 || (Number.isFinite(max) && max > 1000),
+          fixedCount: !variable && Number.isFinite(max) ? Math.max(1, max) : 1,
           endIdx: idx + m[0].length - 1,
         };
       }
@@ -295,6 +303,7 @@ export function validateSafeRegexPattern(
       variable: false,
       nullable: false,
       excessiveBound: false,
+      fixedCount: 1,
       endIdx: idx,
     };
   };
@@ -311,7 +320,7 @@ export function validateSafeRegexPattern(
     if (frame.branchWildcardCount > 2) {
       return "Too many wildcard quantifiers in a single regex branch (ReDoS risk).";
     }
-    if (frame.branchUnboundedCount > 12) {
+    if (frame.branchUnboundedCount > 6) {
       return "Too many unbounded quantifiers in a single regex branch (ReDoS risk).";
     }
     if (frame.lastUnboundedAtom !== null && !areAtomsDisjoint(frame.lastUnboundedAtom, atomToken)) {
@@ -320,7 +329,7 @@ export function validateSafeRegexPattern(
       frame.consecutiveOverlapUnbounded = 1;
     }
     frame.lastUnboundedAtom = atomToken;
-    if (frame.consecutiveOverlapUnbounded >= 3) {
+    if (frame.consecutiveOverlapUnbounded >= 2) {
       return "Adjacent overlapping unbounded quantifiers in regex are disallowed (ReDoS risk).";
     }
     return null;
@@ -426,6 +435,13 @@ export function validateSafeRegexPattern(
     }
 
     if (ch === "|") {
+      totalBranchingPoints++;
+      if (totalBranchingPoints > MAX_BRANCHING_POINTS) {
+        return {
+          valid: false,
+          error: "Too many alternation or optional branches in regex (ReDoS risk).",
+        };
+      }
       top.hasAlternation = true;
       top.allBranchesHaveMandatoryAtom =
         top.allBranchesHaveMandatoryAtom && top.branchHasMandatoryAtom;
@@ -452,6 +468,15 @@ export function validateSafeRegexPattern(
             error: "Regex quantifier bound exceeds limit of 1000 (ReDoS risk).",
           };
         }
+        if (q.isQuantifier && q.nullable) {
+          totalBranchingPoints++;
+          if (totalBranchingPoints > MAX_BRANCHING_POINTS) {
+            return {
+              valid: false,
+              error: "Too many alternation or optional branches in regex (ReDoS risk).",
+            };
+          }
+        }
         if (q.isQuantifier && q.repeatsMultiple) {
           if (closed.hasVariableQuantifier) {
             return {
@@ -465,10 +490,23 @@ export function validateSafeRegexPattern(
               error: "Repeated alternation group in regex is disallowed (ReDoS risk).",
             };
           }
+          if (!q.variable && closed.maxFixedRepeat * q.fixedCount > 1000) {
+            return {
+              valid: false,
+              error: "Nested fixed quantifier product exceeds limit of 1000 (ReDoS risk).",
+            };
+          }
         }
         const parent = stack[stack.length - 1]!;
         if (closed.hasVariableQuantifier || (q.isQuantifier && q.variable)) {
           parent.hasVariableQuantifier = true;
+        }
+        const groupFixed =
+          q.isQuantifier && !q.variable
+            ? closed.maxFixedRepeat * q.fixedCount
+            : closed.maxFixedRepeat;
+        if (groupFixed > parent.maxFixedRepeat) {
+          parent.maxFixedRepeat = groupFixed;
         }
         if (closed.hasAlternation) {
           parent.hasAlternation = true;
@@ -477,6 +515,38 @@ export function validateSafeRegexPattern(
           const err = recordUnboundedQuantifier(parent, "<group>", false);
           if (err) return { valid: false, error: err };
           if (groupIsNonEmpty && !q.nullable) {
+            parent.branchHasMandatoryAtom = true;
+          }
+        } else if (closed.branchUnboundedCount > 0) {
+          // Propagate unbounded quantifiers inside non-quantified groups so (a+)(a+) and (.*)(.*) cannot bypass limits,
+          // while preserving mandatory trailing separators like `(\w+:)\w+` or `(foo\s+bar)(baz\s+qux)`.
+          if (closed.lastUnboundedAtom !== null) {
+            parent.branchUnboundedCount += closed.branchUnboundedCount - 1;
+            parent.branchWildcardCount += Math.max(0, closed.branchWildcardCount - 1);
+            const err = recordUnboundedQuantifier(
+              parent,
+              closed.lastUnboundedAtom,
+              closed.branchWildcardCount > 0,
+            );
+            if (err) return { valid: false, error: err };
+          } else {
+            parent.branchUnboundedCount += closed.branchUnboundedCount;
+            parent.branchWildcardCount += closed.branchWildcardCount;
+            if (parent.branchWildcardCount > 2) {
+              return {
+                valid: false,
+                error: "Too many wildcard quantifiers in a single regex branch (ReDoS risk).",
+              };
+            }
+            if (parent.branchUnboundedCount > 6) {
+              return {
+                valid: false,
+                error: "Too many unbounded quantifiers in a single regex branch (ReDoS risk).",
+              };
+            }
+            resetAdjacentUnbounded(parent);
+          }
+          if (groupIsNonEmpty && (!q.isQuantifier || !q.nullable)) {
             parent.branchHasMandatoryAtom = true;
           }
         } else if (groupIsNonEmpty && (!q.isQuantifier || !q.nullable)) {
@@ -500,8 +570,19 @@ export function validateSafeRegexPattern(
           error: "Regex quantifier bound exceeds limit of 1000 (ReDoS risk).",
         };
       }
+      if (q.nullable) {
+        totalBranchingPoints++;
+        if (totalBranchingPoints > MAX_BRANCHING_POINTS) {
+          return {
+            valid: false,
+            error: "Too many alternation or optional branches in regex (ReDoS risk).",
+          };
+        }
+      }
       if (q.variable) {
         top.hasVariableQuantifier = true;
+      } else if (q.fixedCount > top.maxFixedRepeat) {
+        top.maxFixedRepeat = q.fixedCount;
       }
       if (q.unbounded) {
         const err = recordUnboundedQuantifier(top, lastAtomToken ?? "<atom>", lastAtomWasWildcard);
@@ -1781,7 +1862,7 @@ function extractFirstJsonObject(
   const direct = tryParseJsonObject(trimmed);
   if (matches(direct)) return direct;
 
-  // 1. Check all markdown fenced blocks (preferring ```json blocks first)
+  // 1. Check all markdown fenced blocks in reverse order (preferring the final verdict over quoted output)
   const fenceRe = /```([^\n`]*)\n([\s\S]*?)```/g;
   const jsonFences: string[] = [];
   const otherFences: string[] = [];
@@ -1792,15 +1873,16 @@ function extractFirstJsonObject(
     if (lang === "json") jsonFences.push(body);
     else otherFences.push(body);
   }
-  for (const body of [...jsonFences, ...otherFences]) {
+  for (const body of [...jsonFences.reverse(), ...otherFences.reverse()]) {
     const obj = tryParseJsonObject(body);
     if (matches(obj)) return obj;
   }
 
-  // 2. Bounded scan of balanced `{ ... }` blocks in the trailing 64 KB (prevents O(N^2) DoS)
+  // 2. Bounded scan of balanced `{ ... }` blocks in the trailing 64 KB, preferring the last matching verdict
   const scanSlice = trimmed.length > 65_536 ? trimmed.slice(-65_536) : trimmed;
   let candidatesTried = 0;
-  const MAX_JSON_CANDIDATES = 64;
+  const MAX_JSON_CANDIDATES = 128;
+  let lastMatched: Record<string, unknown> | null = null;
   for (let start = 0; start < scanSlice.length && candidatesTried < MAX_JSON_CANDIDATES; start++) {
     if (scanSlice[start] !== "{") continue;
     candidatesTried++;
@@ -1827,14 +1909,18 @@ function extractFirstJsonObject(
         depth--;
         if (depth === 0) {
           const obj = tryParseJsonObject(scanSlice.slice(start, i + 1));
-          if (matches(obj)) return obj;
-          start = i; // advance past balanced block to keep scanning linear
+          if (matches(obj)) {
+            lastMatched = obj;
+            start = i; // advance past matched JSON object
+          } else if (obj !== null) {
+            start = i; // valid non-matching JSON object; skip it
+          }
           break;
         }
       }
     }
   }
-  return null;
+  return lastMatched;
 }
 
 async function evaluateRubricWithJudge(opts: {

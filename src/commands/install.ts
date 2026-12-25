@@ -408,24 +408,54 @@ export async function runInstallCommand(
             ),
           );
         }
-        if (pinRef) {
-          // Omit --branch when --pin is set so pinning to a tag/commit on another branch still works
-          const cloneArgs = [...SAFE_GIT_CLONE_PREFIX, "clone", "--", parsed.repoUrl, tempDir];
-          await execFileAsync("git", cloneArgs);
-          await execFileAsync(
-            "git",
-            [...SAFE_GIT_CLONE_PREFIX, "checkout", "--quiet", "--detach", pinRef],
-            {
-              cwd: tempDir,
-            },
-          );
-        } else {
-          const cloneArgs = [...SAFE_GIT_CLONE_PREFIX, "clone", "--depth", "1"];
-          if (parsed.branch) {
-            cloneArgs.push("--branch", parsed.branch);
+        const gitOpts = {
+          timeout: 60_000,
+          env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+        };
+        try {
+          if (pinRef) {
+            // Omit --branch when --pin is set so pinning to a tag/commit on another branch still works
+            const cloneArgs = [...SAFE_GIT_CLONE_PREFIX, "clone", "--", parsed.repoUrl, tempDir];
+            await execFileAsync("git", cloneArgs, gitOpts);
+            await execFileAsync(
+              "git",
+              [...SAFE_GIT_CLONE_PREFIX, "checkout", "--quiet", "--detach", pinRef],
+              {
+                ...gitOpts,
+                cwd: tempDir,
+              },
+            );
+          } else {
+            const cloneArgs = [...SAFE_GIT_CLONE_PREFIX, "clone", "--depth", "1"];
+            if (parsed.branch) {
+              cloneArgs.push("--branch", parsed.branch);
+            }
+            cloneArgs.push("--", parsed.repoUrl, tempDir);
+            await execFileAsync("git", cloneArgs, gitOpts);
           }
-          cloneArgs.push("--", parsed.repoUrl, tempDir);
-          await execFileAsync("git", cloneArgs);
+        } catch (err) {
+          const msg = redactUrlCredentials(err instanceof Error ? err.message : String(err));
+          if (options.json) {
+            console.log(
+              JSON.stringify(
+                {
+                  source: redactUrlCredentials(source),
+                  installed: [],
+                  error: `Failed to clone ${safeRepoUrl}: ${msg}`,
+                },
+                null,
+                2,
+              ),
+            );
+          } else {
+            console.error(
+              pc.red(
+                `Failed to clone ${sanitizeTerminalText(safeRepoUrl)}: ${sanitizeTerminalText(msg)}`,
+              ),
+            );
+          }
+          process.exitCode = 1;
+          return;
         }
         repoRootForGit = tempDir;
         searchRoot = parsed.subpath ? path.resolve(tempDir, parsed.subpath) : tempDir;
@@ -632,7 +662,7 @@ export async function runInstallCommand(
         console.log(
           JSON.stringify(
             {
-              source: npmPkgSpec ? `npm:${npmPkgSpec}` : source,
+              source: npmPkgSpec ? `npm:${npmPkgSpec}` : redactUrlCredentials(source),
               private: isPrivateInstall,
               plugins: plugins.map((pl) => ({
                 name: pl.name,
@@ -666,7 +696,7 @@ export async function runInstallCommand(
       console.log(
         sectionHeader(
           `Available skills (${selected.length})`,
-          sanitizeTerminalText(npmPkgSpec ? `npm:${npmPkgSpec}` : source),
+          sanitizeTerminalText(npmPkgSpec ? `npm:${npmPkgSpec}` : redactUrlCredentials(source)),
         ),
       );
       if (plugins.length > 0 && !options.plugin) {
@@ -1048,6 +1078,32 @@ export async function runInstallCommand(
     }
 
     if (options.json) {
+      // Honor explicit --project / --global activation before emitting JSON
+      let activatedScope: "library" | "project" | "global" = "library";
+      if (installed.length > 0 && options.global) {
+        const latestIndex = await loadLibraryIndex(config.libraryPath);
+        latestIndex.global = [...new Set([...latestIndex.global, ...installed])].sort();
+        await saveLibraryIndex(config.libraryPath, latestIndex);
+        await syncGlobal(config, latestIndex);
+        await syncRaycast(config, latestIndex);
+        activatedScope = "global";
+      } else if (installed.length > 0 && options.project) {
+        const { runProjectAddCommand } = await import("./project.js");
+        const prevExitCode = process.exitCode;
+        const origLog = console.log;
+        console.log = () => {};
+        try {
+          await runProjectAddCommand(installed, {
+            dir: options.dir,
+            link: true,
+          });
+        } finally {
+          console.log = origLog;
+        }
+        if (process.exitCode === prevExitCode) {
+          activatedScope = "project";
+        }
+      }
       console.log(
         JSON.stringify(
           {
@@ -1067,6 +1123,7 @@ export async function runInstallCommand(
             frontmatterWarnings: frontmatterHints.sort(),
             similarWarnings,
             notFound,
+            ...(activatedScope !== "library" ? { activated: activatedScope } : {}),
           },
           null,
           2,

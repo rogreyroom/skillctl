@@ -261,7 +261,7 @@ export async function previewUpstreamSkillDiff(opts: {
     ) {
       return emptyFail("Local archive source file no longer exists on disk.");
     } else if (!localResolved) {
-      if (opts.offline) {
+      if (isOfflineMode(opts.offline)) {
         return emptyFail("Diff preview skipped in --offline mode.");
       }
       npmPkgSpec = parseNpmInstallSource(opts.source);
@@ -868,7 +868,31 @@ export async function runUpdateCommand(
       const isLocal = localResolved !== null || archiveResolved !== null;
       if (archiveResolved) {
         tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "skillctl-update-archive-"));
-        await extractSkillArchive(archiveResolved, tempDir);
+        try {
+          await extractSkillArchive(archiveResolved, tempDir);
+        } catch (err) {
+          const msg = redactUrlCredentials(err instanceof Error ? err.message : String(err));
+          for (const name of wanted) {
+            details.push({
+              name,
+              source: safeSource,
+              status: "skipped",
+              previousCommit: index.skills[name]?.commit,
+              added: [],
+              modified: [],
+              removed: [],
+            });
+          }
+          if (!options.json) {
+            console.error(
+              pc.red(
+                `Failed to extract archive ${sanitizeTerminalText(safeSource)}: ${sanitizeTerminalText(msg)}`,
+              ),
+            );
+          }
+          process.exitCode = 1;
+          continue;
+        }
         searchRoot = tempDir;
         repoRootForGit = tempDir;
       } else if (
@@ -950,13 +974,37 @@ export async function runUpdateCommand(
             console.log(pc.dim(`Checking npm installer ${npmPkgSpec}...`));
           }
           const runner = options.npmInstallerRunner ?? defaultRunNpmSkillInstaller;
-          await runner({
-            pkgSpec: npmPkgSpec,
-            token: effectiveToken,
-            sandboxRoot: tempDir,
-            workDir,
-            silent: Boolean(options.json),
-          });
+          try {
+            await runner({
+              pkgSpec: npmPkgSpec,
+              token: effectiveToken,
+              sandboxRoot: tempDir,
+              workDir,
+              silent: Boolean(options.json),
+            });
+          } catch (err) {
+            const msg = redactUrlCredentials(err instanceof Error ? err.message : String(err));
+            for (const name of wanted) {
+              details.push({
+                name,
+                source: safeSource,
+                status: "skipped",
+                previousCommit: index.skills[name]?.commit,
+                added: [],
+                modified: [],
+                removed: [],
+              });
+            }
+            if (!options.json) {
+              console.error(
+                pc.red(
+                  `Failed to run npm installer ${sanitizeTerminalText(npmPkgSpec)}: ${sanitizeTerminalText(msg)}`,
+                ),
+              );
+            }
+            process.exitCode = 1;
+            continue;
+          }
           repoRootForGit = tempDir;
           searchRoot = tempDir;
         } else {
@@ -1629,10 +1677,12 @@ export async function runMigrateCommand(options: {
       }
 
       const audit = await auditSkillDir(fullPath, entry.name);
-      if (audit.criticalCount > 0 && !options.allowUnsafe) {
+      const blockOnWarn = Boolean(config.audit?.blockOnWarn);
+      const auditBlocked = audit.criticalCount > 0 || (blockOnWarn && audit.warnCount > 0);
+      if (auditBlocked && !options.allowUnsafe) {
         blocked.push({
           name: entry.name,
-          reasons: extractBlockedReasons(audit),
+          reasons: extractBlockedReasons(audit, blockOnWarn),
         });
         continue;
       }

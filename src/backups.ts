@@ -154,8 +154,16 @@ export async function createSkillBackup(
     return null;
   }
 
+  const backupsRoot = getBackupsRootDir();
+  await fs.mkdir(backupsRoot, {
+    recursive: true,
+    ...(process.platform !== "win32" ? { mode: 0o700 } : {}),
+  });
   const skillBackupsDir = getSkillBackupsDir(skillName);
-  await fs.mkdir(skillBackupsDir, { recursive: true });
+  await fs.mkdir(skillBackupsDir, {
+    recursive: true,
+    ...(process.platform !== "win32" ? { mode: 0o700 } : {}),
+  });
 
   const { id, backupDir } = await allocateBackupDir(skillBackupsDir);
   const backupSkillDir = path.join(backupDir, "skill");
@@ -385,7 +393,7 @@ export async function restoreSkillBackup(
   }
 
   // Restore commit/source/private metadata to match the snapshot (clear stale commit when snapshot had none)
-  const prevEntry = index.skills[skillName] ?? {};
+  const prevEntry = Object.hasOwn(index.skills, skillName) ? (index.skills[skillName] ?? {}) : {};
   const nextEntry = {
     ...prevEntry,
     ...(isPrivate ? { private: true } : {}),

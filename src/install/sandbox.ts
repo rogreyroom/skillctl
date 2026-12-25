@@ -35,7 +35,11 @@ export async function findInstalledSkillsInSandbox(
     visitedRealDirs.add(realDir);
 
     try {
-      await fs.access(path.join(realDir, "SKILL.md"));
+      const skillMdPath = path.join(realDir, "SKILL.md");
+      const skillMdLstat = await fs.lstat(skillMdPath);
+      if (skillMdLstat.isSymbolicLink() || !skillMdLstat.isFile()) {
+        throw new Error("SKILL.md is not a regular file");
+      }
       const lstat = await fs.lstat(dir);
       const isSymlink = lstat.isSymbolicLink();
       const info = await inspectSkillDir(realDir);
@@ -94,8 +98,6 @@ function buildMinimalNpmSandboxEnv(sandboxRoot: string): NodeJS.ProcessEnv {
     "Path",
     "USER",
     "LOGNAME",
-    "HOMEDRIVE",
-    "HOMEPATH",
     "SystemDrive",
     "USERDOMAIN",
     "SYSTEMROOT",
@@ -136,10 +138,14 @@ function buildMinimalNpmSandboxEnv(sandboxRoot: string): NodeJS.ProcessEnv {
   env.APPDATA = path.join(sandboxRoot, "AppData", "Roaming");
   env.LOCALAPPDATA = path.join(sandboxRoot, "AppData", "Local");
   env.npm_config_cache = path.join(sandboxRoot, ".npm-cache");
+  env.npm_config_globalconfig = path.join(sandboxRoot, ".npmrc-empty");
+  env.npm_config_userconfig = path.join(sandboxRoot, ".npmrc-empty");
   return env;
 }
 
 const SAFE_INSTALL_TOKEN_RE = /^[A-Za-z0-9._~+/=:-]+$/;
+const SAFE_SHELL_PKG_SPEC_RE = /^(?:@[A-Za-z0-9_.-]+\/)?[A-Za-z0-9_.-]+(?:@[A-Za-z0-9_.~-]+)?$/;
+const DEFAULT_NPM_INSTALLER_TIMEOUT_MS = 180_000;
 
 export async function defaultRunNpmSkillInstaller(params: {
   pkgSpec: string;
@@ -148,6 +154,9 @@ export async function defaultRunNpmSkillInstaller(params: {
   workDir: string;
   silent?: boolean;
 }): Promise<void> {
+  if (!params.pkgSpec || params.pkgSpec.startsWith("-")) {
+    throw new Error(`Invalid npm package specifier "${params.pkgSpec}".`);
+  }
   if (params.token && /[\x00-\x1f\x7f]/.test(params.token)) {
     throw new Error("Install token contains unsupported control characters.");
   }
@@ -157,15 +166,14 @@ export async function defaultRunNpmSkillInstaller(params: {
   }
   const env = buildMinimalNpmSandboxEnv(params.sandboxRoot);
 
-  // Pre-seed standard agent directories inside the isolated HOME sandbox so
-  // third-party installers that probe for installed agents (e.g. ~/.claude, ~/.agents)
-  // detect a target cleanly without touching the user's real home directory.
+  // Pre-seed standard agent directories and empty npmrc inside the isolated HOME sandbox
   await fs.mkdir(path.join(params.sandboxRoot, ".agents", "skills"), {
     recursive: true,
   });
   await fs.mkdir(path.join(params.sandboxRoot, ".claude", "skills"), {
     recursive: true,
   });
+  await fs.writeFile(path.join(params.sandboxRoot, ".npmrc-empty"), "", "utf8");
 
   // On Windows, invoke npm's npx-cli.js via Node directly so we never pass arguments through cmd.exe (`shell: true`)
   let command = "npx";
@@ -187,6 +195,11 @@ export async function defaultRunNpmSkillInstaller(params: {
     }
   }
 
+  if (useShell && !SAFE_SHELL_PKG_SPEC_RE.test(params.pkgSpec)) {
+    throw new Error(
+      `Package specifier "${params.pkgSpec}" contains unsupported shell metacharacters for shell fallback.`,
+    );
+  }
   if (useShell && params.token && !SAFE_INSTALL_TOKEN_RE.test(params.token)) {
     throw new Error(
       "Install token contains unsupported control or shell metacharacters for shell fallback.",
@@ -197,11 +210,34 @@ export async function defaultRunNpmSkillInstaller(params: {
     const child = spawn(command, spawnArgs, {
       cwd: params.workDir,
       env,
-      stdio: params.silent ? ["ignore", "ignore", "pipe"] : "inherit",
+      stdio: params.silent ? "ignore" : "inherit",
       shell: useShell,
     });
-    child.on("error", reject);
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      try {
+        child.kill("SIGTERM");
+      } catch {
+        // ignore
+      }
+      reject(
+        new Error(
+          `Installer "${params.pkgSpec}" timed out after ${Math.round(DEFAULT_NPM_INSTALLER_TIMEOUT_MS / 1000)}s.`,
+        ),
+      );
+    }, DEFAULT_NPM_INSTALLER_TIMEOUT_MS);
+    child.on("error", (err) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      reject(err);
+    });
     child.on("exit", (code) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
       if (code === 0) {
         resolve();
       } else {

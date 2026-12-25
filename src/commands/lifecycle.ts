@@ -928,14 +928,46 @@ export async function runRenameSkillCommand(
       Boolean(existing.shared?.claude) ||
       Boolean(existing.local?.claude) ||
       (await pathExists(resolveSafeChildPath(claudeDir, oldName)));
-    const targetDirs = [getProjectAgentsSkillsDir(projectDir)];
-    if (useClaude) targetDirs.push(claudeDir);
+    const realProjectDir = await fs.realpath(projectDir).catch(() => path.resolve(projectDir));
+    const rawTargetDirs = [getProjectAgentsSkillsDir(projectDir)];
+    if (useClaude) rawTargetDirs.push(claudeDir);
     for (const extraRel of config.extraTargets?.project ?? []) {
       const norm = normalizeProjectTargetPath(extraRel);
       if (!norm) continue;
       const resolvedExtra = path.resolve(projectDir, norm);
       if (isPathInside(resolvedExtra, projectDir)) {
-        targetDirs.push(resolvedExtra);
+        rawTargetDirs.push(resolvedExtra);
+      }
+    }
+    // Filter out any targetDir with symlinked ancestors escaping realProjectDir
+    const targetDirs: string[] = [];
+    for (const tDir of rawTargetDirs) {
+      const rel = path.relative(path.resolve(projectDir), tDir);
+      const segs = rel.split(path.sep).filter(Boolean);
+      let cur = path.resolve(projectDir);
+      let safe = true;
+      for (const seg of segs) {
+        cur = path.join(cur, seg);
+        try {
+          const st = await fs.lstat(cur);
+          if (st.isSymbolicLink()) {
+            safe = false;
+            break;
+          }
+        } catch (err) {
+          if ((err as NodeJS.ErrnoException)?.code === "ENOENT") break;
+          safe = false;
+          break;
+        }
+      }
+      if (safe) {
+        const realTDir = await fs.realpath(tDir).catch(() => null);
+        if (realTDir && !isPathInside(realTDir, realProjectDir)) {
+          safe = false;
+        }
+      }
+      if (safe) {
+        targetDirs.push(tDir);
       }
     }
 

@@ -3,7 +3,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Command, InvalidArgumentError } from "commander";
 import pc from "picocolors";
-import { pathsEqual, realpathSyncCanonical } from "./paths.js";
+import { pathsEqual, realpathSyncCanonical, redactUrlCredentials } from "./paths.js";
+import { sanitizeTerminalText } from "./ui.js";
 import { startUpdateCheck } from "./update-check.js";
 import { PKG_VERSION } from "./version.js";
 
@@ -958,7 +959,7 @@ export function createProgram(): Command {
       "Skip automatic refresh of already-installed built-in skills after upgrading",
     )
     .option("--global", "Also enable refreshed built-in skills globally")
-    .option("--manager <npm|pnpm|bun>", "Override auto-detected global package manager")
+    .option("--manager <npm|pnpm|bun|brew>", "Override auto-detected global package manager")
     .option("--offline", "Strict no-network mode (refuses contacting registry.npmjs.org)")
     .option("--json", "Output machine-readable JSON (implies --check)")
     .action(lazy(() => import("./commands/upgrade.js").then((m) => m.runUpgradeCommand)));
@@ -1173,7 +1174,8 @@ if (isCliEntrypoint()) {
   runPromise
     .then(() => updateNotifier.notifyIfAvailable())
     .catch((err) => {
-      console.error(err instanceof Error ? err.message : String(err));
+      const rawMsg = err instanceof Error ? err.message : String(err);
+      console.error(sanitizeTerminalText(redactUrlCredentials(rawMsg)));
       process.exitCode = 1;
     });
 }

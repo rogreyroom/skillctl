@@ -5,6 +5,31 @@ All notable changes to `skillctl` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.0] - 2026-12-25
+
+### Stability & General Availability
+- **1.0.0 Stable Release**: Locks public CLI contracts across 48 commands, 40 local static security audit rules, JSON output schemas, read-only local MCP server (`skillctl mcp`), portable `.skill`/`.zip`/`.tar.gz` archives, custom registries, eval harness 2.0, offline HTML reports, and multi-agent sync across macOS, Linux, and Windows.
+- **Locked Package Surface & Published Schemas**: Locked `package.json` `exports: {}` (CLI-only package), published JSON Schemas for `docs/schemas/evals.schema.json` and `docs/schemas/audit-policy.schema.json` alongside `manifest.schema.json` and `index.schema.json`, and updated `SECURITY.md` to cover `1.x`.
+
+### Security & Hardening
+- **Filesystem & Symlink Safety**:
+  - `writeFileAtomic` now refuses to follow symlinks by default (`followSymlinks: true` is strictly opt-in for user dotfiles `config.json` and `index.yaml`), and creates `~/.config/skillctl/`, `config.json`, and `backups/` with owner-only POSIX permissions (`0o700` / `0o600`).
+  - Hardened `resolveSkillSourceDir` so symlinks in public `skills/` or `extraLibraries` resolving inside `private-skills/` are always classified as `isPrivate: true`.
+  - Added `normalizeGlobalTargetPath` rejecting filesystem roots (`/`), `$HOME`, relative paths, and library paths in `extraTargets.global`.
+  - Hardened `doctor --fix` (`raycast-global-duplicate`, `private-shadows-public`, `project-global-duplicate`, `copied-skill-drift`, `legacy-cursor-duplicate`) with 3-way drift guards, realpath/hash verification, and pre-removal backups, and added tamper detection when a tracked library skill directory is replaced with a symlink.
+  - Added advisory lockfile protection around shared `.git/info/exclude` read-modify-write updates, symlink-ancestor containment checks for `rename` tracked projects, `export --out`, `report --out`, `hook install/uninstall`, `eval init`, and pre-`mkdir` archive extraction, plus `O_NOFOLLOW` reads in `archive.ts` and `audit-policy.ts`.
+  - Made `.tar.gz` archives deterministic across platforms by normalizing the RFC 1952 gzip OS header byte, and tightened Windows reserved device name and prototype-key (`__proto__`, `constructor`, `prototype`) validation across skill names, manifests, frontmatter, and typosquat checks.
+- **Static Audit, Policy & ReDoS Defense**:
+  - Hardened `validateSafeRegexPattern` against grouped unbounded quantifiers, adjacent overlapping wildcards, multiplicative nested fixed quantifiers, and excessive optional/alternation branching.
+  - Eliminated quadratic backtracking in `curl`/`wget` unpinned-download detection, fixed CommonMark 4-space fence indentation handling, scanned Markdown table cells for `pipe-to-shell`, classified extensionless `#!` shebang scripts as scripts, extracted IPv4-mapped IPv6 URLs, and prevented `applyAuditIgnore` from ever suppressing `library-skill-tampered`.
+  - Canonicalized IPv6 and IPv4-mapped IPv6 in `matchesBlockedDomain` and closed `Bash(curl*)`, `Bash(**)`, and broader-prefix wildcard bypasses in `matchesDisallowedTool`.
+- **MCP, Evals, Provenance & CLI Hardening**:
+  - Closed `--no-private` leaks for `index.yaml`-marked and manifest-private skills across all MCP tools and `resources/list`, eliminated the `--no-private` existence oracle, and bounded MCP line-queueing with `stdout` backpressure.
+  - Preferred the final matching verdict JSON object in eval judge/trigger parsing, and fixed `eval --project` to honor local/temp overrides before shared entries.
+  - Hardened `extractGitHubOwnerRepo` via WHATWG `URL` parsing (closing query/fragment/`www.`/`:443` provenance bypasses), prevented `node_modules/` file counts from hiding `scripts/` in pre-install summaries, fixed permanent `stderr` pipe deadlock + added timeout in `defaultRunNpmSkillInstaller`, redacted URL credentials in `install --list`, `formatInvalidSourceHint`, `git clone` failures, and top-level CLI errors, and added `timeout` + `GIT_TERMINAL_PROMPT=0` to `install`/`try` git clones.
+  - Fixed `install --json` to execute explicit `--project`/`--global` activation, enforced `config.audit.blockOnWarn` in `pack`, `export`, and `migrate`, caught per-source archive/npm errors in `update` without desyncing `index.yaml`, and added Homebrew install detection to `skillctl upgrade`.
+- **Release Pipeline Hardening**: Added pre-flight local/remote tag collision checks and single-tag pushing in `scripts/release.mjs`.
+
 ## [0.23.0] - 2026-12-25
 
 ### Added

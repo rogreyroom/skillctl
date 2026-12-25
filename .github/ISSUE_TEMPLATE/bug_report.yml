@@ -29,7 +29,7 @@ body:
     id: version
     attributes:
       label: skillctl version
-      placeholder: "e.g. 0.23.0 (`skillctl --version`)"
+      placeholder: "e.g. 1.0.0 (`skillctl --version`)"
     validations:
       required: true
   - type: dropdown

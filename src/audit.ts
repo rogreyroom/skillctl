@@ -150,7 +150,7 @@ export function applyAuditIgnore(
     ignoredCodes
       .filter((c): c is string => typeof c === "string")
       .map((c) => c.trim())
-      .filter((c) => isValidAuditRuleCode(c)),
+      .filter((c) => c !== "library-skill-tampered" && isValidAuditRuleCode(c)),
   );
   if (allowSet.size === 0) {
     return result;
@@ -707,12 +707,34 @@ function isTextDocOrConfigFile(relPath: string): boolean {
   );
 }
 
-function isScriptFile(relPath: string): boolean {
+function isScriptFile(relPath: string, contentOrBuf?: string | Buffer): boolean {
   const lower = relPath.toLowerCase();
-  return (
+  if (
     lower.startsWith("scripts/") ||
-    /\.(?:sh|bash|zsh|py|js|mjs|cjs|ts|mts|cts|rb|pl|php|go|rs|lua|ps1|bat|cmd)$/.test(lower)
-  );
+    /\.(?:sh|bash|zsh|ksh|fish|awk|py|pyw|js|mjs|cjs|jsx|ts|mts|cts|tsx|rb|pl|php|go|rs|lua|ps1|bat|cmd|vbs|wsf)$/.test(
+      lower,
+    )
+  ) {
+    return true;
+  }
+  if (typeof contentOrBuf === "string") {
+    return contentOrBuf.startsWith("#!") || contentOrBuf.startsWith("\uFEFF#!");
+  }
+  if (contentOrBuf && contentOrBuf.length >= 2) {
+    if (contentOrBuf[0] === 0x23 && contentOrBuf[1] === 0x21) return true;
+    // UTF-8 BOM + #!
+    if (
+      contentOrBuf.length >= 5 &&
+      contentOrBuf[0] === 0xef &&
+      contentOrBuf[1] === 0xbb &&
+      contentOrBuf[2] === 0xbf &&
+      contentOrBuf[3] === 0x23 &&
+      contentOrBuf[4] === 0x21
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function isKnownTextExtension(relPath: string, buf?: Buffer): boolean {
@@ -725,11 +747,11 @@ function isKnownTextExtension(relPath: string, buf?: Buffer): boolean {
 }
 
 const BROAD_ALLOWED_TOOL_PATTERNS = [
-  /^\*$/,
+  /^\*+$/,
   /^bash$/i,
   /^shell$/i,
   /^powershell$/i,
-  /^(?:bash|shell|powershell)\(\s*\*(?:\s*:\s*\*|\s+\*)?\s*\)$/i,
+  /^(?:bash|shell|powershell)\(\s*\*+(?:\s*:\s*\*+|\s+\*+)?\s*\)$/i,
   /^(?:bash|shell|powershell)\(\s*(?:sh|bash|zsh|sudo|curl|wget|eval|rm|python3?|node|perl|ruby|nc|ssh|scp)(?:(?::|\s+)\S*|\s+\*|\s+-[a-z]\s*\*)?\s*\)$/i,
   /^(?:bash|shell|powershell)\(\s*(?:sh|bash|zsh|sudo|curl|wget|eval|rm|nc|ssh|scp)\s+[^)]+\)$/i,
   /^(?:bash|shell|powershell)\(\s*(?:python3?\s+-c|node\s+(?:-e|--eval)|perl\s+-e|ruby\s+-e)\b[^)]*\)$/i,
@@ -771,7 +793,7 @@ function tokenizeAllowedTools(allowedTools: string): string[] {
 
 const MAX_DOMAINS_PER_SKILL = 200;
 const URL_EXTRACT_GLOBAL_RE =
-  /(?:https?|wss?|ftp|git|ssh):\/\/(?:\[[0-9a-fA-F:]+\]|[^\s"'`<>()[\]{}]+)[^\s"'`<>()[\]{}]*/gi;
+  /(?:https?|wss?|ftp|git|ssh):\/\/(?:\[[0-9a-fA-F:.]+\]|[^\s"'`<>()[\]{}]+)[^\s"'`<>()[\]{}]*/gi;
 const LOCAL_HOSTNAMES = new Set(["localhost", "127.0.0.1", "0.0.0.0", "::1", "[::1]"]);
 const IPV4_HOSTNAME_RE = /^(?:\d{1,3}\.){3}\d{1,3}$/;
 const CHECKSUM_VERIFY_RE =
@@ -993,15 +1015,14 @@ function detectUnpinnedRemoteExecSegment(
   }
 
   // 4. curl/wget downloading a remote binary/file without checksum verification in the script
+  // Use separate linear-time checks to avoid quadratic O(N^2) regex backtracking on long lines
   if (!hasChecksumInFile) {
+    const hasHttpUrl = /https?:\/\//i.test(segment);
     const hasCurlDownload =
-      /\bcurl\b[^\n]*(?:\s-(?:[a-zA-Z]*[oO])\b|\s--output\b|>\s*\S+)[^\n]*https?:\/\//i.test(
-        segment,
-      ) ||
-      /\bcurl\b[^\n]*https?:\/\/[^\n]*(?:\s-(?:[a-zA-Z]*[oO])\b|\s--output\b|>\s*\S+)/i.test(
-        segment,
-      );
-    const hasWgetDownload = /\bwget\b[^\n]*https?:\/\//i.test(segment);
+      hasHttpUrl &&
+      /\bcurl\b/i.test(segment) &&
+      /(?:\s-(?:[a-zA-Z]*[oO])\b|\s--output\b|>\s*\S+)/i.test(segment);
+    const hasWgetDownload = hasHttpUrl && /\bwget\b/i.test(segment);
     if (hasCurlDownload || hasWgetDownload) {
       return "Remote file download via `curl`/`wget` without checksum verification (`sha256sum`/`shasum`).";
     }
@@ -1115,7 +1136,7 @@ function scanTextContent(
   const lines = content.split(/\r?\n/);
   const isMd = isMarkdownFile(relPath);
   const isDocLike = isTextDocOrConfigFile(relPath);
-  const isScript = isScriptFile(relPath);
+  const isScript = isScriptFile(relPath, content);
   const hasChecksumInFile = isScript
     ? lines.some((l) => !/^\s*(?:#|\/\/|\*)/.test(l) && CHECKSUM_VERIFY_RE.test(l))
     : false;
@@ -1140,12 +1161,12 @@ function scanTextContent(
     const snippet = line.trim().slice(0, 120);
 
     if (isMd) {
-      const trimmed = line.trimStart();
+      // CommonMark: fenced code blocks may only be indented by 0-3 spaces (4+ spaces is an indented code block, not a fence)
       if (!mdFenceChar) {
-        const openMatch = trimmed.match(/^(`{3,}|~{3,})/);
+        const openMatch = line.match(/^ {0,3}(`{3,}|~{3,})/);
         if (openMatch?.[1]) {
           const fence = openMatch[1];
-          const info = trimmed.slice(fence.length);
+          const info = line.slice(openMatch[0].length);
           // CommonMark: backtick fence info strings cannot contain backticks (prevents ```inline``` swallowing rest of file)
           if (fence[0] !== "`" || !info.includes("`")) {
             mdFenceChar = fence[0] as "`" | "~";
@@ -1155,9 +1176,9 @@ function scanTextContent(
       } else {
         const closeRe =
           mdFenceChar === "`"
-            ? new RegExp(`^\`{${mdFenceLen},}[ \\t]*$`)
-            : new RegExp(`^~{${mdFenceLen},}[ \\t]*$`);
-        if (closeRe.test(trimmed)) {
+            ? new RegExp(`^ {0,3}\`{${mdFenceLen},}[ \\t]*$`)
+            : new RegExp(`^ {0,3}~{${mdFenceLen},}[ \\t]*$`);
+        if (closeRe.test(line)) {
           mdFenceChar = null;
           mdFenceLen = 0;
         }
@@ -1231,8 +1252,29 @@ function scanTextContent(
 
     const isMdTableRow = isMd && /^\s*\|.*\|\s*$/.test(line);
     for (const pat of DANGEROUS_SHELL_PATTERNS) {
-      if (isMdTableRow && pat.code === "pipe-to-shell") continue;
-      if (pat.re.test(line)) {
+      let matched = false;
+      if (isMdTableRow && pat.code === "pipe-to-shell") {
+        // Scan inline code spans and individual table cells so Markdown column `|` doesn't false-positive,
+        // while real `curl ... | bash` inside a cell or backtick span is still caught!
+        const cells = line.split(/(?<!\\)\|/);
+        for (const cell of cells) {
+          if (pat.re.test(cell)) {
+            matched = true;
+            break;
+          }
+        }
+        if (!matched) {
+          for (const tickMatch of line.matchAll(/`([^`]+)`/g)) {
+            if (tickMatch[1] && pat.re.test(tickMatch[1])) {
+              matched = true;
+              break;
+            }
+          }
+        }
+      } else {
+        matched = pat.re.test(line);
+      }
+      if (matched) {
         pushFinding({
           severity: pat.severity,
           code: pat.code,
@@ -2227,9 +2269,12 @@ export interface BlockedAuditReason {
  * Extract human-readable summaries and matched line snippets for critical findings
  * so users reviewing a BLOCKED gate can inspect the exact offending lines.
  */
-export function extractBlockedReasons(audit: SkillAuditResult): BlockedAuditReason[] {
+export function extractBlockedReasons(
+  audit: SkillAuditResult,
+  includeWarn = false,
+): BlockedAuditReason[] {
   return audit.findings
-    .filter((f) => f.severity === "critical")
+    .filter((f) => f.severity === "critical" || (includeWarn && f.severity === "warn"))
     .map((f) => ({
       summary: `[${f.code}] ${f.file}${f.line ? `:${f.line}` : ""}: ${f.message}`,
       ...(f.snippet ? { snippet: f.snippet } : {}),

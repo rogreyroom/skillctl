@@ -8,7 +8,10 @@ import {
   getPrivateLibraryPath,
   getProjectLocalManifestPath,
   getProjectManifestPath,
+  isHomeDirectory,
+  isPathInside,
   normalizePathForCompare,
+  pathsEqual,
   resolvePathThroughExistingAncestorSync,
   writeFileAtomic,
 } from "./paths.js";
@@ -44,14 +47,50 @@ export function normalizeProjectTargetPath(input: string): string | null {
   return segments.join("/");
 }
 
-function normalizeExtraTargets(raw?: ExtraTargetsConfig): ExtraTargetsConfig | undefined {
+export function normalizeGlobalTargetPath(
+  input: string,
+  disallowedDirs: string[] = [],
+): string | null {
+  const trimmed = input.trim();
+  if (!trimmed || trimmed.includes("\0")) return null;
+  const isHomePrefixed = trimmed === "~" || trimmed.startsWith("~/") || trimmed.startsWith("~\\");
+  if (!isHomePrefixed && !path.isAbsolute(trimmed)) {
+    return null;
+  }
+  const resolved = expandHome(trimmed);
+  if (path.dirname(resolved) === resolved) return null; // Reject filesystem roots ("/", "C:\")
+  if (isHomeDirectory(resolved)) return null;
+  const realResolved = resolvePathThroughExistingAncestorSync(resolved);
+  if (path.dirname(realResolved) === realResolved || isHomeDirectory(realResolved)) {
+    return null;
+  }
+  for (const disallowed of disallowedDirs) {
+    if (!disallowed) continue;
+    const realDisallowed = resolvePathThroughExistingAncestorSync(disallowed);
+    if (
+      pathsEqual(resolved, disallowed) ||
+      isPathInside(resolved, disallowed) ||
+      pathsEqual(realResolved, realDisallowed) ||
+      isPathInside(realResolved, realDisallowed)
+    ) {
+      return null;
+    }
+  }
+  return resolved;
+}
+
+function normalizeExtraTargets(
+  raw?: ExtraTargetsConfig,
+  disallowedGlobalDirs: string[] = [],
+): ExtraTargetsConfig | undefined {
   if (!raw || typeof raw !== "object") return undefined;
   const globalTargets = Array.isArray(raw.global)
     ? [
         ...new Set(
           raw.global
-            .filter((p): p is string => typeof p === "string" && Boolean(p.trim()))
-            .map((p) => expandHome(p.trim())),
+            .filter((p): p is string => typeof p === "string")
+            .map((p) => normalizeGlobalTargetPath(p, disallowedGlobalDirs))
+            .filter((p): p is string => p !== null),
         ),
       ].sort()
     : [];
@@ -177,7 +216,10 @@ function normalizeProfiles(raw: unknown): Record<string, ProfileConfig> | undefi
         ? expandHome(val.privateLibraryPath.trim())
         : undefined;
     const extraLibs = normalizeExtraLibraries(val.extraLibraries, libPath, privPath);
-    const extraTargets = normalizeExtraTargets(val.extraTargets as ExtraTargetsConfig | undefined);
+    const extraTargets = normalizeExtraTargets(val.extraTargets as ExtraTargetsConfig | undefined, [
+      libPath,
+      getPrivateLibraryPath({ libraryPath: libPath, privateLibraryPath: privPath }),
+    ]);
     const agentsObj = isPlainObject(val.agents) ? val.agents : {};
     out[name] = {
       libraryPath: libPath,
@@ -243,7 +285,6 @@ export async function loadConfig(): Promise<AppConfig> {
   }
   const parsed = parsedUnknown as Partial<AppConfig>;
   const defaults = createDefaultConfig();
-  const extraTargets = normalizeExtraTargets(parsed.extraTargets);
   const trustedOwners = Array.isArray(parsed.trustedOwners)
     ? [
         ...new Set(
@@ -269,12 +310,17 @@ export async function loadConfig(): Promise<AppConfig> {
       : undefined;
   const libraryPath =
     typeof parsed.libraryPath === "string" && parsed.libraryPath.trim()
-      ? expandHome(parsed.libraryPath)
+      ? expandHome(parsed.libraryPath.trim())
       : defaults.libraryPath;
   const privateLibraryPath =
     typeof parsed.privateLibraryPath === "string" && parsed.privateLibraryPath.trim()
-      ? expandHome(parsed.privateLibraryPath)
+      ? expandHome(parsed.privateLibraryPath.trim())
       : undefined;
+  const disallowedGlobalDirs = [
+    libraryPath,
+    getPrivateLibraryPath({ libraryPath, privateLibraryPath }),
+  ];
+  const validatedExtraTargets = normalizeExtraTargets(parsed.extraTargets, disallowedGlobalDirs);
   const extraLibraries = normalizeExtraLibraries(
     parsed.extraLibraries,
     libraryPath,
@@ -299,7 +345,7 @@ export async function loadConfig(): Promise<AppConfig> {
       claude: parsed.agents?.claude ?? defaults.agents.claude,
       antigravity: parsed.agents?.antigravity ?? defaults.agents.antigravity,
     },
-    ...(extraTargets ? { extraTargets } : {}),
+    ...(validatedExtraTargets ? { extraTargets: validatedExtraTargets } : {}),
     ...(trustedOwners && trustedOwners.length > 0 ? { trustedOwners } : {}),
     ...(registries ? { registries } : {}),
     ...(auditPolicy ? { audit: auditPolicy } : {}),
@@ -320,8 +366,18 @@ export async function loadConfig(): Promise<AppConfig> {
 }
 
 export async function saveConfig(config: AppConfig): Promise<void> {
-  await fs.mkdir(getConfigDir(), { recursive: true });
-  const extraTargets = normalizeExtraTargets(config.extraTargets);
+  await fs.mkdir(getConfigDir(), {
+    recursive: true,
+    ...(process.platform !== "win32" ? { mode: 0o700 } : {}),
+  });
+  const libraryPath = expandHome(config.libraryPath.trim());
+  const privateLibraryPath = config.privateLibraryPath?.trim()
+    ? expandHome(config.privateLibraryPath.trim())
+    : undefined;
+  const extraTargets = normalizeExtraTargets(config.extraTargets, [
+    libraryPath,
+    getPrivateLibraryPath({ libraryPath, privateLibraryPath }),
+  ]);
   const trustedOwners = Array.isArray(config.trustedOwners)
     ? [
         ...new Set(
@@ -339,10 +395,6 @@ export async function saveConfig(config: AppConfig): Promise<void> {
     config.eval && typeof config.eval.allowCommands === "boolean"
       ? { allowCommands: config.eval.allowCommands }
       : undefined;
-  const libraryPath = expandHome(config.libraryPath);
-  const privateLibraryPath = config.privateLibraryPath
-    ? expandHome(config.privateLibraryPath)
-    : undefined;
   const extraLibraries = normalizeExtraLibraries(
     config.extraLibraries,
     libraryPath,
@@ -380,7 +432,10 @@ export async function saveConfig(config: AppConfig): Promise<void> {
     },
     trackedProjects: [...new Set(config.trackedProjects.map((p) => path.resolve(p)))].sort(),
   };
-  await writeFileAtomic(getConfigPath(), JSON.stringify(normalized, null, 2) + "\n");
+  await writeFileAtomic(getConfigPath(), JSON.stringify(normalized, null, 2) + "\n", {
+    followSymlinks: true,
+    ...(process.platform !== "win32" ? { mode: 0o600 } : {}),
+  });
 }
 
 export async function trackProject(config: AppConfig, projectDir: string): Promise<AppConfig> {
@@ -420,11 +475,19 @@ async function readManifestFile(filePath: string): Promise<ProjectManifest | nul
   if (parsed.skills !== undefined && !isPlainObject(parsed.skills)) {
     throw new Error(`Invalid manifest "${filePath}": "skills" must be a JSON object.`);
   }
+  const sanitizedSkills: ProjectManifest["skills"] = {};
+  if (parsed.skills) {
+    for (const [key, val] of Object.entries(parsed.skills)) {
+      if (FORBIDDEN_PROFILE_KEYS.has(key)) continue;
+      if (!isPlainObject(val)) continue;
+      sanitizedSkills[key] = val as ProjectManifest["skills"][string];
+    }
+  }
   return {
     ...(typeof parsed.$schema === "string" && parsed.$schema.trim()
       ? { $schema: parsed.$schema }
       : {}),
-    skills: parsed.skills ?? {},
+    skills: sanitizedSkills,
     claude: parsed.claude,
     gitExclude: parsed.gitExclude,
     gitIgnore: parsed.gitIgnore,
@@ -435,7 +498,10 @@ async function readManifestFile(filePath: string): Promise<ProjectManifest | nul
 async function writeManifestFile(filePath: string, manifest: ProjectManifest): Promise<void> {
   const sortedSkills: ProjectManifest["skills"] = {};
   for (const key of Object.keys(manifest.skills).sort()) {
-    sortedSkills[key] = manifest.skills[key];
+    if (FORBIDDEN_PROFILE_KEYS.has(key)) continue;
+    const entry = manifest.skills[key];
+    if (!isPlainObject(entry)) continue;
+    sortedSkills[key] = entry;
   }
   const output: ProjectManifest = {
     ...(manifest.$schema ? { $schema: manifest.$schema } : {}),

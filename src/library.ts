@@ -127,7 +127,12 @@ export function estimateTokens(chars: number): number {
 }
 
 export function isValidSkillName(name: string): boolean {
-  return KEBAB_CASE_RE.test(name);
+  return (
+    name.length > 0 &&
+    name.length <= MAX_SKILL_NAME_LENGTH &&
+    KEBAB_CASE_RE.test(name) &&
+    isSafeSkillSegment(name)
+  );
 }
 
 export function isValidTag(tag: string): boolean {
@@ -467,7 +472,9 @@ export async function saveLibraryIndex(libraryPath: string, index: LibraryIndex)
         }),
     ),
   };
-  await writeFileAtomic(getLibraryIndexPath(libraryPath), YAML.stringify(normalized));
+  await writeFileAtomic(getLibraryIndexPath(libraryPath), YAML.stringify(normalized), {
+    followSymlinks: true,
+  });
 }
 
 export function skipLeadingPreamble(content: string): {
@@ -600,7 +607,7 @@ export function parseSkillFrontmatter(content: string): ParsedFrontmatter {
     let metadata: Record<string, string> | undefined;
     if (data.metadata && typeof data.metadata === "object" && !Array.isArray(data.metadata)) {
       const entries = Object.entries(data.metadata as Record<string, unknown>).filter(
-        ([, v]) => v !== null && v !== undefined,
+        ([k, v]) => !FORBIDDEN_RECORD_KEYS.has(k) && v !== null && v !== undefined,
       );
       if (entries.length > 0) {
         metadata = Object.fromEntries(entries.map(([k, v]) => [k, String(v)]));
@@ -896,11 +903,12 @@ export async function inspectSkillDir(skillDir: string): Promise<SkillInfo> {
     // Validate relative links in markdown body
     if (parsed.body) {
       const resolvedSkillDir = path.resolve(skillDir);
+      const realSkillDir = await fs.realpath(resolvedSkillDir).catch(() => resolvedSkillDir);
       for (const relTarget of extractRelativeMarkdownLinks(parsed.body)) {
         const resolvedTarget = path.resolve(resolvedSkillDir, relTarget);
         if (
-          resolvedTarget !== resolvedSkillDir &&
-          !resolvedTarget.startsWith(resolvedSkillDir + path.sep)
+          !pathsEqual(resolvedTarget, resolvedSkillDir) &&
+          !isPathInside(resolvedTarget, resolvedSkillDir)
         ) {
           issues.push({
             code: "path-traversal-link",
@@ -910,6 +918,13 @@ export async function inspectSkillDir(skillDir: string): Promise<SkillInfo> {
         }
         try {
           await fs.access(resolvedTarget);
+          const realTarget = await fs.realpath(resolvedTarget);
+          if (!pathsEqual(realTarget, realSkillDir) && !isPathInside(realTarget, realSkillDir)) {
+            issues.push({
+              code: "path-traversal-link",
+              message: `Relative link "${relTarget}" resolves via symlink outside the skill directory.`,
+            });
+          }
         } catch {
           issues.push({
             code: "broken-reference-link",
@@ -960,7 +975,8 @@ export async function resolveSkillSourceDir(
   sourceLibrary?: string;
 } | null> {
   if (!isSafeSkillSegment(skillName)) return null;
-  const privateDir = resolveSafeChildPath(getPrivateLibraryPath(config), skillName);
+  const privateLibraryDir = getPrivateLibraryPath(config);
+  const privateDir = resolveSafeChildPath(privateLibraryDir, skillName);
   try {
     const stat = await fs.stat(privateDir);
     if (stat.isDirectory()) {
@@ -970,11 +986,20 @@ export async function resolveSkillSourceDir(
     // not in private library
   }
 
+  const realPrivateDir = await fs.realpath(privateLibraryDir).catch(() => null);
+  const resolvesInsidePrivate = async (candidateDir: string): Promise<boolean> => {
+    if (!realPrivateDir) return false;
+    const realCandidate = await fs.realpath(candidateDir).catch(() => null);
+    if (!realCandidate) return false;
+    return pathsEqual(realCandidate, realPrivateDir) || isPathInside(realCandidate, realPrivateDir);
+  };
+
   const publicDir = resolveSafeChildPath(getLibrarySkillsDir(config.libraryPath), skillName);
   try {
     const stat = await fs.stat(publicDir);
     if (stat.isDirectory()) {
-      return { dir: publicDir, isPrivate: false, isReadOnly: false };
+      const isPriv = await resolvesInsidePrivate(publicDir);
+      return { dir: publicDir, isPrivate: isPriv, isReadOnly: false };
     }
   } catch {
     // not in public library
@@ -986,9 +1011,10 @@ export async function resolveSkillSourceDir(
     try {
       const stat = await fs.stat(extraDir);
       if (stat.isDirectory()) {
+        const isPriv = await resolvesInsidePrivate(extraDir);
         return {
           dir: extraDir,
-          isPrivate: false,
+          isPrivate: isPriv,
           isReadOnly: true,
           sourceLibrary: extraLib,
         };
@@ -1008,7 +1034,7 @@ export async function listLibrarySkills(
 ): Promise<SkillInfo[]> {
   const skillsDir = getLibrarySkillsDir(libraryPath);
   const privateDir = privateLibraryPath
-    ? path.resolve(privateLibraryPath)
+    ? expandHome(privateLibraryPath)
     : getDefaultPrivateLibraryPath(libraryPath);
 
   const byName = new Map<string, SkillInfo>();
@@ -1238,7 +1264,7 @@ export async function copySkillDir(sourceDir: string, destDir: string): Promise<
       filter: async (src) => {
         if (pathsEqual(src, realSource)) return true;
         const stat = await fs.lstat(src);
-        return !stat.isSymbolicLink();
+        return stat.isFile() || stat.isDirectory();
       },
     });
     const hash = await computeDirHash(tmpDir);
@@ -1278,9 +1304,7 @@ async function listLibrarySkillNamesFast(
   const names = new Set<string>();
   const roots = [
     getLibrarySkillsDir(libraryPath),
-    privateLibraryPath
-      ? path.resolve(privateLibraryPath)
-      : getDefaultPrivateLibraryPath(libraryPath),
+    privateLibraryPath ? expandHome(privateLibraryPath) : getDefaultPrivateLibraryPath(libraryPath),
     ...(extraLibraries ?? []).map((lib) => getLibrarySkillsDir(lib)),
   ];
   for (const root of roots) {
@@ -1312,7 +1336,11 @@ export async function discoverProjectUnmanagedSkills(
   );
   const managedRoots = [
     path.resolve(getLibrarySkillsDir(libraryPath)),
-    path.resolve(privateLibraryPath ?? getDefaultPrivateLibraryPath(libraryPath)),
+    path.resolve(
+      privateLibraryPath
+        ? expandHome(privateLibraryPath)
+        : getDefaultPrivateLibraryPath(libraryPath),
+    ),
     ...(extraLibraries ?? []).map((lib) => path.resolve(getLibrarySkillsDir(lib))),
     path.resolve(getProjectTempSkillsDir(projectDir)),
     path.resolve(path.join(projectDir, "node_modules")),

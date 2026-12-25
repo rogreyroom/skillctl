@@ -51,9 +51,35 @@ function isSkillctlExportedFileFor(content: string, skillName: string): boolean 
 async function assertNoSymlinkAncestorsBetween(rootDir: string, targetDir: string): Promise<void> {
   const absRoot = path.resolve(rootDir);
   const absTarget = path.resolve(targetDir);
-  if (!pathsEqual(absTarget, absRoot) && !isPathInside(absTarget, absRoot)) {
+  const isInsideRoot = pathsEqual(absTarget, absRoot) || isPathInside(absTarget, absRoot);
+
+  if (!isInsideRoot) {
+    // Walk all existing ancestors of absTarget up to root (skipping macOS /tmp & /var system symlinks)
+    let cur = absTarget;
+    while (true) {
+      const parent = path.dirname(cur);
+      if (parent === cur) break;
+      const isMacOsSystemLink = process.platform === "darwin" && (cur === "/tmp" || cur === "/var");
+      if (!isMacOsSystemLink) {
+        try {
+          const st = await fs.lstat(cur);
+          if (st.isSymbolicLink()) {
+            throw new Error(`Refusing to export through symlinked directory "${cur}".`);
+          }
+          if (!st.isDirectory()) {
+            throw new Error(`Output path component "${cur}" is not a directory.`);
+          }
+        } catch (err) {
+          if ((err as NodeJS.ErrnoException)?.code !== "ENOENT") {
+            throw err;
+          }
+        }
+      }
+      cur = parent;
+    }
     return;
   }
+
   const rel = path.relative(absRoot, absTarget);
   const segments = rel.split(path.sep).filter(Boolean);
   let cur = absRoot;
@@ -230,10 +256,15 @@ export async function runExportCommand(
     }
 
     const audit = await auditSkillDir(location.dir, skillName);
-    if (audit.criticalCount > 0 && !options.allowUnsafe) {
+    const blockOnWarn = Boolean(config.audit?.blockOnWarn);
+    const auditBlocked = audit.criticalCount > 0 || (blockOnWarn && audit.warnCount > 0);
+    if (auditBlocked && !options.allowUnsafe) {
       skipped.push({
         skill: skillName,
-        reason: `blocked by security audit (${audit.criticalCount} critical finding(s); pass --allow-unsafe to override)`,
+        reason:
+          audit.criticalCount > 0
+            ? `blocked by security audit (${audit.criticalCount} critical finding(s); pass --allow-unsafe to override)`
+            : `blocked by security audit (${audit.warnCount} warning finding(s) under audit.blockOnWarn; pass --allow-unsafe to override)`,
       });
       continue;
     }

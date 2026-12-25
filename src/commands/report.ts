@@ -659,12 +659,15 @@ export async function runReportCommand(options: ReportCommandOptions = {}): Prom
                 computeDirHash(diskDir),
                 computeDirHash(lib.dirPath),
               ]);
-              matchesLibrary = diskHash === libHash;
+              const recordedHash = Object.hasOwn(index.skills, name)
+                ? index.skills[name]?.hash
+                : undefined;
+              matchesLibrary = diskHash === libHash && (!recordedHash || diskHash === recordedHash);
             } catch {
               matchesLibrary = false;
             }
           }
-          add(name, await inspectSkillDir(diskDir), tag, matchesLibrary, true, false);
+          add(name, await inspectSkillDir(diskDir), tag, matchesLibrary, true, !lib?.isReadOnly);
           continue;
         }
       }
@@ -677,9 +680,13 @@ export async function runReportCommand(options: ReportCommandOptions = {}): Prom
     scopeLabel = path.basename(config.libraryPath) || "Skill Library";
     const globalSet = new Set(index.global);
     for (const s of librarySkills) {
-      if (!includePrivate && s.isPrivate) continue;
+      const isEffectivelyPrivate = Boolean(
+        s.isPrivate ||
+        (!s.isReadOnly && Object.hasOwn(index.skills, s.name) && index.skills[s.name]?.private),
+      );
+      if (!includePrivate && isEffectivelyPrivate) continue;
       const scopes = new Set<string>([
-        s.isPrivate ? "private" : s.isReadOnly ? "overlay" : "library",
+        isEffectivelyPrivate ? "private" : s.isReadOnly ? "overlay" : "library",
       ]);
       if (globalSet.has(s.name)) scopes.add("global");
       collected.set(s.name, {
@@ -892,7 +899,6 @@ export async function runReportCommand(options: ReportCommandOptions = {}): Prom
           process.exitCode = 1;
           return;
         }
-        break;
       } catch (err) {
         if ((err as NodeJS.ErrnoException)?.code !== "ENOENT") {
           console.error(
@@ -903,10 +909,10 @@ export async function runReportCommand(options: ReportCommandOptions = {}): Prom
           process.exitCode = 1;
           return;
         }
-        const parent = path.dirname(cur);
-        if (parent === cur) break;
-        cur = parent;
       }
+      const parent = path.dirname(cur);
+      if (parent === cur) break;
+      cur = parent;
     }
   }
 

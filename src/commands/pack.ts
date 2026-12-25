@@ -108,8 +108,8 @@ export async function runPackCommand(
       message: "Select a skill to pack:",
       options: selectable.map((s) => ({
         value: s.name,
-        label: s.name,
-        hint: s.description ? s.description.slice(0, 72) : undefined,
+        label: sanitizeTerminalText(s.name),
+        hint: s.description ? sanitizeTerminalText(s.description.slice(0, 72)) : undefined,
       })),
     });
     if (p.isCancel(chosen)) {
@@ -171,17 +171,23 @@ export async function runPackCommand(
     return;
   }
 
-  // Run static security audit before packing
+  // Run static security audit before packing (honors config.audit.blockOnWarn)
   const audit = await auditSkillDir(location.dir, skillName);
-  if (audit.criticalCount > 0 && !options.allowUnsafe) {
-    const reasons = extractBlockedReasons(audit);
+  const blockOnWarn = Boolean(config.audit?.blockOnWarn);
+  const auditBlocked = audit.criticalCount > 0 || (blockOnWarn && audit.warnCount > 0);
+  if (auditBlocked && !options.allowUnsafe) {
+    const reasons = extractBlockedReasons(audit, blockOnWarn);
+    const errMsg =
+      audit.criticalCount > 0
+        ? "Security audit blocked packing due to critical findings."
+        : "Security audit blocked packing due to warning findings (audit.blockOnWarn is enabled).";
     if (options.json) {
       console.log(
         JSON.stringify(
           {
             packed: false,
             skill: skillName,
-            error: "Security audit blocked packing due to critical findings.",
+            error: errMsg,
             audit: {
               criticalCount: audit.criticalCount,
               warnCount: audit.warnCount,

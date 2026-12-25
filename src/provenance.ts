@@ -48,8 +48,8 @@ export const POPULAR_CANONICAL_OWNERS: Record<string, string[]> = {
 
 export const NEW_REPO_AGE_THRESHOLD_DAYS = 14;
 
-const GITHUB_URL_OWNER_REPO_RE =
-  /^https?:\/\/github\.com\/([A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?)\/([A-Za-z0-9_][A-Za-z0-9_.-]{0,99})(?:\.git)?(?:\/.*)?$/i;
+const GITHUB_OWNER_SEG_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/;
+const GITHUB_REPO_SEG_RE = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}$/;
 const GITHUB_SSH_OWNER_REPO_RE =
   /^git@github\.com:([A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?)\/([A-Za-z0-9_][A-Za-z0-9_.-]{0,99})(?:\.git)?$/i;
 const GITHUB_SHORTHAND_RE =
@@ -59,10 +59,32 @@ export function extractGitHubOwnerRepo(
   source: string,
 ): { owner: string; repo: string; ownerRepo: string } | null {
   const trimmed = source.trim();
-  const m =
-    GITHUB_URL_OWNER_REPO_RE.exec(trimmed) ??
-    GITHUB_SSH_OWNER_REPO_RE.exec(trimmed) ??
-    GITHUB_SHORTHAND_RE.exec(trimmed);
+  if (/^https?:\/\//i.test(trimmed)) {
+    let parsed: URL;
+    try {
+      parsed = new URL(trimmed);
+    } catch {
+      return null;
+    }
+    const host = parsed.hostname.toLowerCase();
+    if (host !== "github.com" && host !== "www.github.com") return null;
+    if (parsed.port && parsed.port !== "443" && parsed.port !== "80") return null;
+    const segments = parsed.pathname.split("/").filter(Boolean);
+    if (segments.length < 2) return null;
+    const owner = segments[0]!;
+    const rawRepo = segments[1]!;
+    const repo = rawRepo.replace(/\.git$/i, "");
+    if (
+      !GITHUB_OWNER_SEG_RE.test(owner) ||
+      !GITHUB_REPO_SEG_RE.test(repo) ||
+      repo === "." ||
+      repo === ".."
+    ) {
+      return null;
+    }
+    return { owner, repo, ownerRepo: `${owner}/${repo}` };
+  }
+  const m = GITHUB_SSH_OWNER_REPO_RE.exec(trimmed) ?? GITHUB_SHORTHAND_RE.exec(trimmed);
   if (!m?.[1] || !m?.[2]) return null;
   const owner = m[1];
   const repo = m[2].replace(/\.git$/i, "");
@@ -91,7 +113,9 @@ export function checkSkillTyposquatting(
   owner: string | null,
   extraTrusted?: string[],
 ): string | null {
-  const canonical = POPULAR_CANONICAL_OWNERS[skillName.toLowerCase()];
+  const key = skillName.toLowerCase();
+  if (!Object.hasOwn(POPULAR_CANONICAL_OWNERS, key)) return null;
+  const canonical = POPULAR_CANONICAL_OWNERS[key];
   if (!canonical || canonical.length === 0 || !owner) return null;
   const lowerOwner = owner.trim().toLowerCase();
   if (canonical.includes(lowerOwner)) return null;
@@ -192,12 +216,6 @@ export async function checkGitHubRepoProvenance(
     };
   };
 
-  const cacheKey = ownerRepo.toLowerCase();
-  const cached = provenanceCache.get(cacheKey);
-  if (cached && nowMs - cached.fetchedAt < PROVENANCE_CACHE_TTL_MS && !options.fetchImpl) {
-    return evaluate(cached);
-  }
-
   const isOffline = Boolean(options.offline || process.env.SKILLCTL_OFFLINE === "1");
   if (isOffline) {
     return {
@@ -210,6 +228,12 @@ export async function checkGitHubRepoProvenance(
       warnings: [],
       checkError: "offline",
     };
+  }
+
+  const cacheKey = ownerRepo.toLowerCase();
+  const cached = provenanceCache.get(cacheKey);
+  if (cached && nowMs - cached.fetchedAt < PROVENANCE_CACHE_TTL_MS && !options.fetchImpl) {
+    return evaluate(cached);
   }
 
   const fetcher = options.fetchImpl ?? fetch;
@@ -322,22 +346,34 @@ const SCRIPT_EXT_RE = /\.(?:sh|bash|zsh|py|js|mjs|cjs|ts|mts|cts|rb|pl|php|ps1|b
  */
 export async function inspectSkillContentsSummary(skillDir: string): Promise<SkillContentSummary> {
   let totalFiles = 0;
+  let nonNodeModulesFiles = 0;
   let totalBytes = 0;
   const scriptFiles: string[] = [];
   let hasNodeModules = false;
   let nodeModulesFiles = 0;
-  const maxFiles = 500;
+  const maxRegularFiles = 500;
+  const maxNodeModulesFiles = 500;
 
   async function walk(dir: string, depth: number, inNodeModules: boolean): Promise<void> {
-    if (depth > 8 || totalFiles >= maxFiles) return;
+    if (depth > 8) return;
+    if (inNodeModules && nodeModulesFiles >= maxNodeModulesFiles) return;
+    if (!inNodeModules && nonNodeModulesFiles >= maxRegularFiles) return;
     let entries;
     try {
       entries = await fs.readdir(dir, { withFileTypes: true });
     } catch {
       return;
     }
+    // Sort deterministically, visiting non-node_modules entries first
+    entries.sort((a, b) => {
+      const aNm = a.name.toLowerCase() === "node_modules" ? 1 : 0;
+      const bNm = b.name.toLowerCase() === "node_modules" ? 1 : 0;
+      if (aNm !== bNm) return aNm - bNm;
+      return a.name.localeCompare(b.name);
+    });
     for (const entry of entries) {
-      if (totalFiles >= maxFiles) break;
+      if (inNodeModules && nodeModulesFiles >= maxNodeModulesFiles) break;
+      if (!inNodeModules && nonNodeModulesFiles >= maxRegularFiles) break;
       if (entry.name === ".git" || entry.name === ".DS_Store") continue;
       const full = path.join(dir, entry.name);
       let lstat;
@@ -357,8 +393,11 @@ export async function inspectSkillContentsSummary(skillDir: string): Promise<Ski
         const rel = path.relative(skillDir, full).split(path.sep).join("/");
         if (inNodeModules) {
           nodeModulesFiles++;
-        } else if (rel.toLowerCase().startsWith("scripts/") || SCRIPT_EXT_RE.test(rel)) {
-          scriptFiles.push(rel);
+        } else {
+          nonNodeModulesFiles++;
+          if (rel.toLowerCase().startsWith("scripts/") || SCRIPT_EXT_RE.test(rel)) {
+            scriptFiles.push(rel);
+          }
         }
       }
     }

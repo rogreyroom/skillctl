@@ -4,7 +4,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import pc from "picocolors";
 import { resolveGitInfo } from "../linker.js";
-import { expandHome, resolveProjectDir } from "../paths.js";
+import { expandHome, isPathInside, pathsEqual, resolveProjectDir } from "../paths.js";
 import { badge, icons, sectionHeader } from "../ui.js";
 
 const execFileAsync = promisify(execFile);
@@ -103,11 +103,57 @@ export async function resolveGitHooksDir(projectDir: string): Promise<string | n
   return path.join(gitInfo.commonGitDir, "hooks");
 }
 
+async function assertSafeHooksDir(projectDir: string, hooksDir: string): Promise<void> {
+  const absHooks = path.resolve(hooksDir);
+  const absProject = path.resolve(projectDir);
+  try {
+    const st = await fs.lstat(absHooks);
+    if (st.isSymbolicLink()) {
+      throw new Error(`Refusing to operate on symlinked git hooks directory "${absHooks}".`);
+    }
+    if (!st.isDirectory()) {
+      throw new Error(`Git hooks path "${absHooks}" is not a directory.`);
+    }
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code !== "ENOENT") {
+      throw err;
+    }
+  }
+  if (isPathInside(absHooks, absProject)) {
+    const rel = path.relative(absProject, absHooks);
+    let cur = absProject;
+    for (const seg of rel.split(path.sep).filter(Boolean)) {
+      cur = path.join(cur, seg);
+      try {
+        const st = await fs.lstat(cur);
+        if (st.isSymbolicLink()) {
+          throw new Error(`Refusing to traverse symlinked hooks path component "${cur}".`);
+        }
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException)?.code === "ENOENT") break;
+        throw err;
+      }
+    }
+    const realProject = await fs.realpath(absProject).catch(() => absProject);
+    const realHooks = await fs.realpath(absHooks).catch(() => null);
+    if (realHooks && !pathsEqual(realHooks, realProject) && !isPathInside(realHooks, realProject)) {
+      throw new Error(`Git hooks directory "${absHooks}" resolves outside project directory.`);
+    }
+  }
+}
+
 export async function runHookInstallCommand(options: { dir?: string }): Promise<void> {
   const projectDir = await resolveProjectDir(options.dir);
   const hooksDir = await resolveGitHooksDir(projectDir);
   if (!hooksDir) {
     console.error(pc.red(`No git repository found at ${projectDir}. Run inside a git repository.`));
+    process.exitCode = 1;
+    return;
+  }
+  try {
+    await assertSafeHooksDir(projectDir, hooksDir);
+  } catch (err) {
+    console.error(pc.red(err instanceof Error ? err.message : String(err)));
     process.exitCode = 1;
     return;
   }
@@ -183,6 +229,13 @@ export async function runHookUninstallCommand(options: { dir?: string }): Promis
     process.exitCode = 1;
     return;
   }
+  try {
+    await assertSafeHooksDir(projectDir, hooksDir);
+  } catch (err) {
+    console.error(pc.red(err instanceof Error ? err.message : String(err)));
+    process.exitCode = 1;
+    return;
+  }
 
   const removed: string[] = [];
 
@@ -239,6 +292,11 @@ export async function runHookStatusCommand(options: {
   for (const hookName of MANAGED_HOOKS) {
     const hookPath = path.join(hooksDir, hookName);
     try {
+      const lstat = await fs.lstat(hookPath);
+      if (lstat.isSymbolicLink() || !lstat.isFile()) {
+        statuses[hookName] = false;
+        continue;
+      }
       const content = await fs.readFile(hookPath, "utf8");
       const { hadBlock } = stripHookBlock(content);
       statuses[hookName] = hadBlock;

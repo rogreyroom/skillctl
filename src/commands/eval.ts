@@ -32,6 +32,7 @@ import {
   isSafeSkillSegment,
   resolveProjectDir,
   resolveSafeChildPath,
+  writeFileAtomic,
 } from "../paths.js";
 import { badge, icons, isInteractiveTty, sanitizeTerminalText, sectionHeader } from "../ui.js";
 
@@ -106,6 +107,33 @@ export async function runEvalInitCommand(
     return;
   }
 
+  // Reject symlinked skill directory or symlinked evals.yaml/evals.yml (including dangling symlinks)
+  try {
+    const dirStat = await fs.lstat(skill.dirPath);
+    if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) {
+      console.error(pc.red(`Refusing to write evals.yaml into symlinked skill directory.`));
+      process.exitCode = 1;
+      return;
+    }
+  } catch {
+    console.error(pc.red(`Skill directory "${skill.dirPath}" is not accessible.`));
+    process.exitCode = 1;
+    return;
+  }
+  for (const candidateName of ["evals.yaml", "evals.yml"]) {
+    const candidatePath = path.join(skill.dirPath, candidateName);
+    try {
+      const st = await fs.lstat(candidatePath);
+      if (st.isSymbolicLink()) {
+        console.error(pc.red(`Refusing to overwrite symlinked "${candidatePath}".`));
+        process.exitCode = 1;
+        return;
+      }
+    } catch {
+      // does not exist
+    }
+  }
+
   const existing = await findEvalsFile(skill.dirPath);
   if (existing && !options.overwrite) {
     console.error(pc.red(`${existing} already exists (pass --overwrite to replace).`));
@@ -114,7 +142,7 @@ export async function runEvalInitCommand(
   }
 
   const targetPath = existing ?? path.join(skill.dirPath, "evals.yaml");
-  await fs.writeFile(targetPath, buildStarterEvalsYaml(skill), "utf8");
+  await writeFileAtomic(targetPath, buildStarterEvalsYaml(skill));
 
   if (options.json) {
     console.log(JSON.stringify({ created: targetPath, skill: skill.name }, null, 2));
@@ -295,18 +323,9 @@ export async function runEvalCommand(
     const projectTempDir = getProjectTempSkillsDir(projectDir);
     const projectMap = new Map<string, (typeof librarySkills)[number]>();
 
-    for (const [name, entry] of Object.entries(existing.shared?.skills ?? {})) {
-      if (!isSafeSkillSegment(name)) continue;
-      const diskDir = resolveSafeChildPath(projectAgentsDir, name);
-      if (entry.mode === "copy" && (await pathExists(diskDir))) {
-        projectMap.set(name, await inspectSkillDir(diskDir));
-      } else {
-        const libSkill = byName.get(name);
-        if (libSkill) projectMap.set(name, libSkill);
-      }
-    }
+    // Local/temp overrides take precedence over shared manifest entries
     for (const [name, entry] of Object.entries(existing.local?.skills ?? {})) {
-      if (projectMap.has(name) || !isSafeSkillSegment(name)) continue;
+      if (!isSafeSkillSegment(name)) continue;
       if (entry.temp) {
         const tempDir = resolveSafeChildPath(projectTempDir, name);
         if (await pathExists(tempDir)) {
@@ -323,6 +342,16 @@ export async function runEvalCommand(
       }
       const libSkill = byName.get(name);
       if (libSkill) projectMap.set(name, libSkill);
+    }
+    for (const [name, entry] of Object.entries(existing.shared?.skills ?? {})) {
+      if (projectMap.has(name) || !isSafeSkillSegment(name)) continue;
+      const diskDir = resolveSafeChildPath(projectAgentsDir, name);
+      if (entry.mode === "copy" && (await pathExists(diskDir))) {
+        projectMap.set(name, await inspectSkillDir(diskDir));
+      } else {
+        const libSkill = byName.get(name);
+        if (libSkill) projectMap.set(name, libSkill);
+      }
     }
     for (const u of unmanaged) {
       if (!projectMap.has(u.name)) {

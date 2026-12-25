@@ -588,7 +588,36 @@ export async function runTryCommand(
         cloneArgs.push("--branch", parsed.branch);
       }
       cloneArgs.push("--", parsed.repoUrl, cloneTempDir);
-      await execFileAsync("git", cloneArgs);
+      try {
+        await execFileAsync("git", cloneArgs, {
+          timeout: 60_000,
+          env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+        });
+      } catch (err) {
+        const msg = redactUrlCredentials(err instanceof Error ? err.message : String(err));
+        const safeUrl = redactUrlCredentials(parsed.repoUrl);
+        if (options.json) {
+          console.log(
+            JSON.stringify(
+              {
+                source: redactUrlCredentials(source),
+                installed: [],
+                error: `Failed to clone ${safeUrl}: ${msg}`,
+              },
+              null,
+              2,
+            ),
+          );
+        } else {
+          console.error(
+            pc.red(
+              `Failed to clone ${sanitizeTerminalText(safeUrl)}: ${sanitizeTerminalText(msg)}`,
+            ),
+          );
+        }
+        process.exitCode = 1;
+        return;
+      }
       searchRoot = parsed.subpath ? path.resolve(cloneTempDir, parsed.subpath) : cloneTempDir;
       if (!pathsEqual(searchRoot, cloneTempDir) && !isPathInside(searchRoot, cloneTempDir)) {
         console.error(

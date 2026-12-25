@@ -19,7 +19,7 @@ import { compareSemver, fetchLatestVersion, writeUpdateCache } from "../update-c
 import { PKG_NAME, PKG_VERSION } from "../version.js";
 import { runInstallCommand } from "./install.js";
 
-export type PackageManager = "npm" | "pnpm" | "bun";
+export type PackageManager = "npm" | "pnpm" | "bun" | "brew";
 
 export interface UpgradeInstallDetection {
   manager: PackageManager;
@@ -33,6 +33,13 @@ export function detectInstallMethod(
   const isLocalCheckout = fs.existsSync(path.join(pkgRoot, ".git"));
   const normalized = `${pkgRoot}\0${argv1}`.replace(/\\/g, "/").toLowerCase();
 
+  if (
+    /(?:^|\/)(?:cellar\/skillctl|homebrew\/cellar\/skillctl|\.linuxbrew\/cellar\/skillctl)(?:\/|$)/.test(
+      normalized,
+    )
+  ) {
+    return { manager: "brew", isLocalCheckout };
+  }
   if (/(?:^|[/.])pnpm(?:\/|$)/.test(normalized)) {
     return { manager: "pnpm", isLocalCheckout };
   }
@@ -46,6 +53,13 @@ export function getUpgradeCommand(
   manager: PackageManager,
   pkgName: string = PKG_NAME,
 ): { cmd: string; args: string[]; display: string } {
+  if (manager === "brew") {
+    return {
+      cmd: "brew",
+      args: ["upgrade", "skillctl"],
+      display: "brew upgrade skillctl",
+    };
+  }
   const spec = `${pkgName}@latest`;
   if (manager === "pnpm") {
     return {
@@ -358,10 +372,15 @@ export async function runUpgradeCommand(options: UpgradeCommandOptions = {}): Pr
   let manager: PackageManager = detected.manager;
   if (options.manager) {
     const normalized = options.manager.toLowerCase();
-    if (normalized !== "npm" && normalized !== "pnpm" && normalized !== "bun") {
+    if (
+      normalized !== "npm" &&
+      normalized !== "pnpm" &&
+      normalized !== "bun" &&
+      normalized !== "brew"
+    ) {
       console.error(
         pc.red(
-          `Unsupported package manager "${sanitizeTerminalText(options.manager)}". Use: npm, pnpm, or bun.`,
+          `Unsupported package manager "${sanitizeTerminalText(options.manager)}". Use: npm, pnpm, bun, or brew.`,
         ),
       );
       process.exitCode = 1;
@@ -454,7 +473,7 @@ export async function runUpgradeCommand(options: UpgradeCommandOptions = {}): Pr
   if (detected.isLocalCheckout && !options.manager) {
     console.log(`${pc.yellow("!")} skillctl appears to be running from a local git checkout.`);
     console.log(
-      `  Update via ${pc.bold("git pull && pnpm build")}, or pass ${pc.bold("--manager npm|pnpm|bun")} to install globally.`,
+      `  Update via ${pc.bold("git pull && pnpm build")}, or pass ${pc.bold("--manager npm|pnpm|bun|brew")} to install globally.`,
     );
     if (options.bundled === true) {
       await refreshBundledSkillsAfterUpgrade({

@@ -447,7 +447,7 @@ export async function readSkillFileSafe(
   }
   const effectivePrivate = await isResolvedSkillPrivate(config, index, skillName, resolved);
   if (options.noPrivate && effectivePrivate) {
-    throw new Error(`Skill "${skillName}" is private and hidden (--no-private).`);
+    throw new Error(`Skill "${skillName}" not found in library.`);
   }
 
   const normalized = validateAllowedRelativeSkillFile(requestedFile ?? "SKILL.md");
@@ -558,6 +558,18 @@ async function handleToolCall(
   const privateLibraryPath = getPrivateLibraryPath(config);
   const index = await loadLibraryIndex(config.libraryPath);
 
+  const isSkillPrivate = (
+    skill: { name: string; isPrivate?: boolean; isReadOnly?: boolean },
+    manifestPrivateNames?: Set<string>,
+  ): boolean =>
+    Boolean(
+      skill.isPrivate ||
+      (!skill.isReadOnly &&
+        Object.hasOwn(index.skills, skill.name) &&
+        index.skills[skill.name]?.private) ||
+      manifestPrivateNames?.has(skill.name),
+    );
+
   if (toolName === "list_skills") {
     const rawScope = readOptionalStringArg(args, "scope");
     if (
@@ -586,20 +598,26 @@ async function handleToolCall(
     const globalSet = new Set(index.global);
     let projectSkillNames = new Set<string>();
     const manifestPrivateNames = new Set<string>();
-    if (scope === "project") {
-      const projectDir = await resolveToolProjectDir(undefined, ctx);
-      const existing = await loadMergedProjectManifest(projectDir);
-      projectSkillNames = new Set(Object.keys(existing.merged?.skills ?? {}));
-      for (const [k, v] of Object.entries(existing.shared?.skills ?? {})) {
-        if (v?.private) manifestPrivateNames.add(k);
-      }
-      for (const [k, v] of Object.entries(existing.local?.skills ?? {})) {
-        if (v?.private) manifestPrivateNames.add(k);
+    if (scope === "project" || !includePrivate) {
+      try {
+        const projectDir = await resolveToolProjectDir(undefined, ctx);
+        const existing = await loadMergedProjectManifest(projectDir);
+        if (scope === "project") {
+          projectSkillNames = new Set(Object.keys(existing.merged?.skills ?? {}));
+        }
+        for (const [k, v] of Object.entries(existing.shared?.skills ?? {})) {
+          if (v?.private) manifestPrivateNames.add(k);
+        }
+        for (const [k, v] of Object.entries(existing.local?.skills ?? {})) {
+          if (v?.private) manifestPrivateNames.add(k);
+        }
+      } catch {
+        if (scope === "project") throw new Error("Failed to resolve project directory.");
       }
     }
 
     const filtered = librarySkills.filter((s) => {
-      if (!includePrivate && (s.isPrivate || manifestPrivateNames.has(s.name))) {
+      if (!includePrivate && isSkillPrivate(s, manifestPrivateNames)) {
         return false;
       }
       if (scope === "global" && !globalSet.has(s.name)) return false;
@@ -650,7 +668,7 @@ async function handleToolCall(
 
     const skills = (
       await listLibrarySkills(config.libraryPath, privateLibraryPath, config.extraLibraries)
-    ).filter((s) => !ctx.noPrivate || !s.isPrivate);
+    ).filter((s) => !ctx.noPrivate || !isSkillPrivate(s));
 
     const needle = query.toLowerCase();
     const skillGroups = new Map<string, string[]>();
@@ -715,7 +733,9 @@ async function handleToolCall(
     for (const [k, v] of Object.entries(index.skills)) {
       if (v?.private) privateNames.add(k);
     }
-    const librarySkills = allLibrarySkills.filter((s) => !ctx.noPrivate || !s.isPrivate);
+    const librarySkills = allLibrarySkills.filter(
+      (s) => !ctx.noPrivate || !privateNames.has(s.name),
+    );
     const skillMap = new Map(librarySkills.map((s) => [s.name, s]));
     const existing = await loadMergedProjectManifest(projectDir);
     const isHiddenPrivate = (name: string): boolean =>
@@ -796,7 +816,9 @@ async function handleToolCall(
     for (const [k, v] of Object.entries(index.skills)) {
       if (v?.private) privateNames.add(k);
     }
-    const librarySkills = allLibrarySkills.filter((s) => !ctx.noPrivate || !s.isPrivate);
+    const librarySkills = allLibrarySkills.filter(
+      (s) => !ctx.noPrivate || !privateNames.has(s.name),
+    );
     const result = await analyzeProjectSuggestions(projectDir, config, librarySkills);
     if (ctx.noPrivate) {
       try {
@@ -827,7 +849,7 @@ async function handleToolCall(
     const projectDir = await resolveToolProjectDir(args.dir, ctx);
     const librarySkills = (
       await listLibrarySkills(config.libraryPath, privateLibraryPath, config.extraLibraries)
-    ).filter((s) => !ctx.noPrivate || !s.isPrivate);
+    ).filter((s) => !ctx.noPrivate || !isSkillPrivate(s));
     const skillMap = new Map(librarySkills.map((s) => [s.name, s]));
 
     const candidates: Array<{
@@ -896,7 +918,7 @@ async function handleToolCall(
     }
     const effectivePrivate = await isResolvedSkillPrivate(config, index, name, resolved);
     if (ctx.noPrivate && effectivePrivate) {
-      throw new Error(`Skill "${name}" is private and hidden (--no-private).`);
+      throw new Error(`Skill "${name}" not found in library.`);
     }
     const raw = await auditSkillDir(resolved.dir, name);
 
@@ -1113,7 +1135,16 @@ export async function handleMcpMessage(
       const index = await loadLibraryIndex(config.libraryPath);
       const librarySkills = (
         await listLibrarySkills(config.libraryPath, privateLibraryPath, config.extraLibraries)
-      ).filter((s) => !ctx.noPrivate || !s.isPrivate);
+      ).filter(
+        (s) =>
+          !ctx.noPrivate ||
+          (!s.isPrivate &&
+            !(
+              !s.isReadOnly &&
+              Object.hasOwn(index.skills, s.name) &&
+              index.skills[s.name]?.private
+            )),
+      );
       const skillMap = new Map(librarySkills.map((s) => [s.name, s]));
       const projectDir = await resolveProjectDir(ctx.defaultProjectDir);
       const existing = await loadMergedProjectManifest(projectDir);
@@ -1208,10 +1239,31 @@ export async function startMcpStdioServer(ctx: McpServerContext = {}): Promise<v
   let outputClosed = false;
   let stdinPausedForBackpressure = false;
 
+  let stdoutBackpressured = false;
+
   const writeResponse = (resp: JsonRpcResponse): void => {
     if (outputClosed) return;
     try {
-      process.stdout.write(JSON.stringify(resp) + "\n");
+      const ok = process.stdout.write(JSON.stringify(resp) + "\n");
+      if (!ok && !stdoutBackpressured) {
+        stdoutBackpressured = true;
+        if (!stdinPausedForBackpressure && !stdinEnded) {
+          stdinPausedForBackpressure = true;
+          process.stdin.pause();
+        }
+        process.stdout.once("drain", () => {
+          stdoutBackpressured = false;
+          if (
+            stdinPausedForBackpressure &&
+            !stdinEnded &&
+            !outputClosed &&
+            pendingLines.length < MAX_PENDING_LINES / 2
+          ) {
+            stdinPausedForBackpressure = false;
+            process.stdin.resume();
+          }
+        });
+      }
     } catch {
       // ignore EPIPE on closed client stdout
     }
@@ -1357,13 +1409,31 @@ export async function startMcpStdioServer(ctx: McpServerContext = {}): Promise<v
           return;
         }
       } else {
+        if (
+          Buffer.byteLength(buffer, "utf8") + Buffer.byteLength(str, "utf8") >
+            MAX_MCP_MESSAGE_BYTES &&
+          !str.includes("\n")
+        ) {
+          buffer = "";
+          oversized = true;
+          writeResponse({
+            jsonrpc: "2.0",
+            id: null,
+            error: {
+              code: -32600,
+              message: `Request exceeds maximum size of ${MAX_MCP_MESSAGE_BYTES} bytes.`,
+            },
+          });
+          return;
+        }
         buffer += str;
       }
 
-      let nlIdx = buffer.indexOf("\n");
+      let cursor = 0;
+      let nlIdx = buffer.indexOf("\n", cursor);
       while (nlIdx !== -1) {
-        const line = buffer.slice(0, nlIdx);
-        buffer = buffer.slice(nlIdx + 1);
+        const line = buffer.slice(cursor, nlIdx);
+        cursor = nlIdx + 1;
         if (Buffer.byteLength(line, "utf8") > MAX_MCP_MESSAGE_BYTES) {
           writeResponse({
             jsonrpc: "2.0",
@@ -1373,10 +1443,22 @@ export async function startMcpStdioServer(ctx: McpServerContext = {}): Promise<v
               message: `Request exceeds maximum size of ${MAX_MCP_MESSAGE_BYTES} bytes.`,
             },
           });
+        } else if (pendingLines.length >= MAX_PENDING_LINES * 4) {
+          writeResponse({
+            jsonrpc: "2.0",
+            id: null,
+            error: {
+              code: -32001,
+              message: "Server busy: too many queued requests.",
+            },
+          });
         } else {
           enqueueLine(line);
         }
-        nlIdx = buffer.indexOf("\n");
+        nlIdx = buffer.indexOf("\n", cursor);
+      }
+      if (cursor > 0) {
+        buffer = buffer.slice(cursor);
       }
 
       if (Buffer.byteLength(buffer, "utf8") > MAX_MCP_MESSAGE_BYTES) {

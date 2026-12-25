@@ -6,7 +6,7 @@ Security fixes are released on the latest minor version of `@rogreyroom/skillctl
 
 | Version | Supported |
 | ------- | --------- |
-| Latest (`0.23.x`) | Yes |
+| Latest (`1.x`) | Yes |
 | Older versions | Best-effort; please upgrade via `skillctl upgrade` |
 
 ## Reporting a Vulnerability

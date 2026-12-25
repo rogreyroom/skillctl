@@ -14,7 +14,8 @@ async function exists(p: string): Promise<boolean> {
 }
 
 export function getHomeDir(): string {
-  return process.env.SKILLCTL_HOME || os.homedir();
+  const envHome = process.env.SKILLCTL_HOME?.trim();
+  return envHome ? path.resolve(envHome) : os.homedir();
 }
 
 export function expandHome(inputPath: string): string {
@@ -120,15 +121,24 @@ export function isHomeDirectory(dirPath: string): boolean {
 /**
  * Write UTF-8 text atomically via a unique sibling temporary file + rename so
  * crashes or concurrent runs cannot truncate config, index, or manifest files.
- * Follows an existing symlink destination (preserving symlinked dotfiles) and
- * preserves existing file permissions (e.g. `0o600`).
+ * Refuses symlink destinations by default; pass `{ followSymlinks: true }` only
+ * for trusted user dotfiles (`config.json`, `index.yaml`). Preserves existing
+ * file permissions (e.g. `0o600`).
  */
-export async function writeFileAtomic(filePath: string, content: string): Promise<void> {
+export async function writeFileAtomic(
+  filePath: string,
+  content: string,
+  options?: { followSymlinks?: boolean; mode?: number },
+): Promise<void> {
+  const followSymlinks = options?.followSymlinks === true;
   let targetPath = path.resolve(filePath);
   let existingMode: number | undefined;
   try {
     const lstat = await fs.lstat(targetPath);
     if (lstat.isSymbolicLink()) {
+      if (!followSymlinks) {
+        throw new Error(`Refusing to write through symlink "${filePath}".`);
+      }
       try {
         targetPath = await fs.realpath(targetPath);
       } catch {
@@ -151,6 +161,7 @@ export async function writeFileAtomic(filePath: string, content: string): Promis
     }
   }
 
+  const fileMode = existingMode ?? options?.mode;
   const dir = path.dirname(targetPath);
   await fs.mkdir(dir, { recursive: true });
   const tmpPath = path.join(
@@ -160,10 +171,10 @@ export async function writeFileAtomic(filePath: string, content: string): Promis
   try {
     await fs.writeFile(tmpPath, content, {
       encoding: "utf8",
-      ...(existingMode !== undefined ? { mode: existingMode } : {}),
+      ...(fileMode !== undefined ? { mode: fileMode } : {}),
     });
-    if (existingMode !== undefined && process.platform !== "win32") {
-      await fs.chmod(tmpPath, existingMode).catch(() => {});
+    if (fileMode !== undefined && process.platform !== "win32") {
+      await fs.chmod(tmpPath, fileMode).catch(() => {});
     }
     await fs.rename(tmpPath, targetPath);
   } catch (err) {
@@ -223,7 +234,8 @@ export function redactUrlCredentials(input: string): string {
 }
 
 export function getConfigDir(): string {
-  return process.env.SKILLCTL_CONFIG_DIR || path.join(getHomeDir(), ".config", "skillctl");
+  const envCfg = process.env.SKILLCTL_CONFIG_DIR?.trim();
+  return envCfg ? expandHome(envCfg) : path.join(getHomeDir(), ".config", "skillctl");
 }
 
 export function getConfigPath(): string {
@@ -321,10 +333,12 @@ export function getLibraryIndexPath(libraryPath: string): string {
 }
 
 const UNSAFE_NAME_RE = /[/\\\0:<>"|?*]|\.\.|[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/;
-const WINDOWS_RESERVED_NAME_RE = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i;
+const WINDOWS_RESERVED_NAME_RE = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\s*\.|$)/i;
+const FORBIDDEN_SEGMENT_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 
 export function isSafeSkillSegment(name: string): boolean {
   if (!name || name === "." || name === "..") return false;
+  if (FORBIDDEN_SEGMENT_KEYS.has(name)) return false;
   if (name.startsWith(".") || name.endsWith(".") || name.endsWith(" ")) {
     return false;
   }

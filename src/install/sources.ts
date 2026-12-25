@@ -3,7 +3,13 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { expandHome, isPathInside, isSafeSkillSegment, pathsEqual } from "../paths.js";
+import {
+  expandHome,
+  isPathInside,
+  isSafeSkillSegment,
+  pathsEqual,
+  redactUrlCredentials,
+} from "../paths.js";
 import { sanitizeTerminalText } from "../ui.js";
 
 const execFileAsync = promisify(execFile);
@@ -264,7 +270,7 @@ export function formatInvalidSourceHint(
   command: "install" | "try",
   skillArgs?: string[],
 ): string {
-  const cleanSource = sanitizeTerminalText(source);
+  const cleanSource = sanitizeTerminalText(redactUrlCredentials(source));
   if (/^https?:\/\/(?:www\.)?skills\.sh(?:\/|$)/i.test(source.trim())) {
     const repoLikeSkill = skillArgs
       ?.flatMap((s) => s.split(","))
@@ -335,7 +341,7 @@ export function parseGitSource(source: string): ParsedGitSource | null {
 
   // GitHub browser tree URL: https://github.com/owner/repo/tree/<branch>[/<subpath...>]
   const treeMatch = source.match(
-    /^https?:\/\/github\.com\/([A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?\/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99})\/tree\/([^/\s?#]+)(?:\/([^?#]*))?(?:[?#].*)?$/,
+    /^https?:\/\/github\.com\/([A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?\/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99})\/tree\/([^/\s?#]+)(?:\/([^?#]*))?(?:[?#].*)?$/i,
   );
   if (treeMatch) {
     const [, ownerRepo, branch, rawSubpath] = treeMatch;
@@ -343,8 +349,9 @@ export function parseGitSource(source: string): ParsedGitSource | null {
     if (!isSafeBrowserSubpath(rawSubpath)) {
       return null;
     }
+    const cleanOwnerRepo = ownerRepo!.replace(/\.git$/i, "");
     return {
-      repoUrl: `https://github.com/${ownerRepo}.git`,
+      repoUrl: `https://github.com/${cleanOwnerRepo}.git`,
       branch,
       subpath: rawSubpath?.replace(/\/+$/, "") || undefined,
     };
@@ -352,7 +359,7 @@ export function parseGitSource(source: string): ParsedGitSource | null {
 
   // GitLab browser tree URL (supports nested groups and self-hosted GitLab):
   // https://gitlab.com/<group>[/<subgroup>...]/<repo>/-/tree/<branch>[/<subpath...>]
-  if (/^https?:\/\//i.test(source) && source.includes("/-/tree/")) {
+  if (/^https?:\/\//i.test(source) && (source.split(/[?#]/, 1)[0] ?? "").includes("/-/tree/")) {
     // Reject raw or percent-encoded dot-dot segments before WHATWG URL normalization collapses them
     const rawPathPart = source.split(/[?#]/, 1)[0] ?? "";
     if (/(?:^|\/|\\)(?:\.\.|%2e%2e|%2e\.|\.%2e)(?:\/|\\|$)/i.test(rawPathPart)) {
@@ -405,7 +412,7 @@ export function parseGitSource(source: string): ParsedGitSource | null {
   // Bitbucket browser source URL:
   // https://bitbucket.org/<workspace>/<repo>/src/<branch>[/<subpath...>]
   const bitbucketSrcMatch = source.match(
-    /^https?:\/\/bitbucket\.org\/([A-Za-z0-9][A-Za-z0-9._-]{0,99}\/[A-Za-z0-9][A-Za-z0-9._-]{0,99})\/src\/([^/\s?#]+)(?:\/([^?#]*))?(?:[?#].*)?$/,
+    /^https?:\/\/bitbucket\.org\/([A-Za-z0-9][A-Za-z0-9._-]{0,99}\/[A-Za-z0-9][A-Za-z0-9._-]{0,99})\/src\/([^/\s?#]+)(?:\/([^?#]*))?(?:[?#].*)?$/i,
   );
   if (bitbucketSrcMatch) {
     const [, workspaceRepo, branch, rawSubpath] = bitbucketSrcMatch;
@@ -448,6 +455,20 @@ export function parseGitSource(source: string): ParsedGitSource | null {
 const NPM_PKG_SPEC_RE = /^(?:@[a-z0-9_.-]+\/)?[a-z0-9_.-]+(?:@[a-z0-9_.~^-]+)?$/i;
 const SCOPED_NPM_PKG_RE = /^@[a-z0-9_.-]+\/[a-z0-9_.-]+(?:@[a-z0-9_.~^-]+)?$/i;
 
+function isSafeNpmPkgSegments(spec: string): boolean {
+  // Strip optional version suffix (@ver) after the package name
+  const slashIdx = spec.indexOf("/");
+  const atAfterName = spec.indexOf("@", slashIdx >= 0 ? slashIdx + 1 : 1);
+  const namePart = atAfterName >= 0 ? spec.slice(0, atAfterName) : spec;
+  const segments = namePart.startsWith("@") ? namePart.slice(1).split("/") : [namePart];
+  for (const seg of segments) {
+    if (!seg || seg === "." || seg === ".." || !/[a-z0-9]/i.test(seg)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /**
  * Detect npm CLI skill installer specs:
  * - explicit `npm:<pkg>` (e.g. `npm:@aiforui/install@latest`)
@@ -456,13 +477,19 @@ const SCOPED_NPM_PKG_RE = /^@[a-z0-9_.-]+\/[a-z0-9_.-]+(?:@[a-z0-9_.~^-]+)?$/i;
 export function parseNpmInstallSource(source: string): string | null {
   if (source.startsWith("npm:")) {
     const spec = source.slice(4).trim();
-    if (!spec || spec.startsWith("-") || !NPM_PKG_SPEC_RE.test(spec)) {
+    if (
+      !spec ||
+      spec.startsWith("-") ||
+      !NPM_PKG_SPEC_RE.test(spec) ||
+      !isSafeNpmPkgSegments(spec)
+    ) {
       return null;
     }
     return spec;
   }
-  if (source.startsWith("@") && SCOPED_NPM_PKG_RE.test(source.trim())) {
-    return source.trim();
+  const trimmed = source.trim();
+  if (trimmed.startsWith("@") && SCOPED_NPM_PKG_RE.test(trimmed) && isSafeNpmPkgSegments(trimmed)) {
+    return trimmed;
   }
   return null;
 }

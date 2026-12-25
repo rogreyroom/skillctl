@@ -11,6 +11,7 @@ import {
   saveProjectManifest,
   trackProject,
 } from "../config.js";
+import { parseNpmInstallSource } from "../install/sources.js";
 import {
   computeDirHash,
   discoverProjectUnmanagedSkills,
@@ -762,7 +763,11 @@ export async function runDashboardCommand(
           );
           continue;
         }
-        const safeSource = sanitizeSharedManifestSource(index.skills[skillName]?.source);
+        const rawSource = index.skills[skillName]?.source;
+        const safeSource =
+          rawSource && !parseNpmInstallSource(rawSource)
+            ? sanitizeSharedManifestSource(rawSource)
+            : undefined;
         delete localManifest.skills[skillName];
         sharedManifest.skills[skillName] = {
           mode: "copy",
@@ -864,16 +869,26 @@ export async function runDashboardCommand(
         });
       }
       await trackProject(config, projectDir);
-      await syncProject(projectDir, config, undefined, {
+      const syncRes = await syncProject(projectDir, config, undefined, {
         replaceRealDirSkills: new Set([skillName]),
       });
       if (config.raycast.activeProject && pathsEqual(config.raycast.activeProject, projectDir)) {
         await syncRaycast(config, index);
       }
       const nextMode = currentEntry.mode === "link" ? "copy" : "link";
-      p.log.success(
-        `Switched "${sanitizeTerminalText(skillName)}" from ${currentEntry.mode} → ${nextMode}.`,
-      );
+      const didApply =
+        nextMode === "copy"
+          ? syncRes.copied.includes(skillName)
+          : syncRes.linked.includes(skillName);
+      if (!didApply) {
+        p.log.warn(
+          `Updated manifest for "${sanitizeTerminalText(skillName)}" (${currentEntry.mode} → ${nextMode}), but sync did not update it on disk (check \`skillctl doctor\`).`,
+        );
+      } else {
+        p.log.success(
+          `Switched "${sanitizeTerminalText(skillName)}" from ${currentEntry.mode} → ${nextMode}.`,
+        );
+      }
       continue;
     }
 
