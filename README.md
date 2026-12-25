@@ -463,7 +463,7 @@ Projects that list `@rogreyroom/skillctl` in `package.json` can also expose them
 Run `skillctl doctor --ci` and `skillctl audit --project --ci` on every pull request with the built-in composite action (`action.yml`):
 
 ```yaml
-- uses: rogreyroom/skillctl@main
+- uses: rogreyroom/skillctl@v1
   with:
     doctor: "true"
     audit: "true"
@@ -477,6 +477,15 @@ Run `skillctl doctor --ci` and `skillctl audit --project --ci` on every pull req
     policy: ".skillctl-audit.yaml"      # optional: additive organization audit policy
     report-html: "skillctl-report.html" # optional: generate self-contained offline HTML report artifact
 ```
+
+## Stability & SemVer (`1.x`)
+
+Starting with `v1.0.0`, `@rogreyroom/skillctl` follows strict [Semantic Versioning](https://semver.org/):
+
+- **Stable public surface (`1.x`):** CLI commands, flags, exit-code semantics, `--json` output fields, the 4 published JSON Schemas ([`manifest.schema.json`](./docs/schemas/manifest.schema.json), [`index.schema.json`](./docs/schemas/index.schema.json), [`evals.schema.json`](./docs/schemas/evals.schema.json), [`audit-policy.schema.json`](./docs/schemas/audit-policy.schema.json)), the read-only local MCP server tools/resources, and the composite GitHub Action (`rogreyroom/skillctl@v1`).
+- **Additive-only minor updates:** New fields, commands, or audit rules may be added in `1.x` minor releases without breaking existing configs, manifests, or scripts.
+- **CLI-only package:** `package.json` locks `"exports": {}`; internal TypeScript modules are not a public JS API.
+- **Security policy:** Security fixes ship on the latest `1.x` release. See [SECURITY.md](./SECURITY.md) for the threat model and private vulnerability reporting.
 
 ## Development
 

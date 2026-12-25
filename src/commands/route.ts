@@ -249,12 +249,14 @@ export function simulatePromptRouting(
   );
   excluded.sort((a, b) => a.name.localeCompare(b.name));
 
-  // Check collisions among matched skills
-  const matchedSkillInputs = matches.map((m) => ({
+  // Check collisions among top-ranked matched skills (bounded so 250+ skill libraries never explode O(N^2) JSON)
+  const MAX_COLLISION_CANDIDATES = 25;
+  const MAX_REPORTED_COLLISIONS = 50;
+  const matchedSkillInputs = matches.slice(0, MAX_COLLISION_CANDIDATES).map((m) => ({
     name: m.name,
     description: m.description,
   }));
-  const collisions = detectTriggerCollisions(matchedSkillInputs);
+  const collisions = detectTriggerCollisions(matchedSkillInputs).slice(0, MAX_REPORTED_COLLISIONS);
 
   const warnings: string[] = [];
   let ambiguous = false;

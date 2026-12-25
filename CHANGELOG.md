@@ -5,6 +5,15 @@ All notable changes to `skillctl` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.1] - 2026-12-25
+
+### Fixed & Improved
+- **Bounded Collision Checks in `skillctl route` (`src/commands/route.ts`)**: Bounded pairwise trigger-collision checks to the top 25 ranked matches (and capped reported collisions at 50), eliminating an O(N²) JSON payload explosion on 250+ skill libraries (cutting `route --all --json` on 260 skills from 12.8 MB to 114 KB and 111 ms).
+- **Release Pipeline Hardening (`.github/workflows/release.yml`)**:
+  - Widened the Homebrew tap npm tarball CDN retry window to 18 attempts × 10 s (3 minutes) to handle npm's asynchronous package processing cleanly.
+  - Added automatic floating major tag updates (`v1`) for GitHub Action consumers (`uses: rogreyroom/skillctl@v1`) and narrowed the release workflow tag trigger to `v*.*.*`.
+- **Documentation**: Added a dedicated **Stability & SemVer (`1.x`)** section to `README.md` and a `Security` footer link in `docs/index.html`.
+
 ## [1.0.0] - 2026-12-25
 
 ### Stability & General Availability

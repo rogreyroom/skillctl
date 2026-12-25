@@ -3,7 +3,7 @@ name: Release
 on:
   push:
     tags:
-      - "v*"
+      - "v*.*.*"
   workflow_dispatch:
     inputs:
       tag:
@@ -151,6 +151,17 @@ jobs:
             gh release create "$TAG" --title "$TAG" --generate-notes
           fi
 
+      - name: Update floating major tag (vX) for GitHub Action
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+          PKG_VERSION: ${{ steps.tag.outputs.version }}
+        run: |
+          MAJOR="${PKG_VERSION%%.*}"
+          if [ "$MAJOR" -ge 1 ]; then
+            git tag -f "v${MAJOR}" "${TAG}^{commit}"
+            git push -f origin "refs/tags/v${MAJOR}"
+          fi
+
   homebrew:
     needs: release
     runs-on: ubuntu-latest
@@ -197,15 +208,15 @@ jobs:
           PKG_VERSION: ${{ steps.ver.outputs.version }}
         run: |
           TARBALL_URL="https://registry.npmjs.org/@rogreyroom/skillctl/-/skillctl-${PKG_VERSION}.tgz"
-          for attempt in 1 2 3 4 5; do
+          for attempt in $(seq 1 18); do
             if curl -fsSL --proto '=https' --tlsv1.2 -o skillctl.tgz "$TARBALL_URL"; then
               break
             fi
-            if [ "$attempt" -eq 5 ]; then
-              echo "::error::Failed to download ${TARBALL_URL} after 5 attempts."
+            if [ "$attempt" -eq 18 ]; then
+              echo "::error::Failed to download ${TARBALL_URL} after 18 attempts."
               exit 1
             fi
-            sleep 5
+            sleep 10
           done
           SHA256="$(sha256sum skillctl.tgz | awk '{print $1}')"
           if [[ ! "$SHA256" =~ ^[0-9a-f]{64}$ ]]; then

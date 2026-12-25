@@ -10,6 +10,7 @@ import { runExportCommand } from "../src/commands/export.js";
 import { runHookInstallCommand } from "../src/commands/hook.js";
 import { runInstallCommand } from "../src/commands/install.js";
 import { runPackCommand } from "../src/commands/pack.js";
+import { simulatePromptRouting } from "../src/commands/route.js";
 import { detectInstallMethod, getUpgradeCommand } from "../src/commands/upgrade.js";
 import { normalizeGlobalTargetPath } from "../src/config.js";
 import { runDoctor } from "../src/doctor.js";
@@ -505,5 +506,15 @@ describe("v1.0.0 security & correctness hardening (Pass 1 regressions)", () => {
     );
     expect(brewDetect.manager).toBe("brew");
     expect(getUpgradeCommand("brew").display).toBe("brew upgrade skillctl");
+
+    // 7. route bounds pairwise collisions on large libraries (no O(N^2) JSON explosion)
+    const manySkills = Array.from({ length: 120 }, (_, i) => ({
+      name: `domain-skill-${i}`,
+      scopes: ["library"],
+      description: `Helper for domain workflow automation task number ${i}. Use when automating domain workflow tasks.`,
+    }));
+    const routed = simulatePromptRouting("domain workflow automation task", manySkills);
+    expect(routed.matches.length).toBe(120);
+    expect(routed.collisions.length).toBeLessThanOrEqual(50);
   });
 });
