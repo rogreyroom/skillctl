@@ -4487,7 +4487,7 @@ jobs:
         base: "skillctl split",
         args: ["[skill]", "--section <heading>", "--dry-run", "--json"],
         copy: 'skillctl split my-skill --section "API Reference"',
-        cat: "authoring",
+        cat: "library",
         desc: "Move heavy <code>##</code> sections from a skill's <code>SKILL.md</code> into <code>references/&lt;slug&gt;.md</code>, insert relative links, validate via <code>inspectSkillDir</code>, and save an automatic pre-split snapshot.",
         examples: [
           { cmd: 'skillctl split my-skill --section "API Reference"', note: "Move a heavy section into references/api-reference.md" },
@@ -4861,9 +4861,9 @@ jobs:
       },
       {
         base: "skillctl report",
-        args: ["--html", "--out", "--open", "--project", "--policy", "--json"],
+        args: ["--html", "--out <path>", "--open", "-p, --project", "--dir <path>", "--policy <path>", "--no-allowlist", "--no-private", "--json"],
         copy: "skillctl report --html --out skillctl-report.html",
-        cat: "diagnostics",
+        cat: "security",
         desc: "Generate a self-contained, zero-CDN, XSS-hardened offline HTML dashboard (token budget, security audit findings, external domains, trigger collisions, and eval summaries).",
         examples: [
           { cmd: "skillctl report --html --out report.html", note: "Generate offline HTML report for library" },
@@ -4906,12 +4906,14 @@ jobs:
       },
       {
         base: "skillctl web",
-        args: ["--port <port>", "-p, --project", "--dir <path>", "--policy <path>", "--no-allowlist", "--no-private"],
+        args: ["--port <port>", "-p, --project", "--dir <path>", "--policy <path>", "--no-allowlist", "--no-private", "--no-open"],
         copy: "skillctl web",
         cat: "library",
-        desc: "Launch a local read-only Web Inspector (127.0.0.1) to browse skills, budgets, audits, collisions, and evals",
+        desc: "Launch a local read-only Web Inspector strictly on <code>127.0.0.1</code> (token-gated, <code>Host</code>/<code>Origin</code> validated, strict CSP) to browse skills, budgets, audits, collisions, and evals.",
         examples: [
-          { cmd: "skillctl web", note: "Launch a local read-only Web Inspector (127.0.0.1) to browse skills, budgets, audits, collisions, and evals" }
+          { cmd: "skillctl web", note: "Open the read-only Web Inspector for your library on an ephemeral 127.0.0.1 port" },
+          { cmd: "skillctl web --project", note: "Inspect only skills active in the current project" },
+          { cmd: "skillctl web --port 4173 --no-open --no-private", note: "Bind to a fixed local port without auto-opening a browser or exposing private skills" }
         ]
       }
     ];

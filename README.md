@@ -15,7 +15,7 @@ Stop copying `SKILL.md` folders across editors. `skillctl` is an open-source CLI
 [![TypeScript](https://img.shields.io/badge/TypeScript-7.x-3178C6.svg)](https://www.typescriptlang.org/)
 [![Platforms](https://img.shields.io/badge/platforms-macOS%20%7C%20Linux%20%7C%20Windows%20%7C%20WSL-lightgrey.svg)](#requirements--environments)
 
-Works across **VS Code (Copilot)**, **Cursor**, **Raycast**, **Antigravity**, **T3 Code (Codex + Claude Code)**, **Windsurf**, **OpenCode**, and **Gemini CLI**.
+Works across **VS Code (Copilot)**, **Cursor**, **Raycast**, **Antigravity**, **T3 Code (Codex + Claude Code)**, **Windsurf**, **OpenCode**, **Gemini CLI**, **Cline**, **Roo Code**, and **Kiro**.
 
 [Interactive Docs & Config Builder](https://rogreyroom.github.io/skillctl/) · [npm Package](https://www.npmjs.com/package/@rogreyroom/skillctl) · [Changelog](./CHANGELOG.md)
 
@@ -29,16 +29,23 @@ Works across **VS Code (Copilot)**, **Cursor**, **Raycast**, **Antigravity**, **
 flowchart LR
   LIB["~/dotfiles/agent-skills<br/>(public skills/ + index.yaml)"]
   PRIV["~/dotfiles/private-skills<br/>(git-ignored paid / private skills)"]
+  EXTRA["extraLibraries &amp; profiles<br/>(read-only team overlays)"]
+  TEMP["~/.config/skillctl/temp/<br/>(ephemeral try / add --temp)"]
 
-  LIB -- "global symlinks" --> G1["~/.agents/skills<br/>(VS Code, Cursor, Codex, Raycast)"]
+  EXTRA -. "read-only fallback" .-> LIB
+
+  LIB -- "global symlinks" --> G1["~/.agents/skills<br/>(VS Code, Cursor, Codex, T3 Code, Raycast)"]
   LIB -- "optional global" --> G2["~/.gemini/config/skills<br/>(Antigravity)"]
-  LIB -- "optional global" --> G3["~/.claude/skills<br/>+ extraTargets (Windsurf, OpenCode, Gemini CLI)"]
+  LIB -- "optional global" --> G3["~/.claude/skills + extraTargets<br/>(Windsurf, OpenCode, Gemini CLI, Codex,<br/>Copilot, Cline, Roo Code, Kiro)"]
   LIB -- "raycast use / add" --> RC["~/.config/raycast/skills<br/>(Raycast-only bridge)"]
-  LIB -- "link (.skillctl.local.json)<br/>git-excluded" --> P1["project/.agents/skills/<br/>(personal symlinks)"]
-  LIB -- "copy (.skillctl.json)<br/>committed to git" --> P2["project/.agents/skills/<br/>(shared team copies)"]
+  LIB -- "link (.skillctl.local.json)<br/>git-excluded" --> P1["project/.agents/skills/<br/>(+ .claude/skills, extraTargets, workspaces)<br/>personal symlinks"]
+  LIB -- "copy (.skillctl.json)<br/>committed to git" --> P2["project/.agents/skills/<br/>(+ .claude/skills, extraTargets, workspaces)<br/>shared team copies"]
+  LIB -- "read-only stdio / 127.0.0.1" --> LOCAL["skillctl mcp &amp; skillctl web<br/>(local MCP server &amp; Web Inspector)"]
 
-  PRIV -- "symlink only (global / raycast)" --> G1
+  PRIV -- "symlink only (global)" --> G1
+  PRIV -- "symlink only (raycast)" --> RC
   PRIV -- "link or --private-ref<br/>(never copied to git)" --> P1
+  TEMP -. "temporary personal symlink" .-> P1
 ```
 
 ## Features
@@ -203,7 +210,7 @@ Run `skillctl --help` or `skillctl <command> --help` for all flags.
 
 | Command | Description |
 |---|---|
-| `skillctl setup` | Configure library path, auto-detect installed agents (Claude Code, Antigravity, Windsurf, OpenCode, Gemini CLI), configure `extraTargets`, and migrate existing skills |
+| `skillctl setup` | Configure library path, auto-detect installed agents (Claude Code, Antigravity, Windsurf, OpenCode, Gemini CLI, Codex, Copilot, Cline, Roo Code, Kiro), configure `extraTargets`, and migrate existing skills |
 | `skillctl status [--workspaces] [--json]` | Show library path, active profile, `extraLibraries` overlays, enabled targets, global/project skill counts, worktree state, Raycast bridge, and optional monorepo `--workspaces` budgets |
 | `skillctl init [--workspace <relPath>]` | Scan project (or a specific monorepo `--workspace <relPath>` without cross-polluting sibling apps), capture unknown local skills, suggest matches, and sync (auto-runs setup on first run) |
 | `skillctl add [skills...] [--workspace <relPath>]` | Add skill(s) to current project or monorepo workspace (`--link` personal / `--copy` shared / `--temp` temporary personal symlink / `--private-ref` optional private reference for licensed teammates) |
@@ -242,8 +249,10 @@ Run `skillctl --help` or `skillctl <command> --help` for all flags.
 | `skillctl outdated` | Check tracked upstream skills for newer commits via lightweight `git ls-remote` without full clones (`--group @name`, `--offline`, `--json`) |
 | `skillctl pin` / `unpin` | Pin or unpin library skill(s) in `index.yaml` (`--ref <tag\|sha>`, `--list`; interactive pickers in TTY when omitted) so `skillctl update` skips pinned skills |
 | `skillctl migrate` | Import existing skills from `~/.agents/skills`, `~/.claude/skills`, `~/.cursor/skills`, `~/.codegpt/skills` with security audit & symlink stripping (`--overwrite`, `--allow-unsafe`) |
-| `skillctl audit [skills...]` | Scan library, current project (`-p`), or library + unmanaged global agent folders (`-a, --all`) for prompt injection, hidden Unicode, supply-chain loaders, credential exfiltration, and dangerous shell patterns (`--format text\|json\|sarif\|github`, `--ignore`, `--unignore`, `--no-allowlist`, `--verbose`, `--strict\|--ci`, `--json`) |
-| `skillctl eval [skills...]` | Validate `evals.yaml` harnesses (`eval init [skill]`, `--project` for committed/active repo skills, `expect_contains`/`expect_matches` regex assertions), score trigger heuristics (`--strict\|--ci`), run live tasks via `--agent claude\|codex\|gemini\|opencode` with `--concurrency <n>`, and export `--format text\|json\|junit\|markdown` |
+| `skillctl audit [skills...]` | Scan library, current project (`-p`), or library + unmanaged global agent folders (`-a, --all`) for prompt injection, hidden Unicode, supply-chain loaders, credential exfiltration, and dangerous shell patterns (`--since <git-ref>`, `--domains`, `--policy <path>`, `--format text\|json\|sarif\|github`, `--ignore`, `--unignore`, `--no-allowlist`, `--verbose`, `--strict\|--ci`, `--json`) |
+| `skillctl eval [skills...]` | Validate `evals.yaml` harnesses (`eval init [skill]`, `--project` for committed/active repo skills, `expect_contains`/`expect_matches` regex & workspace assertions), score trigger heuristics (`--strict\|--ci`), run live tasks via `--agent claude\|codex\|gemini\|opencode` (`--compare baseline\|snapshot:<id>`, `--live-triggers`, `--judge-agent`, `--allow-commands`, `--concurrency <n>`), and export `--format text\|json\|junit\|markdown` |
+| `skillctl report` | Generate a self-contained, zero-CDN offline HTML dashboard (token budget, security audit findings, external domains, trigger collisions, and eval summaries; `--html`, `--out <path>`, `--open`, `-p, --project`, `--dir <path>`, `--policy <path>`, `--no-allowlist`, `--no-private`, `--json`) |
+| `skillctl web` | Launch a local read-only Web Inspector strictly on `127.0.0.1` with per-session token, `Host`/`Origin` validation, strict CSP, and safe Markdown rendering (`--port <port>`, `-p, --project`, `--dir <path>`, `--policy <path>`, `--no-allowlist`, `--no-private`, `--no-open`) |
 | `skillctl doctor [skills...] [--all] [--workspaces] [--fix] [--ignore [codes]] [--unignore [codes]] [--no-allowlist] [--offline] [--format text\|json\|github] [--strict\|--ci] [--json]` | Audit current project, all tracked projects (`--all`), or monorepo root + nested workspaces (`--workspaces`, detecting root↔workspace duplicates & combined budgets) for broken symlinks, duplicates, copy drift, quality lints (`doctorIgnore`), `evals.yaml` errors, `AGENTS.md`↔`CLAUDE.md` drift, combined context budgets, and trigger collisions |
 | `skillctl mcp [config]` | Run local read-only JSON-RPC 2.0 stdio MCP server (`list_skills`, `search_skills`, `read_skill`, `get_project_status`, `suggest_skills`, `route_prompt`, `audit_skill`, plus `skill://<name>/SKILL.md` resources; `--dir <path>`, `--offline`, `--no-private`) or print client config via `skillctl mcp config [--client claude\|cursor\|codex\|windsurf\|gemini] [--dir <path>] [--offline] [--no-private]` |
 | `skillctl profile list\|create\|use\|rm` | Manage named profiles for switching between personal/work library sets, read-only `extraLibraries` overlays, and agent targets (`--library`, `--extra-library`, `--use`, `--sync`, `--json`) |
@@ -255,7 +264,7 @@ Run `skillctl --help` or `skillctl <command> --help` for all flags.
 
 ## Security & Auditing
 
-Agent Skills are executable instructions — an AI coding agent reads `SKILL.md` and can execute commands from its code blocks. `skillctl` runs a **100% local, zero-telemetry, ReDoS-safe static security scanner** (40 rules across `CRITICAL`, `WARN`, and `INFO`, scanning `node_modules/` and scripts up to 5 MB) automatically on `install`, `update`, `try`, `try --keep`, `promote`, `extract`, and `migrate`, as well as on-demand (`skillctl audit --all` to also scan unmanaged global agent folders) or in CI via `skillctl audit`.
+Agent Skills are executable instructions — an AI coding agent reads `SKILL.md` and can execute commands from its code blocks. `skillctl` runs a **100% local, zero-telemetry, ReDoS-safe static security scanner** (40 rules across `CRITICAL`, `WARN`, and `INFO`, scanning `node_modules/` and scripts up to 5 MB) automatically on `install`, `update`, `try`, `try --keep`, `pack`, `export`, `promote`, `extract`, and `migrate`, as well as on-demand (`skillctl audit --all` to also scan unmanaged global agent folders) or in CI via `skillctl audit`.
 
 - **Team policy, diff-scoped PR audits & domain inventory:**
   - `skillctl audit --since <git-ref>` scans only skills added or modified since `<git-ref>` (handling renames and untracked files cleanly).
@@ -311,6 +320,7 @@ skillctl route "debug failing vitest"  # simulate prompt routing against active 
 skillctl watch my-skill --sync         # live authoring loop: debounced lints, token deltas, security audit & eval triggers on save
 skillctl split my-skill                # extract heavy ## sections into references/ with automatic rollback snapshot
 skillctl report --html --project --out skillctl-report.html  # self-contained offline HTML dashboard (budget, audit, domains, collisions, evals)
+skillctl web --project                 # local read-only Web Inspector on 127.0.0.1 (token-gated, strict CSP)
 skillctl eval my-skill --agent claude --compare baseline --live-triggers  # A/B comparison, workspace assertions, live triggers & --judge-agent
 ```
 
@@ -433,6 +443,14 @@ For inline validation and autocomplete in VS Code / Cursor:
   ```yaml
   # yaml-language-server: $schema=https://rogreyroom.github.io/skillctl/schemas/index.schema.json
   ```
+* At the top of `evals.yaml`:
+  ```yaml
+  # yaml-language-server: $schema=https://rogreyroom.github.io/skillctl/schemas/evals.schema.json
+  ```
+* At the top of `.skillctl-audit.yaml`:
+  ```yaml
+  # yaml-language-server: $schema=https://rogreyroom.github.io/skillctl/schemas/audit-policy.schema.json
+  ```
 
 ### Bundled Companion Skills (`skillctl` & `extract-skill`)
 
@@ -493,6 +511,9 @@ Starting with `v1.0.0`, `@rogreyroom/skillctl` follows strict [Semantic Versioni
 pnpm build       # compile TypeScript to dist/
 pnpm test        # run Vitest test suite
 pnpm typecheck   # type-check without emitting
+pnpm lint        # run Oxlint static checks
+pnpm check-docs  # verify docs/index.html is in sync with CLI & audit rules
+pnpm smoke-test  # run packaged CLI smoke test
 ```
 
 ## License
