@@ -1,0 +1,50 @@
+name: Bug Report
+description: Report a bug or unexpected behavior in skillctl
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: A clear and concise description of the bug and what you expected to happen.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      description: Exact `skillctl` command(s) and setup needed to reproduce the issue.
+      placeholder: |
+        1. Run `skillctl ...`
+        2. Observe ...
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: CLI output / logs
+      description: Paste any relevant terminal output or `--json` output (please redact private paths or tokens).
+      render: shell
+  - type: input
+    id: version
+    attributes:
+      label: skillctl version
+      placeholder: "e.g. 0.23.0 (`skillctl --version`)"
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating System
+      options:
+        - macOS
+        - Linux
+        - Windows (Native)
+        - Windows (WSL)
+    validations:
+      required: true
+  - type: input
+    id: node
+    attributes:
+      label: Node.js version
+      placeholder: "e.g. v22.14.0 (`node -v`)"

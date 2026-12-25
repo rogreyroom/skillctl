@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Documentation & Interactive Reference
+    url: https://rogreyroom.github.io/skillctl/
+    about: Browse all skillctl commands, playbooks, and the 40-rule security audit catalog.
+  - name: Security Vulnerability (Private)
+    url: https://github.com/rogreyroom/skillctl/security/advisories/new
+    about: Report a security issue privately instead of opening a public issue.
