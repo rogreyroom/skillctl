@@ -6,6 +6,7 @@ import { AUDIT_RULE_CODES, AUDIT_RULE_SEVERITIES, auditSkillDir } from "../src/a
 import { createProgram } from "../src/cli.js";
 import { generateCompletionScript, TOP_LEVEL_COMMANDS } from "../src/commands/completion.js";
 import { DOCTOR_IGNORE_CODES, inspectSkillDir } from "../src/library.js";
+import { MCP_TOOLS } from "../src/mcp/server.js";
 
 const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -349,6 +350,57 @@ describe("Contract consistency across CLI, audit rules, schemas, completions, an
       "source",
       "temp",
     ]);
+
+    const evalsSchema = JSON.parse(readRepoFile("docs/schemas/evals.schema.json")) as {
+      $schema?: string;
+      type?: string;
+      properties?: Record<string, unknown>;
+    };
+    expect(evalsSchema.$schema).toBeTypeOf("string");
+    expect(evalsSchema.type).toBe("object");
+    expect(Object.keys(evalsSchema.properties ?? {}).sort()).toEqual([
+      "cases",
+      "should_not_trigger",
+      "should_trigger",
+      "version",
+    ]);
+
+    const auditPolicySchema = JSON.parse(readRepoFile("docs/schemas/audit-policy.schema.json")) as {
+      $schema?: string;
+      type?: string;
+      properties?: Record<string, unknown>;
+    };
+    expect(auditPolicySchema.$schema).toBeTypeOf("string");
+    expect(auditPolicySchema.type).toBe("object");
+    expect(Object.keys(auditPolicySchema.properties ?? {}).sort()).toEqual([
+      "blockedDomains",
+      "customRules",
+      "disallowedTools",
+      "version",
+    ]);
+
+    // Verify MCP tool definitions are unique, well-formed, and documented in README.md & SKILL.md
+    const mcpToolNames = MCP_TOOLS.map((t) => t.name);
+    expect(new Set(mcpToolNames).size).toBe(mcpToolNames.length);
+    expect([...mcpToolNames].sort()).toEqual([
+      "audit_skill",
+      "get_project_status",
+      "list_skills",
+      "read_skill",
+      "route_prompt",
+      "search_skills",
+      "suggest_skills",
+    ]);
+    const readme = readRepoFile("README.md");
+    const bundledSkill = readRepoFile("skills/skillctl/SKILL.md");
+    for (const tool of MCP_TOOLS) {
+      expect(tool.inputSchema.type).toBe("object");
+      expect(tool.inputSchema.additionalProperties).toBe(false);
+      expect(readme, `README.md missing MCP tool "${tool.name}"`).toContain(tool.name);
+      expect(bundledSkill, `skills/skillctl/SKILL.md missing MCP tool "${tool.name}"`).toContain(
+        tool.name,
+      );
+    }
 
     // Dynamically inspect & audit every bundled skill under skills/
     const skillsRoot = path.join(ROOT_DIR, "skills");

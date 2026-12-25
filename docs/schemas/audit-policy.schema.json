@@ -1,0 +1,77 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rogreyroom.github.io/skillctl/schemas/audit-policy.schema.json",
+  "title": "skillctl Organization Audit Policy",
+  "description": "Schema for .skillctl-audit.yaml / .skillctl-audit.yml additive team security policies. Cannot disable or weaken built-in CRITICAL rules.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "version": {
+      "const": 1,
+      "description": "Policy schema version (currently 1)."
+    },
+    "blockedDomains": {
+      "type": "array",
+      "maxItems": 500,
+      "description": "Additional hostnames, wildcard subdomains (*.evil.example), or IPv6 literals flagged by `policy:blocked-domain`.",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "disallowedTools": {
+      "type": "array",
+      "maxItems": 100,
+      "description": "Tool grants disallowed in SKILL.md `allowed-tools` frontmatter (e.g. `Bash`, `Bash(rm:*)`, `WebFetch`), flagged by `policy:disallowed-tool`.",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 120
+      }
+    },
+    "customRules": {
+      "type": "array",
+      "maxItems": 50,
+      "description": "Additive organization-specific regex rules emitted as `policy:<id>`.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "pattern"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+            "not": {
+              "enum": ["blocked-domain", "disallowed-tool"]
+            },
+            "description": "Unique rule identifier (kebab/snake case; `blocked-domain` and `disallowed-tool` are reserved)."
+          },
+          "severity": {
+            "type": "string",
+            "enum": ["critical", "warn", "info"],
+            "default": "warn",
+            "description": "Finding severity level."
+          },
+          "pattern": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256,
+            "description": "ReDoS-safe regular expression pattern matched against scanned files."
+          },
+          "message": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300,
+            "description": "Human-readable finding message."
+          },
+          "files": {
+            "type": "string",
+            "enum": ["all", "scripts", "markdown"],
+            "default": "all",
+            "description": "File scope to scan: all text files, scripts only, or markdown files only."
+          }
+        }
+      }
+    }
+  }
+}

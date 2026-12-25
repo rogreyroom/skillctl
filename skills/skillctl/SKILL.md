@@ -134,7 +134,7 @@ skillctl hook install|uninstall|status
 skillctl raycast use|clear|add|rm|status [--json]|hook <zsh|bash|fish>
 skillctl ui                          # scalable interactive TUI dashboard (default bare `skillctl` in TTY)
 skillctl watch [skill] [--sync --dir <project>] [--no-eval]  # live authoring loop (lints, token deltas, audit, evals)
-skillctl mcp [--dir <path>] [--offline] [--no-private]                      # local read-only stdio MCP server
+skillctl mcp [--dir <path>] [--offline] [--no-private]                      # local read-only stdio MCP server (tools: list_skills, search_skills, read_skill, get_project_status, suggest_skills, route_prompt, audit_skill)
 skillctl mcp config [--client claude|cursor|codex|windsurf|gemini] [--no-private]  # print MCP client config (read-only)
 skillctl profile list|create|use|rm [--json]                 # switch personal/work libraries, extraLibraries & targets
 skillctl upgrade [--check] [--bundled|--no-bundled] [--global] [--offline] [--manager <npm|pnpm|bun>]  # upgrades CLI & auto-refreshes installed bundled skills

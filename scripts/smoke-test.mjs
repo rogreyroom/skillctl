@@ -308,13 +308,57 @@ try {
     );
   }
 
-  // 6f4. v0.21.0 MCP config & named profiles
+  // 6f4. v0.21.0 MCP config, live stdio handshake & named profiles
   const mcpConfigJson = JSON.parse(runCli(["mcp", "config", "--client", "claude", "--offline"]));
   if (
     mcpConfigJson.mcpServers?.skillctl?.command !== "skillctl" ||
     !mcpConfigJson.mcpServers?.skillctl?.args?.includes("--offline")
   ) {
     throw new Error(`Unexpected mcp config output: ${JSON.stringify(mcpConfigJson)}`);
+  }
+  const mcpPayload =
+    [
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "initialize",
+        params: {
+          protocolVersion: "2025-03-26",
+          capabilities: {},
+          clientInfo: { name: "smoke", version: "1.0.0" },
+        },
+      }),
+      JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} }),
+    ].join("\n") + "\n";
+  const mcpStdout =
+    process.platform === "win32"
+      ? execFileSync(process.execPath, [installedEntry, "mcp", "--offline"], {
+          cwd: fakeHome,
+          env: runEnv,
+          input: mcpPayload,
+          encoding: "utf8",
+          stdio: ["pipe", "pipe", "pipe"],
+        })
+      : execFileSync(binPath, ["mcp", "--offline"], {
+          cwd: fakeHome,
+          env: runEnv,
+          input: mcpPayload,
+          encoding: "utf8",
+          stdio: ["pipe", "pipe", "pipe"],
+        });
+  const mcpResponses = mcpStdout
+    .trim()
+    .split(/\r?\n/)
+    .filter(Boolean)
+    .map((line) => JSON.parse(line));
+  const initResp = mcpResponses.find((r) => r.id === 1);
+  const toolsResp = mcpResponses.find((r) => r.id === 2);
+  if (
+    initResp?.result?.serverInfo?.name !== "skillctl" ||
+    !Array.isArray(toolsResp?.result?.tools) ||
+    toolsResp.result.tools.length < 7
+  ) {
+    throw new Error(`Unexpected live MCP handshake output: ${mcpStdout}`);
   }
   const profileListJson = JSON.parse(runCli(["profile", "list", "--json"]));
   if (typeof profileListJson.count !== "number" || !Array.isArray(profileListJson.profiles)) {
@@ -336,11 +380,48 @@ try {
   runCli(["doctor", "--format", "github"]);
   runCli(["audit", "--format", "github"]);
 
-  // 6f5. v0.22.0 audit --domains & static offline HTML report
+  // 6f5. v0.22.0 audit --domains, audit --since, eval --compare & static offline HTML report
   const auditDomainsJson = JSON.parse(runCli(["audit", "--domains", "--json"]));
   if (!Array.isArray(auditDomainsJson.domains)) {
     throw new Error(
       `Expected domains array from audit --domains --json: ${JSON.stringify(auditDomainsJson)}`,
+    );
+  }
+  const gitProjectDir = path.join(tmpRoot, "git-since-proj");
+  fs.mkdirSync(path.join(gitProjectDir, ".agents", "skills", "since-skill"), { recursive: true });
+  fs.writeFileSync(
+    path.join(gitProjectDir, ".agents", "skills", "since-skill", "SKILL.md"),
+    "---\nname: since-skill\ndescription: Initial committed skill for audit --since smoke test.\n---\n\n# Since Skill\n",
+    "utf8",
+  );
+  const gitOpts = { cwd: gitProjectDir, env: runEnv, stdio: "pipe", encoding: "utf8" };
+  execFileSync("git", ["init", "-q"], gitOpts);
+  execFileSync("git", ["config", "user.email", "smoke@example.com"], gitOpts);
+  execFileSync("git", ["config", "user.name", "Smoke Test"], gitOpts);
+  execFileSync("git", ["add", "."], gitOpts);
+  execFileSync("git", ["commit", "-q", "-m", "initial"], gitOpts);
+  fs.appendFileSync(
+    path.join(gitProjectDir, ".agents", "skills", "since-skill", "SKILL.md"),
+    "\nUpdated line for diff-scoped audit.\n",
+    "utf8",
+  );
+  const auditSinceJson = JSON.parse(
+    runCli(["audit", "--project", "--since", "HEAD", "--json"], { cwd: gitProjectDir }),
+  );
+  if (
+    auditSinceJson.passed !== true ||
+    auditSinceJson.since !== "HEAD" ||
+    typeof auditSinceJson.sinceCommit !== "string" ||
+    auditSinceJson.skillsScanned !== 1
+  ) {
+    throw new Error(
+      `Unexpected audit --since HEAD --json output: ${JSON.stringify(auditSinceJson)}`,
+    );
+  }
+  const evalCompareRes = runCliAllowFail(["eval", "smoke-beta", "--compare", "baseline"]);
+  if (evalCompareRes.code !== 1 || !evalCompareRes.stderr.includes("--agent")) {
+    throw new Error(
+      `Expected eval --compare without --agent to exit 1 with guidance (code=${evalCompareRes.code}, stderr=${evalCompareRes.stderr})`,
     );
   }
   const reportHtmlPath = path.join(tmpRoot, "smoke-report.html");

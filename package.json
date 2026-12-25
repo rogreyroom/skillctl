@@ -44,6 +44,7 @@
     "dotfiles"
   ],
   "type": "module",
+  "exports": {},
   "files": [
     "dist/**/*.js",
     "skills/**/*",

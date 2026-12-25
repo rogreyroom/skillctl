@@ -1,0 +1,232 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rogreyroom.github.io/skillctl/schemas/evals.schema.json",
+  "title": "skillctl Skill Evals",
+  "description": "Schema for evals.yaml / evals.yml defining trigger heuristics and task evaluation cases inside a skill directory.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "version": {
+      "type": "integer",
+      "minimum": 1,
+      "default": 1,
+      "description": "Schema version (positive integer, currently 1)."
+    },
+    "should_trigger": {
+      "type": "array",
+      "description": "Sample user prompts that should activate this skill.",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "should_not_trigger": {
+      "type": "array",
+      "description": "Sample user prompts that must NOT activate this skill.",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "cases": {
+      "type": "array",
+      "description": "Task-level evaluation cases executed when running `skillctl eval --agent <agent>`.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "prompt"],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Unique name for the evaluation case."
+          },
+          "prompt": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Task prompt sent to the agent inside the isolated workspace."
+          },
+          "expect_contains": {
+            "type": "array",
+            "description": "Substrings that must appear in the agent's final output.",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "expect_not_contains": {
+            "type": "array",
+            "description": "Substrings that must NOT appear in the agent's final output.",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "expect_matches": {
+            "type": "array",
+            "description": "ReDoS-safe regular expression patterns (max 256 chars) that must match the agent's output.",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          "expect_not_matches": {
+            "type": "array",
+            "description": "ReDoS-safe regular expression patterns (max 256 chars) that must NOT match the agent's output.",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          "expect_files": {
+            "type": "array",
+            "description": "Workspace files that must exist after the agent finishes, with optional content assertions.",
+            "items": {
+              "oneOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "Safe relative path inside the isolated workspace."
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["path"],
+                  "properties": {
+                    "path": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "Safe relative path inside the isolated workspace."
+                    },
+                    "contains": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "not_contains": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "matches": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 256
+                      }
+                    },
+                    "not_matches": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 256
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "expect_not_files": {
+            "type": "array",
+            "description": "Safe relative workspace paths that must NOT exist after the agent finishes.",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "expect_command": {
+            "description": "Opt-in verification command executed inside the isolated workspace (requires --allow-commands).",
+            "oneOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "description": "Command string expected to exit with status 0."
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["run"],
+                "properties": {
+                  "run": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Shell command executed inside the isolated workspace."
+                  },
+                  "exit_code": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 255,
+                    "default": 0,
+                    "description": "Expected exit status code."
+                  },
+                  "timeout": {
+                    "type": "number",
+                    "exclusiveMinimum": 0,
+                    "maximum": 600,
+                    "description": "Optional timeout in seconds (up to 600)."
+                  },
+                  "expect_contains": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "expect_not_contains": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "expect_matches": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 256
+                    }
+                  },
+                  "expect_not_matches": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 256
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          "expect_rubric": {
+            "description": "Optional LLM-as-a-Judge rubric criteria evaluated when --judge-agent is supplied.",
+            "oneOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}
