@@ -98,9 +98,10 @@ skillctl split [skill] [--section "<heading>"] [--dry-run] [--json]  # move heav
 skillctl stats --json
 skillctl unused --json
 
-# Discover community skills & try temporarily without modifying dotfiles
-skillctl find <query> --limit 10 [--owner <org>] [--trusted-only] [--include-untrusted] [--try|--install] [--offline] [--json]
-skillctl try <owner/repo|https://skills.sh/owner/repo/skill|path> [--skill <name>] [--strict]
+# Discover community & custom-registry skills & try temporarily without modifying dotfiles
+skillctl find <query> --limit 10 [--owner <org>] [--registry <name>] [--trusted-only] [--include-untrusted] [--try|--install] [--offline] [--json]
+skillctl registry list|add <name> <https://...> [--trusted]|rm <name> [--json]
+skillctl try <owner/repo|https://skills.sh/owner/repo/skill|archive.skill|path> [--skill <name>] [--strict]
 skillctl try --list [--json]
 skillctl try --keep <name> [--project|--global|--library] [--overwrite] [--allow-unsafe --save-ignore]
 skillctl try --clean
@@ -122,6 +123,11 @@ skillctl eval <skill> --agent <claude|codex|gemini|opencode> [--compare baseline
 
 # Static offline HTML report (token budget, security audit, domains, collisions & evals)
 skillctl report [--html] [--out <path>] [--open] [--project] [--dir <path>] [--policy <path>] [--json]
+
+# Portable skill archives & one-way rule exporters
+skillctl pack [skill] [--out <path>] [--format skill|zip|tar.gz] [--include-private] [--allow-unsafe] [--json]
+skillctl install <archive.skill|.zip|.tar.gz|gitlab-url|bitbucket-url|owner/repo> [--yes]
+skillctl export [skills...] --format <cursor-mdc|copilot-instructions> [--project] [--dir <path>] [--out <dir>] [--include-private] [--allow-unsafe] [--overwrite] [--dry-run] [--json]
 
 # Automation hooks, Raycast bridge (macOS), TUI dashboard, MCP server, named profiles, and self-upgrade
 skillctl hook install|uninstall|status

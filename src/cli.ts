@@ -255,6 +255,7 @@ export function createProgram(): Command {
     .option("-r, --remote", "Search the public skills.sh registry instead of your local library")
     .option("--limit <n>", "Maximum remote results (1-50)", parseStrictPositiveInt)
     .option("--owner <owner>", "Filter remote results by GitHub owner")
+    .option("--registry <name>", "Query a specific configured registry (or 'skills.sh')")
     .option("--install", "With --remote, interactively pick a result to install into your library")
     .option(
       "--try",
@@ -276,9 +277,10 @@ export function createProgram(): Command {
 
   program
     .command("find <query>")
-    .description("Search the public skills.sh registry for community Agent Skills")
+    .description("Search skills.sh and configured custom registries for Agent Skills")
     .option("--limit <n>", "Maximum results to show (1-50)", parseStrictPositiveInt)
     .option("--owner <owner>", "Filter results by GitHub owner")
+    .option("--registry <name>", "Query a specific configured registry (or 'skills.sh')")
     .option("--install", "Interactively pick a result to install into your library")
     .option("--try", "Interactively pick a result to try temporarily in this project")
     .option(
@@ -1046,6 +1048,61 @@ export function createProgram(): Command {
     .description("Delete a saved profile (must not be currently active)")
     .option("--json", "Output machine-readable JSON")
     .action(lazy(() => import("./commands/profile.js").then((m) => m.runProfileRmCommand)));
+
+  program
+    .command("pack [skill]")
+    .description(
+      "Pack a validated, audited skill into a deterministic .skill, .zip, or .tar.gz archive",
+    )
+    .option("--out <path>", "Output archive file path (default: ./<skill>.<format>)")
+    .option("--format <skill|zip|tar.gz>", "Archive format: skill (default), zip, or tar.gz")
+    .option("--include-private", "Explicitly allow packing a private skill")
+    .option("--allow-unsafe", "Allow packing even if security audit reports critical findings")
+    .option("--json", "Output machine-readable JSON")
+    .action(lazy(() => import("./commands/pack.js").then((m) => m.runPackCommand)));
+
+  const registryCmd = program
+    .command("registry")
+    .description("Manage named custom/team skill registries for `skillctl find`");
+
+  registryCmd
+    .command("list")
+    .alias("ls")
+    .description("List built-in and configured custom skill registries")
+    .option("--json", "Output machine-readable JSON")
+    .action(lazy(() => import("./commands/registry.js").then((m) => m.runRegistryListCommand)));
+
+  registryCmd
+    .command("add <name> <url>")
+    .description("Add or update a named HTTPS skill registry")
+    .option("--trusted", "Mark skills from this registry as trusted")
+    .option("--json", "Output machine-readable JSON")
+    .action(lazy(() => import("./commands/registry.js").then((m) => m.runRegistryAddCommand)));
+
+  registryCmd
+    .command("rm <name>")
+    .description("Remove a configured custom registry")
+    .option("--json", "Output machine-readable JSON")
+    .action(lazy(() => import("./commands/registry.js").then((m) => m.runRegistryRmCommand)));
+
+  program
+    .command("export [skills...]")
+    .description(
+      "One-way export of skills to Cursor (.cursor/rules/*.mdc) or GitHub Copilot (.github/instructions/*.instructions.md)",
+    )
+    .option(
+      "--format <cursor-mdc|copilot-instructions>",
+      "Target rule format: cursor-mdc or copilot-instructions",
+    )
+    .option("--out <dir>", "Override destination directory")
+    .option("--project", "Export active skills from the current project manifest")
+    .option("--dir <path>", "Target project directory")
+    .option("--include-private", "Explicitly allow exporting private skills")
+    .option("--allow-unsafe", "Allow exporting even if security audit reports critical findings")
+    .option("--overwrite", "Overwrite existing non-skillctl files in the destination directory")
+    .option("--dry-run", "Preview exported files without writing")
+    .option("--json", "Output machine-readable JSON")
+    .action(lazy(() => import("./commands/export.js").then((m) => m.runExportCommand)));
 
   program
     .command("completion <shell>")

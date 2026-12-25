@@ -7,6 +7,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import * as p from "@clack/prompts";
 import pc from "picocolors";
+import { extractSkillArchive, isArchiveFileName, resolveLocalArchiveSource } from "../archive.js";
 import {
   applyAuditIgnore,
   auditSkillDir,
@@ -243,11 +244,23 @@ export async function previewUpstreamSkillDiff(opts: {
 
   let tempDir: string | null = null;
   try {
-    const localResolved = await resolveLocalSkillSource(opts.source);
+    const archiveResolved = await resolveLocalArchiveSource(opts.source);
+    const localResolved = archiveResolved ? null : await resolveLocalSkillSource(opts.source);
     let searchRoot = localResolved ?? path.resolve(opts.source);
     let npmPkgSpec: string | null = null;
 
-    if (!localResolved) {
+    if (archiveResolved) {
+      tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "skillctl-diff-preview-archive-"));
+      await extractSkillArchive(archiveResolved, tempDir);
+      searchRoot = tempDir;
+    } else if (
+      !localResolved &&
+      isArchiveFileName(opts.source) &&
+      !/^https?:\/\//i.test(opts.source) &&
+      !/^git@/i.test(opts.source)
+    ) {
+      return emptyFail("Local archive source file no longer exists on disk.");
+    } else if (!localResolved) {
       if (opts.offline) {
         return emptyFail("Diff preview skipped in --offline mode.");
       }
@@ -850,9 +863,40 @@ export async function runUpdateCommand(
     let tempDir: string | null = null;
     let npmPkgSpec: string | null = null;
     try {
-      const localResolved = await resolveLocalSkillSource(source);
-      const isLocal = localResolved !== null;
-      if (localResolved) {
+      const archiveResolved = await resolveLocalArchiveSource(source);
+      const localResolved = archiveResolved ? null : await resolveLocalSkillSource(source);
+      const isLocal = localResolved !== null || archiveResolved !== null;
+      if (archiveResolved) {
+        tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "skillctl-update-archive-"));
+        await extractSkillArchive(archiveResolved, tempDir);
+        searchRoot = tempDir;
+        repoRootForGit = tempDir;
+      } else if (
+        !localResolved &&
+        isArchiveFileName(source) &&
+        !/^https?:\/\//i.test(source) &&
+        !/^git@/i.test(source)
+      ) {
+        for (const name of wanted) {
+          details.push({
+            name,
+            source: safeSource,
+            status: "skipped",
+            previousCommit: index.skills[name]?.commit,
+            added: [],
+            modified: [],
+            removed: [],
+          });
+        }
+        if (!options.json) {
+          console.log(
+            pc.yellow(
+              `Skipped ${wanted.map(sanitizeTerminalText).join(", ")} — local archive "${sanitizeTerminalText(safeSource)}" no longer exists.`,
+            ),
+          );
+        }
+        continue;
+      } else if (localResolved) {
         searchRoot = localResolved;
         repoRootForGit = localResolved;
       }

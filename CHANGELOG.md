@@ -5,6 +5,20 @@ All notable changes to `skillctl` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.23.0] - 2026-12-25
+
+### Added
+- **Portable Skill Archives (`skillctl pack` & Safe Archive `install` / `try`)**:
+  - Added `skillctl pack [skill] [--out <path>] [--format skill|zip|tar.gz] [--include-private] [--allow-unsafe] [--json]` powered by a zero-dependency pure-TypeScript ZIP/TAR.GZ engine (`src/archive.ts`): validates via `inspectSkillDir` and `auditSkillDir`, strips symlinks and OS/VCS junk (`.DS_Store`, `Thumbs.db`, `__MACOSX`, `.git`), blocks private skills unless `--include-private`, and writes deterministic archives (fixed timestamps, sorted entries, SHA-256 checksum) ready for Claude.ai / Claude Desktop upload or air-gapped sharing.
+  - Added safe local archive installation (`skillctl install <file.skill|.zip|.tar.gz|.tgz>`) and tryout (`skillctl try <archive>`), enforcing zip-slip path containment, `realpath` parent checks, symlink/hardlink/special-file rejection, case-colliding duplicate path rejection, local/central ZIP header consistency & CRC-32 verification, decompression-bomb caps (`maxOutputLength` + entry/byte limits), and full `auditSkillDir` security gating.
+- **Multi-Forge URLs & Named Custom Registries (`skillctl registry` & `find --registry`)**:
+  - Extended `src/install/sources.ts` to parse **GitLab** browser URLs (`/-/tree/<branch>/<subpath>`, including nested groups and self-hosted GitLab instances) and **Bitbucket** browser URLs (`/src/<branch>/<subpath>`), plus Bitbucket compare URLs in `buildUpstreamCompareUrl` (`outdated` / `update -i`).
+  - Added `skillctl registry list|add|rm` (`--trusted`, `--json`) and `--registry <name>` on `skillctl find` / `skillctl search --remote` to query custom/team skill catalogs alongside `skills.sh`, enforcing HTTPS-only URLs (except `localhost`), no embedded credentials, `redirect: "error"`, 2 MB response size caps, and strict JSON response schema validation.
+- **Expanded Agent Presets, One-Way Rule Exporters & Homebrew Distribution**:
+  - Expanded auto-detected agent presets in `skillctl setup` (`src/commands/setup.ts`) to include **Codex** (`~/.codex/skills` & `.codex/skills`), **GitHub Copilot** (`~/.copilot/skills` & `.github/skills`), **Cline** (`~/.cline/skills` & `.cline/skills`), **Roo Code** (`~/.roo/skills` & `.roo/skills`), and **Kiro** (`~/.kiro/skills` & `.kiro/skills`).
+  - Added `skillctl export [skills...] --format cursor-mdc|copilot-instructions [--out <dir>] [--project] [--dir <path>] [--include-private] [--allow-unsafe] [--overwrite] [--dry-run] [--json]` for safe one-way export to `.cursor/rules/*.mdc` or `.github/instructions/*.instructions.md` with YAML-safe frontmatter, audit gating, private-skill blocking, symlink rejection, and non-skillctl file overwrite protection.
+  - Added an automated **Homebrew tap** formula update job (`brew install rogreyroom/tap/skillctl`) to `.github/workflows/release.yml` (activated automatically when `HOMEBREW_TAP_TOKEN` is configured).
+
 ## [0.22.0] - 2026-12-23
 
 ### Added

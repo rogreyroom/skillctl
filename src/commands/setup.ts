@@ -37,10 +37,15 @@ export interface DetectedAgents {
   windsurf: boolean;
   opencode: boolean;
   geminiCli: boolean;
+  codex: boolean;
+  copilot: boolean;
+  cline: boolean;
+  rooCode: boolean;
+  kiro: boolean;
 }
 
 export interface ExtraAgentPreset {
-  id: "windsurf" | "opencode" | "geminiCli";
+  id: "windsurf" | "opencode" | "geminiCli" | "codex" | "copilot" | "cline" | "rooCode" | "kiro";
   label: string;
   globalDir: string;
   projectDir: string;
@@ -65,20 +70,67 @@ export const EXTRA_AGENT_PRESETS: ExtraAgentPreset[] = [
     globalDir: "~/.gemini/skills",
     projectDir: ".gemini/skills",
   },
+  {
+    id: "codex",
+    label: "Codex (~/.codex/skills & .codex/skills)",
+    globalDir: "~/.codex/skills",
+    projectDir: ".codex/skills",
+  },
+  {
+    id: "copilot",
+    label: "GitHub Copilot (~/.copilot/skills & .github/skills)",
+    globalDir: "~/.copilot/skills",
+    projectDir: ".github/skills",
+  },
+  {
+    id: "cline",
+    label: "Cline (~/.cline/skills & .cline/skills)",
+    globalDir: "~/.cline/skills",
+    projectDir: ".cline/skills",
+  },
+  {
+    id: "rooCode",
+    label: "Roo Code (~/.roo/skills & .roo/skills)",
+    globalDir: "~/.roo/skills",
+    projectDir: ".roo/skills",
+  },
+  {
+    id: "kiro",
+    label: "Kiro (~/.kiro/skills & .kiro/skills)",
+    globalDir: "~/.kiro/skills",
+    projectDir: ".kiro/skills",
+  },
 ];
 
 export async function detectInstalledAgents(): Promise<DetectedAgents> {
   const home = getHomeDir();
-  const [claude, antigravity, windsurf, opencode, geminiSkills, geminiSettings] = await Promise.all(
-    [
-      pathExists(path.join(home, ".claude")),
-      pathExists(path.join(home, ".gemini", "config")),
-      pathExists(path.join(home, ".codeium", "windsurf")),
-      pathExists(path.join(home, ".config", "opencode")),
-      pathExists(path.join(home, ".gemini", "skills")),
-      pathExists(path.join(home, ".gemini", "settings.json")),
-    ],
-  );
+  const [
+    claude,
+    antigravity,
+    windsurf,
+    opencode,
+    geminiSkills,
+    geminiSettings,
+    codex,
+    copilotDir,
+    copilotConfig,
+    cline,
+    rooCode,
+    kiro,
+  ] = await Promise.all([
+    pathExists(path.join(home, ".claude")),
+    pathExists(path.join(home, ".gemini", "config")),
+    pathExists(path.join(home, ".codeium", "windsurf")),
+    pathExists(path.join(home, ".config", "opencode")),
+    pathExists(path.join(home, ".gemini", "skills")),
+    pathExists(path.join(home, ".gemini", "settings.json")),
+    pathExists(path.join(home, ".codex")),
+    pathExists(path.join(home, ".copilot")),
+    pathExists(path.join(home, ".config", "github-copilot")),
+    pathExists(path.join(home, ".cline")),
+    pathExists(path.join(home, ".roo")),
+    pathExists(path.join(home, ".kiro")),
+  ]);
 
   return {
     claude,
@@ -86,6 +138,11 @@ export async function detectInstalledAgents(): Promise<DetectedAgents> {
     windsurf,
     opencode,
     geminiCli: geminiSkills || geminiSettings,
+    codex,
+    copilot: copilotDir || copilotConfig,
+    cline,
+    rooCode,
+    kiro,
   };
 }
 
@@ -210,6 +267,11 @@ export async function runSetupCommand(options: SetupOptions): Promise<void> {
   if (detected.windsurf) detectedNames.push("Windsurf");
   if (detected.opencode) detectedNames.push("OpenCode");
   if (detected.geminiCli) detectedNames.push("Gemini CLI");
+  if (detected.codex) detectedNames.push("Codex");
+  if (detected.copilot) detectedNames.push("GitHub Copilot");
+  if (detected.cline) detectedNames.push("Cline");
+  if (detected.rooCode) detectedNames.push("Roo Code");
+  if (detected.kiro) detectedNames.push("Kiro");
   if (detectedNames.length > 0) {
     p.log.info(`Detected installed agents on this machine: ${pc.cyan(detectedNames.join(", "))}`);
   }

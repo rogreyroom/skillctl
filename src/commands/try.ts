@@ -5,6 +5,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import * as p from "@clack/prompts";
 import pc from "picocolors";
+import { extractSkillArchive, resolveLocalArchiveSource } from "../archive.js";
 import {
   auditSkillDir,
   extractBlockedReasons,
@@ -499,8 +500,36 @@ export async function runTryCommand(
   let repoProvenance: RepoProvenance | null = null;
 
   try {
-    const localResolved = await resolveLocalSkillSource(source);
-    if (localResolved) {
+    const archiveResolved = await resolveLocalArchiveSource(source);
+    const localResolved = archiveResolved ? null : await resolveLocalSkillSource(source);
+    if (archiveResolved) {
+      isLocal = true;
+      cloneTempDir = await fs.mkdtemp(path.join(os.tmpdir(), "skillctl-try-archive-"));
+      if (!options.json) {
+        console.log(pc.dim(`Extracting archive ${sanitizeTerminalText(archiveResolved)}...`));
+      }
+      try {
+        await extractSkillArchive(archiveResolved, cloneTempDir);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (options.json) {
+          console.log(
+            JSON.stringify(
+              { action: "try", tried: [], error: `Failed to extract archive: ${msg}` },
+              null,
+              2,
+            ),
+          );
+        } else {
+          console.error(
+            `${badge("BLOCKED", "red")} ${pc.red(`Failed to extract archive: ${sanitizeTerminalText(msg)}`)}`,
+          );
+        }
+        process.exitCode = 1;
+        return;
+      }
+      searchRoot = cloneTempDir;
+    } else if (localResolved) {
       isLocal = true;
       searchRoot = localResolved;
     }
@@ -656,7 +685,7 @@ export async function runTryCommand(
     const typosquatWarnings: string[] = [];
     await fs.mkdir(projectTempDir, { recursive: true });
     const recordedSource = isLocal
-      ? searchRoot
+      ? (archiveResolved ?? searchRoot)
       : redactUrlCredentials(parsedCanonicalSource ?? source);
     const sourceGhOwner =
       repoProvenance?.owner ??

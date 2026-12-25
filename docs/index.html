@@ -2388,7 +2388,7 @@
             <span class="search-kbd" aria-hidden="true">/</span>
           </div>
           <!-- sync-docs:start cmd-count -->
-          <span class="section-kicker tnum" id="cmd-count">45 COMMANDS</span>
+          <span class="section-kicker tnum" id="cmd-count">48 COMMANDS</span>
           <!-- sync-docs:end cmd-count -->
         </div>
 
@@ -4525,7 +4525,7 @@ jobs:
       },
       {
         base: "skillctl search",
-        args: ["<query>", "--tag <tag>", "--remote", "--owner <owner>", "--limit <n>", "--trusted-only", "--include-untrusted", "--offline", "--json"],
+        args: ["<query>", "--tag <tag>", "--remote", "--registry <name>", "--owner <owner>", "--limit <n>", "--trusted-only", "--include-untrusted", "--offline", "--json"],
         copy: "skillctl search nuxt",
         cat: "library",
         desc: "Search local library and overlay skills by name, description, <code>@group</code>, <code>--tag</code>, or match rules — or pass <code>--remote</code> to search the public <code>skills.sh</code> registry.",
@@ -4536,7 +4536,7 @@ jobs:
       },
       {
         base: "skillctl find",
-        args: ["<query>", "--limit <n>", "--owner <owner>", "--trusted-only", "--include-untrusted", "--try", "--install", "--offline", "--json"],
+        args: ["<query>", "--registry <name>", "--limit <n>", "--owner <owner>", "--trusted-only", "--include-untrusted", "--try", "--install", "--offline", "--json"],
         copy: "skillctl find vitest",
         cat: "library",
         desc: "Discover community Agent Skills directly from the public <code>skills.sh</code> registry with untrusted-host filtering, GitHub provenance checks, typosquatting warnings, and optional interactive <code>--try</code> or <code>--install</code>.",
@@ -4867,6 +4867,39 @@ jobs:
           { cmd: "skillctl report --html --out report.html", note: "Generate offline HTML report for library" },
           { cmd: "skillctl report --html --project --open", note: "Generate & open project report in browser" },
           { cmd: "skillctl report --project --json", note: "Output structured report JSON for CI" }
+        ]
+      },
+      {
+        base: "skillctl pack",
+        args: ["[skill]", "--out <path>", "--format <skill|zip|tar.gz>", "--include-private", "--allow-unsafe", "--json"],
+        copy: "skillctl pack my-skill --format skill",
+        cat: "library",
+        desc: "Pack a validated, audited skill into a deterministic <code>.skill</code>, <code>.zip</code>, or <code>.tar.gz</code> archive (strips symlinks &amp; OS junk; blocks private skills unless <code>--include-private</code>).",
+        examples: [
+          { cmd: "skillctl pack my-skill --out ./my-skill.skill", note: "Deterministic .skill archive ready for Claude.ai / air-gapped sharing" },
+          { cmd: "skillctl install ./my-skill.skill --offline", note: "Safely install from a portable archive with zip-slip &amp; audit gates" }
+        ]
+      },
+      {
+        base: "skillctl registry",
+        args: ["list|ls", "add <name> <url>", "rm <name>", "--trusted", "--json"],
+        copy: "skillctl registry list",
+        cat: "library",
+        desc: "Manage named custom/team HTTPS skill registries queried by <code>skillctl find [--registry &lt;name&gt;]</code> (HTTPS-only, <code>redirect: error</code>, 2 MB cap, strict schema validation).",
+        examples: [
+          { cmd: "skillctl registry add acme https://skills.acme.dev --trusted", note: "Register a trusted team skill catalog" },
+          { cmd: "skillctl find deploy --registry acme", note: "Search a specific configured registry" }
+        ]
+      },
+      {
+        base: "skillctl export",
+        args: ["[skills...]", "--format <cursor-mdc|copilot-instructions>", "--out <dir>", "--project", "--dir <path>", "--include-private", "--allow-unsafe", "--overwrite", "--dry-run", "--json"],
+        copy: "skillctl export --project --format cursor-mdc --dry-run",
+        cat: "project",
+        desc: "One-way compatibility export of skills to Cursor (<code>.cursor/rules/*.mdc</code>) or GitHub Copilot (<code>.github/instructions/*.instructions.md</code>) with YAML-safe frontmatter and overwrite protection.",
+        examples: [
+          { cmd: "skillctl export --project --format cursor-mdc", note: "Export active project skills to .cursor/rules/*.mdc" },
+          { cmd: "skillctl export --project --format copilot-instructions --dry-run", note: "Preview GitHub Copilot .instructions.md exports" }
         ]
       }
     ];

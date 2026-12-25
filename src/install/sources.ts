@@ -280,6 +280,28 @@ export function formatInvalidSourceHint(
     : `Source "${cleanSource}" is neither an existing local path nor a valid GitHub/git source (expected <owner/repo>, git URL, or https://skills.sh/<owner>/<repo>/<skill>).`;
 }
 
+function isSafeBrowserSubpath(rawSubpath: string | undefined): boolean {
+  if (!rawSubpath) return true;
+  if (rawSubpath.includes("\\") || rawSubpath.includes("\0")) return false;
+  for (const seg of rawSubpath.split("/")) {
+    if (seg === "..") return false;
+    try {
+      const decoded = decodeURIComponent(seg);
+      if (
+        decoded === ".." ||
+        decoded.includes("/") ||
+        decoded.includes("\\") ||
+        decoded.includes("\0")
+      ) {
+        return false;
+      }
+    } catch {
+      return false;
+    }
+  }
+  return true;
+}
+
 export function parseGitSource(source: string): ParsedGitSource | null {
   // skills.sh skill page URL: https://skills.sh/<owner>/<repo>[/<skill>]
   const skillsShMatch = source.match(
@@ -311,20 +333,102 @@ export function parseGitSource(source: string): ParsedGitSource | null {
     return null;
   }
 
-  // GitHub browser tree URL: https://github.com/owner/repo/tree/<branch>/<subpath...>
+  // GitHub browser tree URL: https://github.com/owner/repo/tree/<branch>[/<subpath...>]
   const treeMatch = source.match(
-    /^https?:\/\/github\.com\/([A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?\/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99})\/tree\/([^/\s]+)(?:\/(.+))?$/,
+    /^https?:\/\/github\.com\/([A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?\/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99})\/tree\/([^/\s?#]+)(?:\/([^?#]*))?(?:[?#].*)?$/,
   );
   if (treeMatch) {
     const [, ownerRepo, branch, rawSubpath] = treeMatch;
-    if (!isValidGitRef(branch)) return null;
-    if (rawSubpath && rawSubpath.split("/").some((seg) => seg === "..")) {
+    if (!isValidGitRef(branch!)) return null;
+    if (!isSafeBrowserSubpath(rawSubpath)) {
       return null;
     }
     return {
       repoUrl: `https://github.com/${ownerRepo}.git`,
       branch,
-      subpath: rawSubpath?.replace(/\/+$/, ""),
+      subpath: rawSubpath?.replace(/\/+$/, "") || undefined,
+    };
+  }
+
+  // GitLab browser tree URL (supports nested groups and self-hosted GitLab):
+  // https://gitlab.com/<group>[/<subgroup>...]/<repo>/-/tree/<branch>[/<subpath...>]
+  if (/^https?:\/\//i.test(source) && source.includes("/-/tree/")) {
+    // Reject raw or percent-encoded dot-dot segments before WHATWG URL normalization collapses them
+    const rawPathPart = source.split(/[?#]/, 1)[0] ?? "";
+    if (/(?:^|\/|\\)(?:\.\.|%2e%2e|%2e\.|\.%2e)(?:\/|\\|$)/i.test(rawPathPart)) {
+      return null;
+    }
+    let parsedUrl: URL;
+    try {
+      parsedUrl = new URL(source);
+    } catch {
+      return null;
+    }
+    if (
+      (parsedUrl.protocol !== "https:" && parsedUrl.protocol !== "http:") ||
+      parsedUrl.username ||
+      parsedUrl.password ||
+      !parsedUrl.hostname ||
+      parsedUrl.hostname.startsWith(".") ||
+      parsedUrl.hostname.includes("..")
+    ) {
+      return null;
+    }
+    const treeMarkerIdx = parsedUrl.pathname.indexOf("/-/tree/");
+    if (treeMarkerIdx <= 0) return null;
+    const rawRepoPath = parsedUrl.pathname.slice(1, treeMarkerIdx);
+    const rest = parsedUrl.pathname.slice(treeMarkerIdx + "/-/tree/".length);
+    const slashIdx = rest.indexOf("/");
+    const branch = slashIdx === -1 ? rest : rest.slice(0, slashIdx);
+    const rawSubpath = slashIdx === -1 ? undefined : rest.slice(slashIdx + 1);
+    if (!isValidGitRef(branch)) return null;
+    const repoSegments = rawRepoPath.split("/").filter(Boolean);
+    if (
+      repoSegments.length < 2 ||
+      repoSegments.some(
+        (seg) => seg === "." || seg === ".." || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(seg),
+      )
+    ) {
+      return null;
+    }
+    if (!isSafeBrowserSubpath(rawSubpath)) {
+      return null;
+    }
+    const cleanRepoPath = repoSegments.join("/").replace(/\.git$/i, "");
+    return {
+      repoUrl: `${parsedUrl.origin}/${cleanRepoPath}.git`,
+      branch,
+      subpath: rawSubpath?.replace(/\/+$/, "") || undefined,
+    };
+  }
+
+  // Bitbucket browser source URL:
+  // https://bitbucket.org/<workspace>/<repo>/src/<branch>[/<subpath...>]
+  const bitbucketSrcMatch = source.match(
+    /^https?:\/\/bitbucket\.org\/([A-Za-z0-9][A-Za-z0-9._-]{0,99}\/[A-Za-z0-9][A-Za-z0-9._-]{0,99})\/src\/([^/\s?#]+)(?:\/([^?#]*))?(?:[?#].*)?$/,
+  );
+  if (bitbucketSrcMatch) {
+    const [, workspaceRepo, branch, rawSubpath] = bitbucketSrcMatch;
+    const [workspace, repo] = workspaceRepo!.split("/");
+    if (
+      !workspace ||
+      !repo ||
+      workspace === "." ||
+      workspace === ".." ||
+      repo === "." ||
+      repo === ".."
+    ) {
+      return null;
+    }
+    if (!isValidGitRef(branch!)) return null;
+    if (!isSafeBrowserSubpath(rawSubpath)) {
+      return null;
+    }
+    const cleanRepo = repo.replace(/\.git$/i, "");
+    return {
+      repoUrl: `https://bitbucket.org/${workspace}/${cleanRepo}.git`,
+      branch,
+      subpath: rawSubpath?.replace(/\/+$/, "") || undefined,
     };
   }
 

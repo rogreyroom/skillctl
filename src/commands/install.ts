@@ -5,6 +5,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import * as p from "@clack/prompts";
 import pc from "picocolors";
+import { extractSkillArchive, resolveLocalArchiveSource } from "../archive.js";
 import {
   auditSkillDir,
   extractBlockedReasons,
@@ -250,14 +251,48 @@ export async function runInstallCommand(
   const effectiveStrictAudit = Boolean(options.strict || config.audit?.blockOnWarn);
 
   try {
-    const localResolved = await resolveLocalSkillSource(source);
-    const isLocal = localResolved !== null;
-    if (localResolved) {
+    const archiveResolved = await resolveLocalArchiveSource(source);
+    const localResolved = archiveResolved ? null : await resolveLocalSkillSource(source);
+    const isLocal = localResolved !== null || archiveResolved !== null;
+    if (archiveResolved) {
+      if (pinRef) {
+        const msg = "--pin is only supported for git sources, not archive files.";
+        if (options.json) {
+          console.log(JSON.stringify({ installed: [], error: msg }, null, 2));
+        } else {
+          console.error(pc.red(msg));
+        }
+        process.exitCode = 1;
+        return;
+      }
+      tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "skillctl-install-archive-"));
+      if (!options.json) {
+        console.log(pc.dim(`Extracting archive ${sanitizeTerminalText(archiveResolved)}...`));
+      }
+      try {
+        await extractSkillArchive(archiveResolved, tempDir);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (options.json) {
+          console.log(
+            JSON.stringify({ installed: [], error: `Failed to extract archive: ${msg}` }, null, 2),
+          );
+        } else {
+          console.error(
+            `${badge("BLOCKED", "red")} ${pc.red(`Failed to extract archive: ${sanitizeTerminalText(msg)}`)}`,
+          );
+        }
+        process.exitCode = 1;
+        return;
+      }
+      searchRoot = tempDir;
+      repoRootForGit = tempDir;
+    } else if (localResolved) {
       searchRoot = localResolved;
       repoRootForGit = localResolved;
     }
 
-    if (isLocal && pinRef) {
+    if (localResolved && pinRef) {
       tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "skillctl-install-pin-"));
       if (!options.json) {
         console.log(
@@ -967,7 +1002,7 @@ export async function runInstallCommand(
         : npmPkgSpec
           ? `npm:${npmPkgSpec}`
           : isLocal
-            ? localResolved
+            ? (archiveResolved ?? localResolved ?? source)
             : redactUrlCredentials(parsedCanonicalSource ?? source);
       for (const skillName of installed) {
         const extraIgnores = overriddenAuditCodes.get(skillName);

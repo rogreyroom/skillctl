@@ -12,7 +12,13 @@ import {
   resolvePathThroughExistingAncestorSync,
   writeFileAtomic,
 } from "./paths.js";
-import type { AppConfig, ExtraTargetsConfig, ProfileConfig, ProjectManifest } from "./types.js";
+import type {
+  AppConfig,
+  ExtraTargetsConfig,
+  ProfileConfig,
+  ProjectManifest,
+  RegistryEntry,
+} from "./types.js";
 
 function isPlainObject(val: unknown): val is Record<string, unknown> {
   return Boolean(val) && typeof val === "object" && !Array.isArray(val);
@@ -71,9 +77,61 @@ function normalizeExtraTargets(raw?: ExtraTargetsConfig): ExtraTargetsConfig | u
 
 const VALID_PROFILE_NAME_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const FORBIDDEN_PROFILE_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+const RESERVED_REGISTRY_NAMES = new Set(["default", "skills.sh", "skillssh"]);
 
 export function isValidProfileName(name: string): boolean {
   return VALID_PROFILE_NAME_RE.test(name) && !FORBIDDEN_PROFILE_KEYS.has(name);
+}
+
+export function isValidRegistryName(name: string): boolean {
+  return (
+    VALID_PROFILE_NAME_RE.test(name) &&
+    !FORBIDDEN_PROFILE_KEYS.has(name) &&
+    !RESERVED_REGISTRY_NAMES.has(name)
+  );
+}
+
+export function normalizeRegistryUrl(rawUrl: string): string | null {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  if (parsed.username || parsed.password) {
+    return null;
+  }
+  if (parsed.search || parsed.hash) {
+    return null;
+  }
+  const isLocalHost =
+    parsed.hostname === "localhost" ||
+    parsed.hostname === "127.0.0.1" ||
+    parsed.hostname === "::1" ||
+    parsed.hostname === "[::1]";
+  if (parsed.protocol !== "https:" && !(parsed.protocol === "http:" && isLocalHost)) {
+    return null;
+  }
+  const cleanPath = parsed.pathname.replace(/\/+$/, "");
+  return `${parsed.origin}${cleanPath}`;
+}
+
+function normalizeRegistries(raw: unknown): Record<string, RegistryEntry> | undefined {
+  if (!isPlainObject(raw)) return undefined;
+  const out: Record<string, RegistryEntry> = {};
+  for (const [name, val] of Object.entries(raw)) {
+    if (!isValidRegistryName(name) || !isPlainObject(val)) continue;
+    if (typeof val.url !== "string") continue;
+    const normalizedUrl = normalizeRegistryUrl(val.url);
+    if (!normalizedUrl) continue;
+    out[name] = {
+      url: normalizedUrl,
+      ...(val.trusted === true ? { trusted: true } : {}),
+    };
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
 }
 
 export function normalizeExtraLibraries(
@@ -223,6 +281,7 @@ export async function loadConfig(): Promise<AppConfig> {
     privateLibraryPath,
   );
   const profiles = normalizeProfiles(parsed.profiles);
+  const registries = normalizeRegistries(parsed.registries);
   const activeProfile =
     typeof parsed.activeProfile === "string" &&
     isValidProfileName(parsed.activeProfile) &&
@@ -242,6 +301,7 @@ export async function loadConfig(): Promise<AppConfig> {
     },
     ...(extraTargets ? { extraTargets } : {}),
     ...(trustedOwners && trustedOwners.length > 0 ? { trustedOwners } : {}),
+    ...(registries ? { registries } : {}),
     ...(auditPolicy ? { audit: auditPolicy } : {}),
     ...(evalConfig ? { eval: evalConfig } : {}),
     raycast: {
@@ -289,6 +349,7 @@ export async function saveConfig(config: AppConfig): Promise<void> {
     privateLibraryPath,
   );
   const profiles = normalizeProfiles(config.profiles);
+  const registries = normalizeRegistries(config.registries);
   const activeProfile =
     typeof config.activeProfile === "string" &&
     isValidProfileName(config.activeProfile) &&
@@ -308,6 +369,7 @@ export async function saveConfig(config: AppConfig): Promise<void> {
     },
     ...(extraTargets ? { extraTargets } : {}),
     ...(trustedOwners && trustedOwners.length > 0 ? { trustedOwners } : {}),
+    ...(registries ? { registries } : {}),
     ...(auditPolicy ? { audit: auditPolicy } : {}),
     ...(evalConfig ? { eval: evalConfig } : {}),
     raycast: {

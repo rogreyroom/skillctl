@@ -148,3 +148,113 @@ jobs:
           else
             gh release create "$TAG" --title "$TAG" --generate-notes
           fi
+
+  homebrew:
+    needs: release
+    runs-on: ubuntu-latest
+    concurrency:
+      group: homebrew-tap
+      cancel-in-progress: false
+    permissions:
+      contents: read
+    steps:
+      - name: Resolve release version
+        id: ver
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
+          HAS_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN != '' }}
+        run: |
+          if [ "$HAS_TAP_TOKEN" != "true" ]; then
+            echo "HOMEBREW_TAP_TOKEN secret is not configured — skipping Homebrew tap update."
+            printf 'skip=true\n' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            TAG="$INPUT_TAG"
+          else
+            TAG="$REF_NAME"
+          fi
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Tag must match vX.Y.Z strictly."
+            exit 1
+          fi
+          printf 'skip=false\n' >> "$GITHUB_OUTPUT"
+          printf 'tag=%s\n' "$TAG" >> "$GITHUB_OUTPUT"
+          printf 'version=%s\n' "${TAG#v}" >> "$GITHUB_OUTPUT"
+
+      - name: Fetch npm tarball and compute SHA-256
+        if: steps.ver.outputs.skip != 'true'
+        id: tarball
+        shell: bash
+        env:
+          PKG_VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          TARBALL_URL="https://registry.npmjs.org/@rogreyroom/skillctl/-/skillctl-${PKG_VERSION}.tgz"
+          for attempt in 1 2 3 4 5; do
+            if curl -fsSL --proto '=https' --tlsv1.2 -o skillctl.tgz "$TARBALL_URL"; then
+              break
+            fi
+            if [ "$attempt" -eq 5 ]; then
+              echo "::error::Failed to download ${TARBALL_URL} after 5 attempts."
+              exit 1
+            fi
+            sleep 5
+          done
+          SHA256="$(sha256sum skillctl.tgz | awk '{print $1}')"
+          if [[ ! "$SHA256" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::Invalid SHA-256 computed for tarball."
+            exit 1
+          fi
+          printf 'url=%s\n' "$TARBALL_URL" >> "$GITHUB_OUTPUT"
+          printf 'sha256=%s\n' "$SHA256" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout Homebrew tap
+        if: steps.ver.outputs.skip != 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: rogreyroom/homebrew-tap
+          token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          path: homebrew-tap
+
+      - name: Update Formula/skillctl.rb and push
+        if: steps.ver.outputs.skip != 'true'
+        shell: bash
+        env:
+          PKG_VERSION: ${{ steps.ver.outputs.version }}
+          TARBALL_URL: ${{ steps.tarball.outputs.url }}
+          TARBALL_SHA256: ${{ steps.tarball.outputs.sha256 }}
+        run: |
+          cd homebrew-tap
+          mkdir -p Formula
+          cat <<EOF > Formula/skillctl.rb
+          class Skillctl < Formula
+            desc "Manage, audit & sync AI agent skills (SKILL.md) from one library"
+            homepage "https://rogreyroom.github.io/skillctl/"
+            url "${TARBALL_URL}"
+            sha256 "${TARBALL_SHA256}"
+            license "MIT"
+
+            depends_on "node"
+
+            def install
+              system "npm", "install", *std_npm_args
+              bin.install_symlink Dir["#{libexec}/bin/*"]
+            end
+
+            test do
+              assert_match version.to_s, shell_output("#{bin}/skillctl --version")
+            end
+          end
+          EOF
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Formula/skillctl.rb
+          if git diff --cached --quiet; then
+            echo "Formula/skillctl.rb is already up to date."
+            exit 0
+          fi
+          git commit -m "skillctl ${PKG_VERSION}"
+          git push origin HEAD

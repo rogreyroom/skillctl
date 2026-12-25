@@ -89,6 +89,11 @@ Full support for VS Code, Cursor, Antigravity, Codex, Claude Code, Windsurf, Ope
 | **Windsurf** | `~/.codeium/windsurf/skills` | `.windsurf/skills` | `extraTargets` (auto-detected) |
 | **OpenCode** | `~/.config/opencode/skills` | `.opencode/skills` | `extraTargets` (auto-detected) |
 | **Gemini CLI** | `~/.gemini/skills` | `.gemini/skills` | `extraTargets` (auto-detected) |
+| **Codex** | `~/.codex/skills` | `.codex/skills` | `extraTargets` (auto-detected) |
+| **GitHub Copilot** | `~/.copilot/skills` | `.github/skills` | `extraTargets` (auto-detected) |
+| **Cline** | `~/.cline/skills` | `.cline/skills` | `extraTargets` (auto-detected) |
+| **Roo Code** | `~/.roo/skills` | `.roo/skills` | `extraTargets` (auto-detected) |
+| **Kiro** | `~/.kiro/skills` | `.kiro/skills` | `extraTargets` (auto-detected) |
 
 ## Installation
 
@@ -100,12 +105,14 @@ npx @rogreyroom/skillctl --help
 pnpm dlx @rogreyroom/skillctl status
 ```
 
-Install globally via **npm** or **pnpm**:
+Install globally via **npm**, **pnpm**, or **Homebrew** (macOS / Linux):
 
 ```bash
 npm install -g @rogreyroom/skillctl
 # or
 pnpm add -g @rogreyroom/skillctl
+# or
+brew install rogreyroom/tap/skillctl
 ```
 
 Or build from source:
@@ -229,9 +236,9 @@ Run `skillctl --help` or `skillctl <command> --help` for all flags.
 | `skillctl global list\|add\|rm\|sync` | Manage global skills in `~/.agents/skills` (plus `~/.claude/skills`, `~/.gemini/config/skills`, and any `extraTargets.global`; `--json` on `list`) |
 | `skillctl raycast use\|clear\|add\|rm\|status\|hook` | Switch active project, pin skills in `~/.config/raycast/skills` (`--json` on `status`), or print a `chpwd` auto-switch hook (`zsh\|bash\|fish`) |
 | `skillctl hook install\|uninstall\|status` | Install/manage fenced git `post-checkout` and `post-merge` hooks that auto-run `skillctl sync` |
-| `skillctl install [source]` | Import skill(s) from GitHub (`owner/repo`, tree URL, git URL, `skills.sh` URL), npm CLI installer (`@scope/pkg@latest --token=...`), local folder, or `--bundled` (built-in `skillctl` & `extract-skill`) with automatic security scanning and GitHub provenance checks (`--list`, `--plugin`, `--group`, `--pin <ref>`, `--project`, `--global`, `--yes`, `--offline`, `--private`, `--skill`, `--exclude`, `--select`, `--all`, `--strict`, `--allow-unsafe`, `--save-ignore`) |
+| `skillctl install [source]` | Import skill(s) from GitHub (`owner/repo`, tree URL, git URL, `skills.sh` URL), GitLab (`/-/tree/<branch>/<subpath>`, nested groups & self-hosted), Bitbucket (`/src/<branch>/<subpath>`), portable archives (`.skill`, `.zip`, `.tar.gz`), npm CLI installer (`@scope/pkg@latest --token=...`), local folder, or `--bundled` (built-in `skillctl` & `extract-skill`) with automatic security scanning and GitHub provenance checks (`--list`, `--plugin`, `--group`, `--pin <ref>`, `--project`, `--global`, `--yes`, `--offline`, `--private`, `--skill`, `--exclude`, `--select`, `--all`, `--strict`, `--allow-unsafe`, `--save-ignore`) |
 | `skillctl private list\|add\|rm` | Manage private/licensed skills stored in git-ignored `~/dotfiles/private-skills/` |
-| `skillctl update [skills...]` | Re-pull installed skill(s) (or `--group @name`) from upstream with pre-update snapshots, file-level diff, security scan, & commit tracking (`-i, --interactive` for `git ls-remote` review with GitHub/GitLab compare links, diff preview, update/pin/skip; `--dry-run`, `--force` to override pins, `--offline`, `--token`, `--strict`, `--allow-unsafe`, `--save-ignore`, `--json`) |
+| `skillctl update [skills...]` | Re-pull installed skill(s) (or `--group @name`) from upstream with pre-update snapshots, file-level diff, security scan, & commit tracking (`-i, --interactive` for `git ls-remote` review with GitHub/GitLab/Bitbucket compare links, diff preview, update/pin/skip; `--dry-run`, `--force` to override pins, `--offline`, `--token`, `--strict`, `--allow-unsafe`, `--save-ignore`, `--json`) |
 | `skillctl outdated` | Check tracked upstream skills for newer commits via lightweight `git ls-remote` without full clones (`--group @name`, `--offline`, `--json`) |
 | `skillctl pin` / `unpin` | Pin or unpin library skill(s) in `index.yaml` (`--ref <tag\|sha>`, `--list`; interactive pickers in TTY when omitted) so `skillctl update` skips pinned skills |
 | `skillctl migrate` | Import existing skills from `~/.agents/skills`, `~/.claude/skills`, `~/.cursor/skills`, `~/.codegpt/skills` with security audit & symlink stripping (`--overwrite`, `--allow-unsafe`) |
@@ -240,6 +247,9 @@ Run `skillctl --help` or `skillctl <command> --help` for all flags.
 | `skillctl doctor [skills...] [--all] [--workspaces] [--fix] [--ignore [codes]] [--unignore [codes]] [--no-allowlist] [--offline] [--format text\|json\|github] [--strict\|--ci] [--json]` | Audit current project, all tracked projects (`--all`), or monorepo root + nested workspaces (`--workspaces`, detecting root↔workspace duplicates & combined budgets) for broken symlinks, duplicates, copy drift, quality lints (`doctorIgnore`), `evals.yaml` errors, `AGENTS.md`↔`CLAUDE.md` drift, combined context budgets, and trigger collisions |
 | `skillctl mcp [config]` | Run local read-only JSON-RPC 2.0 stdio MCP server (`list_skills`, `search_skills`, `read_skill`, `get_project_status`, `suggest_skills`, `route_prompt`, `audit_skill`, plus `skill://<name>/SKILL.md` resources; `--dir <path>`, `--offline`, `--no-private`) or print client config via `skillctl mcp config [--client claude\|cursor\|codex\|windsurf\|gemini] [--dir <path>] [--offline] [--no-private]` |
 | `skillctl profile list\|create\|use\|rm` | Manage named profiles for switching between personal/work library sets, read-only `extraLibraries` overlays, and agent targets (`--library`, `--extra-library`, `--use`, `--sync`, `--json`) |
+| `skillctl pack [skill]` | Pack a validated, audited skill into a deterministic `.skill`, `.zip`, or `.tar.gz` archive (strips symlinks & OS junk, blocks private skills unless `--include-private`, `--out`, `--format`, `--allow-unsafe`, `--json`) |
+| `skillctl registry list\|add\|rm` | Configure named custom/team HTTPS skill registries queried by `skillctl find [--registry <name>]` (HTTPS-only, `redirect: "error"`, 2 MB cap, strict schema validation; `--trusted`, `--json`) |
+| `skillctl export [skills...]` | One-way compatibility export to Cursor (`.cursor/rules/*.mdc`) or GitHub Copilot (`.github/instructions/*.instructions.md`) with YAML-safe frontmatter, security audit gating, and overwrite protection (`--format cursor-mdc\|copilot-instructions`, `--project`, `--dir`, `--out`, `--include-private`, `--allow-unsafe`, `--overwrite`, `--dry-run`, `--json`) |
 | `skillctl upgrade [--check] [--bundled\|--no-bundled] [--global] [--offline] [--manager npm\|pnpm\|bun]` | Check for and install the latest version of `skillctl` from npm; automatically refreshes already-installed built-in skills (`--no-bundled` to skip, `--bundled [--global]` to install/refresh all) |
 | `skillctl completion <zsh\|bash\|fish\|powershell>` | Print dynamic shell autocompletion script for subcommands, skills, and `@groups` |
 
@@ -302,6 +312,28 @@ skillctl watch my-skill --sync         # live authoring loop: debounced lints, t
 skillctl split my-skill                # extract heavy ## sections into references/ with automatic rollback snapshot
 skillctl report --html --project --out skillctl-report.html  # self-contained offline HTML dashboard (budget, audit, domains, collisions, evals)
 skillctl eval my-skill --agent claude --compare baseline --live-triggers  # A/B comparison, workspace assertions, live triggers & --judge-agent
+```
+
+## Portable Archives, Multi-Forge Sources & Rule Exporters
+
+Share skills across Claude.ai / Claude Desktop, air-gapped environments, GitLab/Bitbucket repositories, custom team registries, and legacy rule-file editors:
+
+```bash
+# Pack a deterministic, audited .skill / .zip / .tar.gz archive (strips symlinks & .DS_Store)
+skillctl pack my-skill --format skill --out ./my-skill.skill
+skillctl install ./my-skill.skill --offline --yes
+
+# Install directly from GitLab (including nested groups / self-hosted) or Bitbucket
+skillctl install https://gitlab.com/acme/platform/skills/-/tree/main/skills/deploy
+skillctl install https://bitbucket.org/acme-ws/agent-skills/src/main/skills/review
+
+# Add a custom HTTPS team registry and query it alongside skills.sh
+skillctl registry add acme https://skills.acme.dev --trusted
+skillctl find deploy --registry acme
+
+# One-way export to Cursor .mdc or GitHub Copilot .instructions.md files
+skillctl export --project --format cursor-mdc --dry-run
+skillctl export --project --format copilot-instructions
 ```
 
 ## Library Layout & `index.yaml`

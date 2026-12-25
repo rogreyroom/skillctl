@@ -1,7 +1,7 @@
 import * as p from "@clack/prompts";
 import pc from "picocolors";
 import { findSimilarLibrarySkills, type SimilarSkillMatch } from "../collisions.js";
-import { configExists, loadConfig } from "../config.js";
+import { configExists, loadConfig, normalizeRegistryUrl } from "../config.js";
 import { listLibrarySkills } from "../library.js";
 import { getPrivateLibraryPath } from "../paths.js";
 import { checkSkillTyposquatting, isTrustedGitHubOwner } from "../provenance.js";
@@ -22,12 +22,16 @@ export interface RemoteSkillResult {
   source: string;
   installs: number;
   isGitHubRepo: boolean;
+  isKnownForgeRepo?: boolean;
+  registryName?: string;
+  registryUrl?: string;
   url: string;
 }
 
 export interface FindCommandOptions {
   limit?: number;
   owner?: string;
+  registry?: string;
   install?: boolean;
   try?: boolean;
   includeUntrusted?: boolean;
@@ -50,27 +54,56 @@ function isValidGitHubOwnerRepo(value: string): boolean {
   return Boolean(repo && repo !== "." && repo !== "..");
 }
 
+const SAFE_FORGE_PATH_SEG_RE = /^[A-Za-z0-9._-]+$/;
+
+function isValidKnownForgeHttpsUrl(value: string): boolean {
+  try {
+    const parsed = new URL(value);
+    if (parsed.protocol !== "https:") return false;
+    if (parsed.username || parsed.password || parsed.port || parsed.search || parsed.hash) {
+      return false;
+    }
+    const host = parsed.hostname.toLowerCase();
+    if (host !== "github.com" && host !== "gitlab.com" && host !== "bitbucket.org") {
+      return false;
+    }
+    const segs = parsed.pathname.split("/").filter(Boolean);
+    if (segs.length < 2) return false;
+    return segs.every((s) => s !== "." && s !== ".." && SAFE_FORGE_PATH_SEG_RE.test(s));
+  } catch {
+    return false;
+  }
+}
+
+function extractSourceOwner(
+  source: string,
+  isGitHubRepo: boolean,
+): { owner: string | null; isGitHubHost: boolean } {
+  if (isGitHubRepo) {
+    return { owner: source.split("/")[0] ?? null, isGitHubHost: true };
+  }
+  if (!isValidKnownForgeHttpsUrl(source)) {
+    return { owner: null, isGitHubHost: false };
+  }
+  try {
+    const parsed = new URL(source);
+    const segs = parsed.pathname.split("/").filter(Boolean);
+    return {
+      owner: segs[0] ?? null,
+      isGitHubHost: parsed.hostname.toLowerCase() === "github.com",
+    };
+  } catch {
+    return { owner: null, isGitHubHost: false };
+  }
+}
+
 function getRegistryBaseUrl(): string {
   const raw = (
     process.env.SKILLCTL_REGISTRY_URL ||
     process.env.SKILLS_API_URL ||
     DEFAULT_REGISTRY_BASE
   ).trim();
-  try {
-    const parsed = new URL(raw);
-    const isLocalHost =
-      parsed.hostname === "localhost" ||
-      parsed.hostname === "127.0.0.1" ||
-      parsed.hostname === "::1" ||
-      parsed.hostname === "[::1]";
-    if (parsed.protocol !== "https:" && !(parsed.protocol === "http:" && isLocalHost)) {
-      return DEFAULT_REGISTRY_BASE;
-    }
-    const cleanPath = parsed.pathname.replace(/\/+$/, "");
-    return `${parsed.origin}${cleanPath}`;
-  } catch {
-    return DEFAULT_REGISTRY_BASE;
-  }
+  return normalizeRegistryUrl(raw) ?? DEFAULT_REGISTRY_BASE;
 }
 
 function formatInstallCount(count: number): string {
@@ -82,7 +115,13 @@ function formatInstallCount(count: number): string {
 
 export async function searchRemoteSkills(
   query: string,
-  options: { limit?: number; owner?: string; fetchImpl?: typeof fetch } = {},
+  options: {
+    limit?: number;
+    owner?: string;
+    baseUrl?: string;
+    registryName?: string;
+    fetchImpl?: typeof fetch;
+  } = {},
 ): Promise<{ results: RemoteSkillResult[]; registry: string }> {
   if (process.env.SKILLCTL_OFFLINE === "1") {
     throw new Error("Offline mode (SKILLCTL_OFFLINE=1): remote registry queries are disabled.");
@@ -90,7 +129,19 @@ export async function searchRemoteSkills(
   if (options.limit !== undefined && (!Number.isFinite(options.limit) || options.limit < 1)) {
     throw new Error("Invalid --limit value. Must be a positive integer.");
   }
-  const base = getRegistryBaseUrl();
+  let base: string;
+  if (options.baseUrl) {
+    const validated = normalizeRegistryUrl(options.baseUrl);
+    if (!validated) {
+      throw new Error(
+        `Unsafe registry URL "${options.baseUrl}". Only HTTPS (or http://localhost) URLs without credentials are allowed.`,
+      );
+    }
+    base = validated;
+  } else {
+    base = getRegistryBaseUrl();
+  }
+  const registryName = options.registryName ?? "skills.sh";
   const requestedLimit = Math.max(1, Math.min(50, Math.floor(options.limit ?? 15)));
   const fetchLimit = options.owner ? Math.min(50, requestedLimit * 3) : requestedLimit;
   const endpoint = `${base}/api/search?q=${encodeURIComponent(query)}&limit=${fetchLimit}`;
@@ -158,11 +209,18 @@ export async function searchRemoteSkills(
     data = (await res.json()) as typeof data;
   }
 
-  const rawSkills = Array.isArray(data?.skills) ? data.skills : [];
+  if (!data || typeof data !== "object" || Array.isArray(data) || !Array.isArray(data.skills)) {
+    throw new Error(
+      "Registry response has invalid schema (expected JSON object with skills array).",
+    );
+  }
+
+  const rawSkills = data.skills;
   const ownerNeedle = options.owner?.trim().toLowerCase();
   const results: RemoteSkillResult[] = [];
 
   for (const item of rawSkills) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
     const name =
       typeof item.name === "string" && item.name.trim()
         ? item.name.trim()
@@ -177,8 +235,10 @@ export async function searchRemoteSkills(
     if (!name || !source) continue;
 
     const isGitHubRepo = isValidGitHubOwnerRepo(source);
+    const isKnownForgeRepo = isGitHubRepo || isValidKnownForgeHttpsUrl(source);
     if (ownerNeedle) {
-      const repoOwner = isGitHubRepo ? source.split("/")[0]!.toLowerCase() : "";
+      const { owner: extractedOwner } = extractSourceOwner(source, isGitHubRepo);
+      const repoOwner = extractedOwner ? extractedOwner.toLowerCase() : "";
       if (repoOwner !== ownerNeedle) continue;
     }
 
@@ -192,6 +252,9 @@ export async function searchRemoteSkills(
       source,
       installs,
       isGitHubRepo,
+      isKnownForgeRepo,
+      registryName,
+      registryUrl: base,
       url: `${base}/${encodedId}`,
     });
 
@@ -242,69 +305,175 @@ export async function runFindCommand(
     return;
   }
 
-  let searchResult: { results: RemoteSkillResult[]; registry: string };
-  try {
-    searchResult = await searchRemoteSkills(cleaned, {
-      limit: options.limit,
-      owner: options.owner,
-      fetchImpl: options.fetchImpl,
-    });
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    console.error(pc.red(`Failed to query remote skill registry: ${sanitizeTerminalText(msg)}`));
-    process.exitCode = 1;
-    return;
-  }
-
-  const { results: rawResults, registry } = searchResult;
-
-  // Load config (non-fatal) for trustedOwners and local similar-skill overlap checks
+  // Load config (non-fatal) for custom registries, trustedOwners, and local similar-skill overlap checks
   let trustedOwners: string[] | undefined;
-  const similarByCandidate = new Map<string, SimilarSkillMatch[]>();
+  let configuredRegistries: Record<string, { url: string; trusted?: boolean }> = {};
+  let localSkillsCache: Awaited<ReturnType<typeof listLibrarySkills>> = [];
   try {
     if (await configExists()) {
       const config = await loadConfig();
       trustedOwners = config.trustedOwners;
-      const localSkills = await listLibrarySkills(
+      configuredRegistries = config.registries ?? {};
+      localSkillsCache = await listLibrarySkills(
         config.libraryPath,
         getPrivateLibraryPath(config),
         config.extraLibraries,
       );
-      if (localSkills.length > 0 && rawResults.length > 0) {
-        const uniqueCandidates = [...new Map(rawResults.map((r) => [r.name, r])).values()];
-        const matches = findSimilarLibrarySkills(uniqueCandidates, localSkills, {
-          includeNameOnly: true,
-        });
-        for (const m of matches) {
-          const list = similarByCandidate.get(m.candidate) ?? [];
-          list.push(m);
-          similarByCandidate.set(m.candidate, list);
-        }
-      }
     }
   } catch {
     // Non-fatal: `find` should still work if config/library is unreadable
   }
 
-  // Filter out untrusted non-GitHub hosts (e.g. surge.sh, trycloudflare.com, loca.lt) by default
+  // Resolve target registries to query
+  const targets: Array<{ name: string; url?: string; trustedRegistry: boolean }> = [];
+  if (options.registry?.trim()) {
+    const requested = options.registry.trim().toLowerCase();
+    if (requested === "default" || requested === "skills.sh") {
+      targets.push({ name: "skills.sh", trustedRegistry: false });
+    } else if (Object.hasOwn(configuredRegistries, requested)) {
+      const entry = configuredRegistries[requested]!;
+      targets.push({ name: requested, url: entry.url, trustedRegistry: Boolean(entry.trusted) });
+    } else {
+      const available = ["skills.sh", ...Object.keys(configuredRegistries).sort()].join(", ");
+      const msg = `Unknown registry "${options.registry}". Configured registries: ${available}. Add one with \`skillctl registry add <name> <url>\`.`;
+      if (options.json) {
+        console.log(JSON.stringify({ query: cleaned, count: 0, results: [], error: msg }, null, 2));
+      } else {
+        console.error(pc.red(sanitizeTerminalText(msg)));
+      }
+      process.exitCode = 1;
+      return;
+    }
+  } else {
+    targets.push({ name: "skills.sh", trustedRegistry: false });
+    for (const [regName, entry] of Object.entries(configuredRegistries).sort(([a], [b]) =>
+      a.localeCompare(b),
+    )) {
+      targets.push({ name: regName, url: entry.url, trustedRegistry: Boolean(entry.trusted) });
+    }
+  }
+
+  const rawResults: RemoteSkillResult[] = [];
+  const queriedRegistries: string[] = [];
+  const registryErrors: Array<{ registry: string; error: string }> = [];
+  const trustedRegistryNames = new Set<string>(
+    targets.filter((t) => t.trustedRegistry).map((t) => t.name),
+  );
+
+  for (const target of targets) {
+    try {
+      const res = await searchRemoteSkills(cleaned, {
+        limit: options.limit,
+        owner: options.owner,
+        baseUrl: target.url,
+        registryName: target.name,
+        fetchImpl: options.fetchImpl,
+      });
+      queriedRegistries.push(res.registry);
+      rawResults.push(...res.results);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      registryErrors.push({ registry: target.name, error: msg });
+    }
+  }
+
+  if (queriedRegistries.length === 0) {
+    const firstErr = registryErrors[0]?.error ?? "Unknown error";
+    if (options.json) {
+      console.log(
+        JSON.stringify(
+          {
+            query: cleaned,
+            count: 0,
+            results: [],
+            error: `Failed to query remote skill registry: ${firstErr}`,
+            registryErrors,
+          },
+          null,
+          2,
+        ),
+      );
+    } else {
+      console.error(
+        pc.red(`Failed to query remote skill registry: ${sanitizeTerminalText(firstErr)}`),
+      );
+    }
+    process.exitCode = 1;
+    return;
+  }
+
+  const registry = queriedRegistries.join(", ");
+
+  // Deduplicate merged results across registries by (source, name), preferring trusted registries then higher installs
+  const dedupedMap = new Map<string, RemoteSkillResult>();
+  for (const item of rawResults) {
+    const key = `${item.source.toLowerCase()}\0${item.name.toLowerCase()}`;
+    const existing = dedupedMap.get(key);
+    if (!existing) {
+      dedupedMap.set(key, item);
+      continue;
+    }
+    const existingTrusted = Boolean(
+      existing.registryName && trustedRegistryNames.has(existing.registryName),
+    );
+    const itemTrusted = Boolean(item.registryName && trustedRegistryNames.has(item.registryName));
+    if (
+      (itemTrusted && !existingTrusted) ||
+      (itemTrusted === existingTrusted && item.installs > existing.installs)
+    ) {
+      dedupedMap.set(key, item);
+    }
+  }
+  const mergedResults = [...dedupedMap.values()];
+
+  const similarByCandidate = new Map<string, SimilarSkillMatch[]>();
+  if (localSkillsCache.length > 0 && mergedResults.length > 0) {
+    const uniqueCandidates = [...new Map(mergedResults.map((r) => [r.name, r])).values()];
+    const matches = findSimilarLibrarySkills(uniqueCandidates, localSkillsCache, {
+      includeNameOnly: true,
+    });
+    for (const m of matches) {
+      const list = similarByCandidate.get(m.candidate) ?? [];
+      list.push(m);
+      similarByCandidate.set(m.candidate, list);
+    }
+  }
+
+  // Filter out untrusted non-forge hosts (e.g. surge.sh, trycloudflare.com, loca.lt) by default
+  const isAllowedHost = (r: RemoteSkillResult): boolean =>
+    r.isGitHubRepo ||
+    (Boolean(r.isKnownForgeRepo) && Boolean(r.registryName && r.registryName !== "skills.sh"));
+
   const hiddenUntrustedCount = options.includeUntrusted
     ? 0
-    : rawResults.filter((r) => !r.isGitHubRepo).length;
-  let results = options.includeUntrusted ? rawResults : rawResults.filter((r) => r.isGitHubRepo);
+    : mergedResults.filter((r) => !isAllowedHost(r)).length;
+  const results = options.includeUntrusted ? mergedResults : mergedResults.filter(isAllowedHost);
 
   const enriched = results.map((r) => {
-    const owner = r.isGitHubRepo ? (r.source.split("/")[0] ?? null) : null;
-    const isTrustedOwner = owner ? isTrustedGitHubOwner(owner, trustedOwners) : false;
-    const typosquatWarning = checkSkillTyposquatting(r.name, owner, trustedOwners);
+    const { owner, isGitHubHost } = extractSourceOwner(r.source, r.isGitHubRepo);
+    const isFromTrustedRegistry = Boolean(
+      r.registryName && trustedRegistryNames.has(r.registryName),
+    );
+    const isTrustedOwner =
+      isFromTrustedRegistry ||
+      (isGitHubHost && owner ? isTrustedGitHubOwner(owner, trustedOwners) : false);
+    const typosquatWarning = isFromTrustedRegistry
+      ? null
+      : isGitHubHost
+        ? checkSkillTyposquatting(r.name, owner, trustedOwners)
+        : null;
     return {
       ...r,
       isTrustedOwner,
-      untrustedHost: !r.isGitHubRepo,
+      untrustedHost: !isAllowedHost(r),
       ...(typosquatWarning ? { typosquatWarning } : {}),
     };
   });
 
-  const visibleResults = options.trustedOnly ? enriched.filter((r) => r.isTrustedOwner) : enriched;
+  const maxVisible = Math.max(1, Math.min(50, Math.floor(options.limit ?? 15)));
+  const visibleResults = (
+    options.trustedOnly ? enriched.filter((r) => r.isTrustedOwner) : enriched
+  ).slice(0, maxVisible);
 
   if (options.json) {
     console.log(
@@ -312,11 +481,13 @@ export async function runFindCommand(
         {
           query: cleaned,
           registry,
+          ...(queriedRegistries.length > 1 ? { registries: queriedRegistries } : {}),
+          ...(registryErrors.length > 0 ? { registryErrors } : {}),
           count: visibleResults.length,
           hiddenUntrustedCount,
           installCountsUnverified: true,
           results: visibleResults.map((r) => {
-            const safeInstallable = r.isGitHubRepo && SAFE_REMOTE_SKILL_RE.test(r.name);
+            const safeInstallable = isAllowedHost(r) && SAFE_REMOTE_SKILL_RE.test(r.name);
             const similar = similarByCandidate.get(r.name) ?? [];
             return {
               ...r,
@@ -342,6 +513,14 @@ export async function runFindCommand(
       ),
     );
     return;
+  }
+
+  for (const err of registryErrors) {
+    console.warn(
+      pc.yellow(
+        `${icons.warn} Registry "${sanitizeTerminalText(err.registry)}" failed: ${sanitizeTerminalText(err.error)}`,
+      ),
+    );
   }
 
   console.log(
@@ -371,10 +550,16 @@ export async function runFindCommand(
 
   for (const r of visibleResults) {
     const badges: string[] = [
-      r.isGitHubRepo
-        ? badge(r.isTrustedOwner ? "trusted" : "github", r.isTrustedOwner ? "green" : "cyan")
+      !r.untrustedHost
+        ? badge(
+            r.isTrustedOwner ? "trusted" : r.isGitHubRepo ? "github" : "forge",
+            r.isTrustedOwner ? "green" : "cyan",
+          )
         : badge("UNTRUSTED", "red"),
     ];
+    if (r.registryName && r.registryName !== "skills.sh") {
+      badges.push(badge(r.registryName, "magenta"));
+    }
     if (r.installs > 0) {
       badges.push(badge(`${formatInstallCount(r.installs)} installs`, "dim"));
     }
@@ -427,7 +612,7 @@ export async function runFindCommand(
   }
 
   const installable = visibleResults.filter(
-    (r) => r.isGitHubRepo && SAFE_REMOTE_SKILL_RE.test(r.name),
+    (r) => !r.untrustedHost && SAFE_REMOTE_SKILL_RE.test(r.name),
   );
 
   if (options.install || options.try) {
@@ -462,14 +647,16 @@ export async function runFindCommand(
       return;
     }
     const [src, skillName] = String(chosen).split("\0") as [string, string];
-    // Pass full HTTPS GitHub URL so a matching local `owner/repo` directory cannot shadow remote install
+    // Wrap GitHub `owner/repo` shorthand in full HTTPS URL so a matching local directory cannot shadow remote install;
+    // pass full HTTPS forge URLs (e.g. GitLab/Bitbucket from custom registries) directly.
+    const installSource = isValidGitHubOwnerRepo(src) ? `https://github.com/${src}.git` : src;
     if (options.try) {
-      await runTryCommand(`https://github.com/${src}.git`, {
+      await runTryCommand(installSource, {
         skill: [skillName],
         dir: options.dir,
       });
     } else {
-      await runInstallCommand(`https://github.com/${src}.git`, {
+      await runInstallCommand(installSource, {
         skill: [skillName],
         dir: options.dir,
       });

@@ -430,6 +430,7 @@ export async function runSearchCommand(
     remote?: boolean;
     limit?: number;
     owner?: string;
+    registry?: string;
     install?: boolean;
     try?: boolean;
     includeUntrusted?: boolean;
@@ -451,6 +452,7 @@ export async function runSearchCommand(
     await runFindCommand(query, {
       limit: options.limit,
       owner: options.owner,
+      registry: options.registry,
       install: options.install,
       try: options.try,
       includeUntrusted: options.includeUntrusted,

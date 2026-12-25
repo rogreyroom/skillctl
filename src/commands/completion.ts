@@ -55,6 +55,9 @@ export const TOP_LEVEL_COMMANDS = [
   "doctor",
   "mcp",
   "profile",
+  "pack",
+  "registry",
+  "export",
   "upgrade",
   "completion",
   "help",
@@ -155,6 +158,9 @@ _skillctl() {
     'doctor:Check and fix broken links, duplicates, collisions, and drift'
     'mcp:Run local read-only stdio MCP server or print client config'
     'profile:Manage named profiles (library sets, overlays, and agent targets)'
+    'pack:Pack a validated skill into a deterministic .skill, .zip, or .tar.gz archive'
+    'registry:Manage named custom/team skill registries for find'
+    'export:One-way export of skills to Cursor .mdc or GitHub Copilot instructions'
     'upgrade:Check for and install the latest version of skillctl'
     'completion:Output shell completion script (zsh, bash, fish, powershell)'
     'help:Display help for command'
@@ -173,7 +179,7 @@ _skillctl() {
       targets=(\${targets//:/\\\\:})
       _describe 'skill or @group' targets
       ;;
-    edit|info|update|diff|promote|audit|doctor|pin|unpin|uninstall|rollback|split|watch)
+    edit|info|update|diff|promote|audit|doctor|pin|unpin|uninstall|rollback|split|watch|pack|export)
       local -a skills
       skills=(\${(f)"$(skillctl __complete skills 2>/dev/null)"})
       skills=(\${skills//:/\\\\:})
@@ -284,6 +290,11 @@ _skillctl() {
         _values 'subcommand' list ls create use rm
       fi
       ;;
+    registry)
+      if (( CURRENT == 3 )); then
+        _values 'subcommand' list ls add rm
+      fi
+      ;;
   esac
 }
 
@@ -318,7 +329,7 @@ _skillctl_completions() {
       targets="$(skillctl __complete targets 2>/dev/null)"
       _skillctl_set_compreply "$targets"
       ;;
-    edit|info|update|diff|promote|audit|doctor|pin|unpin|uninstall|rollback|split|watch)
+    edit|info|update|diff|promote|audit|doctor|pin|unpin|uninstall|rollback|split|watch|pack|export)
       local skills
       skills="$(skillctl __complete skills 2>/dev/null)"
       _skillctl_set_compreply "$skills"
@@ -416,6 +427,11 @@ _skillctl_completions() {
         _skillctl_set_compreply "list ls create use rm"
       fi
       ;;
+    registry)
+      if [[ \${COMP_CWORD} -eq 2 ]]; then
+        _skillctl_set_compreply "list ls add rm"
+      fi
+      ;;
   esac
 }
 
@@ -429,7 +445,7 @@ complete -F _skillctl_completions skillctl
 complete -c skillctl -f
 complete -c skillctl -n "__fish_use_subcommand" -a "${TOP_LEVEL_COMMANDS.join(" ")}"
 complete -c skillctl -n "__fish_seen_subcommand_from add rm; and not __fish_seen_subcommand_from global raycast private group library" -a "(skillctl __complete targets 2>/dev/null)"
-complete -c skillctl -n "__fish_seen_subcommand_from edit info update diff promote audit doctor pin unpin rollback split watch" -a "(skillctl __complete skills 2>/dev/null)"
+complete -c skillctl -n "__fish_seen_subcommand_from edit info update diff promote audit doctor pin unpin rollback split watch pack export" -a "(skillctl __complete skills 2>/dev/null)"
 complete -c skillctl -n "__fish_seen_subcommand_from rename; and test (count (commandline -opc)) -eq 2" -a "(skillctl __complete skills 2>/dev/null)"
 complete -c skillctl -n "__fish_seen_subcommand_from uninstall; and not __fish_seen_subcommand_from hook" -a "(skillctl __complete skills 2>/dev/null)"
 complete -c skillctl -n "__fish_seen_subcommand_from eval; and not __fish_seen_subcommand_from init" -a "init (skillctl __complete skills 2>/dev/null)"
@@ -449,6 +465,7 @@ complete -c skillctl -n "__fish_seen_subcommand_from group; and __fish_seen_subc
 complete -c skillctl -n "__fish_seen_subcommand_from group; and __fish_seen_subcommand_from add rm" -a "(skillctl __complete groups 2>/dev/null) (skillctl __complete skills 2>/dev/null)"
 complete -c skillctl -n "__fish_seen_subcommand_from mcp; and not __fish_seen_subcommand_from config" -a "config"
 complete -c skillctl -n "__fish_seen_subcommand_from profile; and not __fish_seen_subcommand_from list ls create use rm" -a "list ls create use rm"
+complete -c skillctl -n "__fish_seen_subcommand_from registry; and not __fish_seen_subcommand_from list ls add rm" -a "list ls add rm"
 complete -c skillctl -n "__fish_seen_subcommand_from completion" -a "zsh bash fish powershell"
 `;
   }
@@ -485,6 +502,8 @@ Register-ArgumentCompleter -Native -CommandName skillctl -ScriptBlock {
       'rollback'   { $candidates = @(skillctl __complete skills 2>$null) }
       'split'      { $candidates = @(skillctl __complete skills 2>$null) }
       'watch'      { $candidates = @(skillctl __complete skills 2>$null) }
+      'pack'       { $candidates = @(skillctl __complete skills 2>$null) }
+      'export'     { $candidates = @(skillctl __complete skills 2>$null) }
       'rename'     { $candidates = if ($tokens.Count -le 3 -and $wordToComplete -ne '' -or $tokens.Count -eq 2) { @(skillctl __complete skills 2>$null) } else { @() } }
       'eval'       { $candidates = if ($tokens.Count -le 3 -and $wordToComplete -ne '' -or $tokens.Count -eq 2) { @('init') + @(skillctl __complete skills 2>$null) } else { @(skillctl __complete skills 2>$null) } }
       'global'     { $candidates = if ($tokens.Count -le 3 -and $wordToComplete -ne '' -or $tokens.Count -eq 2) { @('list','ls','add','rm','sync') } elseif ($sub2 -in @('add','rm')) { @(skillctl __complete targets 2>$null) } else { @() } }
@@ -495,6 +514,7 @@ Register-ArgumentCompleter -Native -CommandName skillctl -ScriptBlock {
       'library'    { $candidates = if ($tokens.Count -le 3 -and $wordToComplete -ne '' -or $tokens.Count -eq 2) { @('sync','export-plugin','rm') } elseif ($sub2 -eq 'rm') { @(skillctl __complete skills 2>$null) } else { @() } }
       'mcp'        { $candidates = if ($tokens.Count -le 3 -and $wordToComplete -ne '' -or $tokens.Count -eq 2) { @('config') } else { @() } }
       'profile'    { $candidates = if ($tokens.Count -le 3 -and $wordToComplete -ne '' -or $tokens.Count -eq 2) { @('list','ls','create','use','rm') } else { @() } }
+      'registry'   { $candidates = if ($tokens.Count -le 3 -and $wordToComplete -ne '' -or $tokens.Count -eq 2) { @('list','ls','add','rm') } else { @() } }
       'completion' { $candidates = @('zsh','bash','fish','powershell') }
       default      { $candidates = @() }
     }

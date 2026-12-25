@@ -358,6 +358,26 @@ try {
     throw new Error(`Unexpected report --json output: ${JSON.stringify(reportJson)}`);
   }
 
+  // 6f6. v0.23.0 pack, registry, export, and archive install
+  const packedArchivePath = path.join(tmpRoot, "smoke-beta.skill");
+  const packJson = JSON.parse(runCli(["pack", "smoke-beta", "--out", packedArchivePath, "--json"]));
+  if (!packJson.packed || packJson.format !== "skill" || !fs.existsSync(packedArchivePath)) {
+    throw new Error(`Unexpected pack --json output: ${JSON.stringify(packJson)}`);
+  }
+  const registryListJson = JSON.parse(runCli(["registry", "list", "--json"]));
+  if (
+    !Array.isArray(registryListJson.registries) ||
+    !registryListJson.registries.some((r) => r.name === "skills.sh")
+  ) {
+    throw new Error(`Unexpected registry list --json output: ${JSON.stringify(registryListJson)}`);
+  }
+  const exportDryJson = JSON.parse(
+    runCli(["export", "smoke-beta", "--format", "cursor-mdc", "--dry-run", "--json"]),
+  );
+  if (!exportDryJson.dryRun || exportDryJson.exported?.length !== 1) {
+    throw new Error(`Unexpected export --dry-run --json output: ${JSON.stringify(exportDryJson)}`);
+  }
+
   // 6g. `uninstall --yes --json` removes the skill cleanly from library
   const uninstallJson = JSON.parse(runCli(["uninstall", "smoke-beta", "--yes", "--json"]));
   if (
@@ -367,6 +387,13 @@ try {
   ) {
     throw new Error(`Unexpected uninstall --yes --json result: ${JSON.stringify(uninstallJson)}`);
   }
+
+  // 6h. Re-install from packed .skill archive offline
+  runCli(["install", packedArchivePath, "--offline", "--yes", "--json"]);
+  if (!fs.existsSync(path.join(smokeLibrary, "skills", "smoke-beta", "SKILL.md"))) {
+    throw new Error("Expected archive install to restore smoke-beta/SKILL.md");
+  }
+  runCli(["uninstall", "smoke-beta", "--yes", "--json"]);
 
   console.log(`✓ Packaged CLI smoke test passed (${pkg.name}@${pkg.version}, ${tgzName})`);
 } finally {

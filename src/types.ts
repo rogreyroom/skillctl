@@ -14,6 +14,11 @@ export interface EvalConfig {
   allowCommands?: boolean;
 }
 
+export interface RegistryEntry {
+  url: string;
+  trusted?: boolean;
+}
+
 export interface ProfileConfig {
   libraryPath: string;
   privateLibraryPath?: string;
@@ -37,6 +42,7 @@ export interface AppConfig {
   };
   extraTargets?: ExtraTargetsConfig;
   trustedOwners?: string[];
+  registries?: Record<string, RegistryEntry>;
   audit?: AuditPolicyConfig;
   eval?: EvalConfig;
   raycast: {

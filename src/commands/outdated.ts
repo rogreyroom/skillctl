@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import pc from "picocolors";
+import { isArchiveFileName } from "../archive.js";
 import { loadConfig } from "../config.js";
 import {
   getGitHeadSha,
@@ -135,6 +136,16 @@ export function buildUpstreamCompareUrl(
     return `https://gitlab.com/${segments.join("/")}/-/compare/${fromShort}...${toShort}`;
   }
 
+  if (host === "bitbucket.org") {
+    if (segments.length !== 2) return null;
+    return `https://bitbucket.org/${segments[0]}/${segments[1]}/branches/compare/${toShort}..${fromShort}`;
+  }
+
+  // Self-hosted HTTPS GitLab instances identified via `/-/tree/` browser URLs
+  if (repoUrl.startsWith("https://") && source.includes("/-/tree/")) {
+    return `https://${host}/${segments.join("/")}/-/compare/${fromShort}...${toShort}`;
+  }
+
   return null;
 }
 
@@ -233,6 +244,21 @@ export async function collectOutdatedDetails(
 
   for (const [source, names] of bySource) {
     const safeSource = redactUrlCredentials(source);
+    if (isArchiveFileName(source) && !/^https?:\/\//i.test(source) && !/^git@/i.test(source)) {
+      for (const name of names) {
+        const entry = index.skills[name]!;
+        details.push({
+          name,
+          source: safeSource,
+          status: "unsupported",
+          ...(entry.commit ? { localCommit: entry.commit } : {}),
+          ...(entry.pinned ? { pinned: true } : {}),
+          note: "installed from local archive (re-install with `skillctl install <archive> --overwrite`)",
+        });
+      }
+      continue;
+    }
+
     const localResolved = await resolveLocalSkillSource(source);
 
     if (localResolved) {
