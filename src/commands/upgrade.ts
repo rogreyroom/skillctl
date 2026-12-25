@@ -21,6 +21,8 @@ import { runInstallCommand } from "./install.js";
 
 export type PackageManager = "npm" | "pnpm" | "bun" | "brew";
 
+export const HOMEBREW_FORMULA = "rogreyroom/tap/skillctl";
+
 export interface UpgradeInstallDetection {
   manager: PackageManager;
   isLocalCheckout: boolean;
@@ -56,8 +58,8 @@ export function getUpgradeCommand(
   if (manager === "brew") {
     return {
       cmd: "brew",
-      args: ["upgrade", "skillctl"],
-      display: "brew upgrade skillctl",
+      args: ["upgrade", HOMEBREW_FORMULA],
+      display: `brew update && brew upgrade ${HOMEBREW_FORMULA}`,
     };
   }
   const spec = `${pkgName}@latest`;
@@ -217,6 +219,20 @@ function defaultRunInstalledSkillctl(args: string[]): void {
   });
 }
 
+function defaultReadInstalledSkillctlVersion(): string | null {
+  try {
+    const resolved = resolveInstalledSkillctlBinary();
+    const out = execFileSync(resolved.command, [...resolved.prefixArgs, "--version"], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+    const match = out.match(/\bv?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)\b/);
+    return match?.[1] ?? null;
+  } catch {
+    return null;
+  }
+}
+
 async function refreshBundledSkillsAfterUpgrade(options: {
   explicitBundled: boolean;
   global?: boolean;
@@ -338,6 +354,7 @@ export interface UpgradeCommandOptions {
   fetchFn?: typeof fetch;
   execFn?: (cmd: string, args: string[]) => void;
   runSkillctlFn?: (args: string[]) => void;
+  readInstalledVersionFn?: () => string | null;
 }
 
 export async function runUpgradeCommand(options: UpgradeCommandOptions = {}): Promise<void> {
@@ -516,15 +533,64 @@ export async function runUpgradeCommand(options: UpgradeCommandOptions = {}): Pr
       });
     });
 
+  const readInstalledVersion =
+    options.readInstalledVersionFn ??
+    (options.execFn ? () => null : defaultReadInstalledSkillctlVersion);
+
   try {
+    if (manager === "brew") {
+      try {
+        runExec("brew", ["update"]);
+      } catch (updateErr) {
+        const updateMsg = updateErr instanceof Error ? updateErr.message : String(updateErr);
+        console.error(
+          pc.yellow(
+            `! brew update failed (${sanitizeTerminalText(updateMsg)}); continuing with brew upgrade...`,
+          ),
+        );
+      }
+    }
     runExec(upgradeCmd.cmd, upgradeCmd.args);
-    console.log(`\n${pc.green("✓")} Upgraded ${pkgName} to ${pc.bold(`v${safeLatest}`)}!`);
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     console.error(pc.red(`\nUpgrade failed: ${sanitizeTerminalText(msg)}`));
     console.error(pc.dim(`  Try running manually: ${upgradeCmd.display}`));
     process.exitCode = 1;
     return;
+  }
+
+  if (manager === "brew" && updateAvailable) {
+    const installedVersion = readInstalledVersion();
+    if (installedVersion) {
+      const safeInstalled = sanitizeTerminalText(installedVersion);
+      if (compareSemver(installedVersion, currentVersion) <= 0) {
+        console.error(
+          pc.yellow(
+            `\n! Homebrew did not upgrade ${pkgName} (still at v${safeInstalled}; npm latest is v${safeLatest}).`,
+          ),
+        );
+        console.error(
+          pc.dim(
+            `  The Homebrew tap (${HOMEBREW_FORMULA}) may not have published v${safeLatest} yet.`,
+          ),
+        );
+        console.error(pc.dim(`  Try again shortly: ${upgradeCmd.display}`));
+        process.exitCode = 1;
+        return;
+      }
+      if (compareSemver(installedVersion, latest) < 0) {
+        console.log(
+          `\n${pc.yellow("!")} Upgraded ${pkgName} to ${pc.bold(`v${safeInstalled}`)}, but ${pc.bold(`v${safeLatest}`)} is not yet available in Homebrew tap (${HOMEBREW_FORMULA}).`,
+        );
+        console.log(pc.dim(`  Try again shortly: ${upgradeCmd.display}`));
+      } else {
+        console.log(`\n${pc.green("✓")} Upgraded ${pkgName} to ${pc.bold(`v${safeInstalled}`)}!`);
+      }
+    } else {
+      console.log(`\n${pc.green("✓")} Upgraded ${pkgName} to ${pc.bold(`v${safeLatest}`)}!`);
+    }
+  } else {
+    console.log(`\n${pc.green("✓")} Upgraded ${pkgName} to ${pc.bold(`v${safeLatest}`)}!`);
   }
 
   if (options.bundled !== false) {

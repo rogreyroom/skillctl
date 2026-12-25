@@ -1055,6 +1055,74 @@ describe("skillctl core", () => {
         execFn: execMock,
       });
       expect(execMock).not.toHaveBeenCalled();
+
+      // 4. Homebrew tap upgrade runs `brew update` then `brew upgrade rogreyroom/tap/skillctl`
+      //    and verifies the installed version actually changed
+      const brewPkgRoot =
+        "/opt/homebrew/Cellar/skillctl/0.5.0/libexec/lib/node_modules/@rogreyroom/skillctl";
+      execMock.mockClear();
+      const errLogs: string[] = [];
+      const errSpy = vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => {
+        errLogs.push(args.map(String).join(" "));
+      });
+      try {
+        process.exitCode = 0;
+        await runUpgradeCommand({
+          currentVersion: "0.5.0",
+          pkgRoot: brewPkgRoot,
+          argv1: "/opt/homebrew/bin/skillctl",
+          fetchFn: fetchMock,
+          execFn: execMock,
+          readInstalledVersionFn: () => "1.2.0",
+        });
+        expect(execMock).toHaveBeenNthCalledWith(1, "brew", ["update"]);
+        expect(execMock).toHaveBeenNthCalledWith(2, "brew", ["upgrade", "rogreyroom/tap/skillctl"]);
+        expect(process.exitCode).toBe(0);
+
+        // 4b. When tap is lagging and version did not change, warn and exit non-zero
+        execMock.mockClear();
+        errLogs.length = 0;
+        const skillctlMock = vi.fn();
+        await runUpgradeCommand({
+          currentVersion: "0.5.0",
+          pkgRoot: brewPkgRoot,
+          argv1: "/opt/homebrew/bin/skillctl",
+          fetchFn: fetchMock,
+          execFn: execMock,
+          runSkillctlFn: skillctlMock,
+          readInstalledVersionFn: () => "0.5.0",
+        });
+        expect(process.exitCode).toBe(1);
+        expect(errLogs.join("\n")).toContain("Homebrew did not upgrade");
+        expect(skillctlMock).not.toHaveBeenCalled();
+        process.exitCode = 0;
+
+        // 4c. If `brew update` throws (e.g. unrelated broken tap), still attempts `brew upgrade`
+        errLogs.length = 0;
+        const flakyBrewExec = vi.fn((cmd: string, args: string[]) => {
+          if (cmd === "brew" && args[0] === "update") {
+            throw new Error("unrelated tap error");
+          }
+        });
+        await runUpgradeCommand({
+          currentVersion: "0.5.0",
+          pkgRoot: brewPkgRoot,
+          argv1: "/opt/homebrew/bin/skillctl",
+          fetchFn: fetchMock,
+          execFn: flakyBrewExec,
+          readInstalledVersionFn: () => "1.2.0",
+        });
+        expect(flakyBrewExec).toHaveBeenNthCalledWith(1, "brew", ["update"]);
+        expect(flakyBrewExec).toHaveBeenNthCalledWith(2, "brew", [
+          "upgrade",
+          "rogreyroom/tap/skillctl",
+        ]);
+        expect(errLogs.join("\n")).toContain("brew update failed");
+        expect(process.exitCode).toBe(0);
+      } finally {
+        errSpy.mockRestore();
+        process.exitCode = 0;
+      }
     } finally {
       logSpy.mockRestore();
     }

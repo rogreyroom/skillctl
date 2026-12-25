@@ -505,7 +505,9 @@ describe("v1.0.0 security & correctness hardening (Pass 1 regressions)", () => {
       "/opt/homebrew/bin/skillctl",
     );
     expect(brewDetect.manager).toBe("brew");
-    expect(getUpgradeCommand("brew").display).toBe("brew upgrade skillctl");
+    expect(getUpgradeCommand("brew").display).toBe(
+      "brew update && brew upgrade rogreyroom/tap/skillctl",
+    );
 
     // 7. route bounds pairwise collisions on large libraries (no O(N^2) JSON explosion)
     const manySkills = Array.from({ length: 120 }, (_, i) => ({
