@@ -19,6 +19,17 @@ function parseStrictPositiveInt(val: string): number {
   return parsed;
 }
 
+function parseStrictPort(val: string): number {
+  if (!/^\d+$/.test(val.trim())) {
+    throw new InvalidArgumentError(`Expected an integer port (0-65535), got "${val}".`);
+  }
+  const parsed = Number.parseInt(val.trim(), 10);
+  if (!Number.isInteger(parsed) || parsed < 0 || parsed > 65535) {
+    throw new InvalidArgumentError(`Port must be between 0 and 65535, got "${val}".`);
+  }
+  return parsed;
+}
+
 function parseStrictPositiveFloat(val: string): number {
   if (!/^\d+(?:\.\d+)?$/.test(val.trim())) {
     throw new InvalidArgumentError(`Expected a positive number, got "${val}".`);
@@ -904,6 +915,27 @@ export function createProgram(): Command {
     .option("--no-private", "Exclude private skills from the generated report")
     .option("--json", "Output structured report data as JSON instead of HTML")
     .action(lazy(() => import("./commands/report.js").then((m) => m.runReportCommand)));
+
+  program
+    .command("web")
+    .description(
+      "Launch a local read-only Web Inspector (127.0.0.1) to browse skills, budgets, audits, collisions, and evals",
+    )
+    .option(
+      "--port <port>",
+      "Local port to bind on 127.0.0.1 (0 for ephemeral port)",
+      parseStrictPort,
+    )
+    .option("-p, --project", "Inspect skills active in the current project instead of full library")
+    .option("--dir <path>", "Target project directory (with --project)")
+    .option(
+      "--policy <path>",
+      "Path to an additive organization audit policy file (.skillctl-audit.yaml)",
+    )
+    .option("--no-allowlist", "Bypass auditIgnore suppressions in index.yaml")
+    .option("--no-private", "Exclude private skills from the Web Inspector")
+    .option("--no-open", "Do not automatically open the Web Inspector in your browser")
+    .action(lazy(() => import("./commands/web.js").then((m) => m.runWebCommand)));
 
   program
     .command("doctor [skills...]")

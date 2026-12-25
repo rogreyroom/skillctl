@@ -121,8 +121,9 @@ skillctl eval init [skill] [--overwrite] [--json]
 skillctl eval [skills...] [--strict|--ci] [--format text|json|junit|markdown] [--json]
 skillctl eval <skill> --agent <claude|codex|gemini|opencode> [--compare baseline|snapshot:<id>] [--live-triggers] [--judge-agent <agent>] [--allow-commands] [--concurrency <n>] [--timeout <seconds>]
 
-# Static offline HTML report (token budget, security audit, domains, collisions & evals)
+# Static offline HTML report & local read-only Web Inspector (127.0.0.1)
 skillctl report [--html] [--out <path>] [--open] [--project] [--dir <path>] [--policy <path>] [--json]
+skillctl web [--port <port>] [--project] [--dir <path>] [--policy <path>] [--no-private] [--no-open]
 
 # Portable skill archives & one-way rule exporters
 skillctl pack [skill] [--out <path>] [--format skill|zip|tar.gz] [--include-private] [--allow-unsafe] [--json]

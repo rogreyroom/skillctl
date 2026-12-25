@@ -52,6 +52,7 @@ export const TOP_LEVEL_COMMANDS = [
   "audit",
   "eval",
   "report",
+  "web",
   "doctor",
   "mcp",
   "profile",
@@ -155,6 +156,7 @@ _skillctl() {
     'audit:Scan skills for prompt injection, hidden Unicode, and unsafe shell patterns'
     'eval:Validate evals.yaml harnesses and run trigger/agent evaluations'
     'report:Generate a self-contained offline HTML report (budget, audit, domains, collisions, evals)'
+    'web:Launch local read-only Web Inspector on 127.0.0.1'
     'doctor:Check and fix broken links, duplicates, collisions, and drift'
     'mcp:Run local read-only stdio MCP server or print client config'
     'profile:Manage named profiles (library sets, overlays, and agent targets)'

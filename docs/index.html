@@ -2388,7 +2388,7 @@
             <span class="search-kbd" aria-hidden="true">/</span>
           </div>
           <!-- sync-docs:start cmd-count -->
-          <span class="section-kicker tnum" id="cmd-count">48 COMMANDS</span>
+          <span class="section-kicker tnum" id="cmd-count">49 COMMANDS</span>
           <!-- sync-docs:end cmd-count -->
         </div>
 
@@ -4902,6 +4902,16 @@ jobs:
         examples: [
           { cmd: "skillctl export --project --format cursor-mdc", note: "Export active project skills to .cursor/rules/*.mdc" },
           { cmd: "skillctl export --project --format copilot-instructions --dry-run", note: "Preview GitHub Copilot .instructions.md exports" }
+        ]
+      },
+      {
+        base: "skillctl web",
+        args: ["--port <port>", "-p, --project", "--dir <path>", "--policy <path>", "--no-allowlist", "--no-private"],
+        copy: "skillctl web",
+        cat: "library",
+        desc: "Launch a local read-only Web Inspector (127.0.0.1) to browse skills, budgets, audits, collisions, and evals",
+        examples: [
+          { cmd: "skillctl web", note: "Launch a local read-only Web Inspector (127.0.0.1) to browse skills, budgets, audits, collisions, and evals" }
         ]
       }
     ];

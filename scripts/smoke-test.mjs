@@ -147,6 +147,7 @@ try {
     "watch",
     "mcp",
     "profile",
+    "web",
   ]) {
     if (!helpOut.includes(cmd)) {
       throw new Error(`Expected "${cmd}" in --help output`);
@@ -437,6 +438,10 @@ try {
   const reportJson = JSON.parse(runCli(["report", "--json"]));
   if (!reportJson.summary || typeof reportJson.summary.totalSkills !== "number") {
     throw new Error(`Unexpected report --json output: ${JSON.stringify(reportJson)}`);
+  }
+  const webHelp = runCli(["web", "--help"]);
+  if (!webHelp.includes("--port") || !webHelp.includes("--no-private")) {
+    throw new Error(`Unexpected web --help output:\n${webHelp}`);
   }
 
   // 6f6. v0.23.0 pack, registry, export, and archive install

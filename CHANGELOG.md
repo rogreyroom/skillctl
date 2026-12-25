@@ -5,6 +5,17 @@ All notable changes to `skillctl` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.0] - 2026-12-25
+
+### Added
+- **Local Read-Only Web Inspector (`skillctl web`)**:
+  - Added `skillctl web [--port <port>] [--project] [--dir <path>] [--policy <path>] [--no-private] [--no-allowlist] [--no-open]` powered by a zero-dependency `node:http` server bound strictly to `127.0.0.1` on an ephemeral (or configured) port.
+  - Provides a self-contained, zero-CDN interactive Studio UI with 5 tabs: **Overview & Token Budget**, **Skills Explorer** (search, `#tag`/`@group`/dynamic scope filters, safe escape-first Markdown preview of `SKILL.md` & `references/`), **Security Audit & External Domains**, **Live Trigger Router & Collision Matrix**, and **Evals**.
+  - **Defense-in-Depth Security Controls**: strict `Host` header allowlist (anti-DNS-rebinding), `Origin` and `Sec-Fetch-Site` validation (anti-CSRF), 256-bit per-session token with `HttpOnly; SameSite=Strict` port-scoped cookie bootstrap, per-request CSP nonces (`default-src 'none'; frame-ancestors 'none'`), strict `application/json` media-type & 4 KiB body caps, `O_NOFOLLOW | O_NONBLOCK` + `dev`/`ino` + `realpath` file reads, strict `--project` and `--no-private` scope isolation, and zero filesystem writes.
+
+### Fixed
+- **Project-mode `--no-private` parity (`src/commands/report.ts`)**: `collectReportData` now uniformly honors `index.yaml` `private: true` and manifest-private entries across `index.global`, shared, and local manifests in `--project --no-private` mode.
+
 ## [1.0.1] - 2026-12-25
 
 ### Fixed & Improved

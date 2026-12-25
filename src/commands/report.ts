@@ -544,7 +544,22 @@ function openFileInBrowser(absFilePath: string): Promise<void> {
   });
 }
 
-export async function runReportCommand(options: ReportCommandOptions = {}): Promise<void> {
+export interface CollectedReportSkill {
+  info: SkillInfo;
+  scopes: string[];
+  allowIgnore: boolean;
+  isLibrary: boolean;
+  isPrivate: boolean;
+}
+
+export async function collectReportData(
+  options: Pick<ReportCommandOptions, "project" | "dir" | "allowlist" | "private" | "policy"> = {},
+): Promise<{
+  reportData: ReportData;
+  resolvedProjectDir?: string;
+  collectedSkills: Map<string, CollectedReportSkill>;
+  policy: LoadedAuditPolicy | null;
+}> {
   const config = await loadConfig();
   const privateLibraryPath = getPrivateLibraryPath(config);
   const index = await loadLibraryIndex(config.libraryPath);
@@ -601,15 +616,29 @@ export async function runReportCommand(options: ReportCommandOptions = {}): Prom
       }
     };
 
+    const manifestPrivateNames = new Set<string>();
+    for (const [k, v] of Object.entries(existing.shared?.skills ?? {})) {
+      if (v?.private) manifestPrivateNames.add(k);
+    }
+    for (const [k, v] of Object.entries(existing.local?.skills ?? {})) {
+      if (v?.private) manifestPrivateNames.add(k);
+    }
+    const isEffectivelyPrivate = (name: string, lib?: SkillInfo): boolean =>
+      Boolean(
+        lib?.isPrivate ||
+        (!lib?.isReadOnly && Object.hasOwn(index.skills, name) && index.skills[name]?.private) ||
+        manifestPrivateNames.has(name),
+      );
+
     for (const name of index.global) {
       const lib = skillByName.get(name);
-      if (lib && (includePrivate || !lib.isPrivate)) {
+      if (lib && (includePrivate || !isEffectivelyPrivate(name, lib))) {
         add(name, lib, "global", !lib.isReadOnly, false, !lib.isReadOnly);
       }
     }
     for (const [name, entry] of Object.entries(existing.shared?.skills ?? {})) {
       const lib = skillByName.get(name);
-      if (!includePrivate && (entry.private || lib?.isPrivate)) continue;
+      if (!includePrivate && isEffectivelyPrivate(name, lib)) continue;
       if (entry.mode === "copy" && isSafeSkillSegment(name)) {
         const diskDir = resolveSafeChildPath(projectAgentsDir, name);
         if (await pathExists(diskDir)) {
@@ -620,7 +649,10 @@ export async function runReportCommand(options: ReportCommandOptions = {}): Prom
                 computeDirHash(diskDir),
                 computeDirHash(lib.dirPath),
               ]);
-              matchesLibrary = diskHash === libHash;
+              const recordedHash = Object.hasOwn(index.skills, name)
+                ? index.skills[name]?.hash
+                : undefined;
+              matchesLibrary = diskHash === libHash && (!recordedHash || diskHash === recordedHash);
             } catch {
               matchesLibrary = false;
             }
@@ -631,7 +663,7 @@ export async function runReportCommand(options: ReportCommandOptions = {}): Prom
             `repo:${entry.mode}`,
             matchesLibrary,
             true,
-            false,
+            !lib?.isReadOnly,
           );
           continue;
         }
@@ -640,7 +672,7 @@ export async function runReportCommand(options: ReportCommandOptions = {}): Prom
     }
     for (const [name, entry] of Object.entries(existing.local?.skills ?? {})) {
       const lib = skillByName.get(name);
-      if (!includePrivate && (entry.private || lib?.isPrivate)) continue;
+      if (!includePrivate && isEffectivelyPrivate(name, lib)) continue;
       const tag = entry.temp ? "temp" : `local:${entry.mode}`;
       if (entry.temp && isSafeSkillSegment(name)) {
         const tempDir = resolveSafeChildPath(projectTempDir, name);
@@ -700,24 +732,18 @@ export async function runReportCommand(options: ReportCommandOptions = {}): Prom
 
   // Load org audit policy if present
   let policy: LoadedAuditPolicy | null = null;
-  try {
-    if (options.policy) {
-      policy = await loadAuditPolicy(options.policy);
+  if (options.policy) {
+    policy = await loadAuditPolicy(options.policy);
+  } else {
+    const searchDirs: string[] = [];
+    if (scope === "project" && resolvedProjectDir) {
+      searchDirs.push(resolvedProjectDir);
+      const enclosing = await findEnclosingGitRepo(resolvedProjectDir);
+      if (enclosing) searchDirs.push(enclosing.repoRoot);
     } else {
-      const searchDirs: string[] = [];
-      if (scope === "project" && resolvedProjectDir) {
-        searchDirs.push(resolvedProjectDir);
-        const enclosing = await findEnclosingGitRepo(resolvedProjectDir);
-        if (enclosing) searchDirs.push(enclosing.repoRoot);
-      } else {
-        searchDirs.push(config.libraryPath);
-      }
-      policy = await discoverAuditPolicy(searchDirs);
+      searchDirs.push(config.libraryPath);
     }
-  } catch (err) {
-    console.error(pc.red(err instanceof Error ? err.message : String(err)));
-    process.exitCode = 1;
-    return;
+    policy = await discoverAuditPolicy(searchDirs);
   }
 
   const budget: ReportBudgetRow[] = [];
@@ -842,6 +868,38 @@ export async function runReportCommand(options: ReportCommandOptions = {}): Prom
     evals: evalReports,
   };
 
+  const collectedSkills = new Map<string, CollectedReportSkill>();
+  for (const [name, item] of collected) {
+    const isPriv = Boolean(
+      item.info.isPrivate ||
+      (!item.info.isReadOnly && Object.hasOwn(index.skills, name) && index.skills[name]?.private) ||
+      item.scopes.has("private"),
+    );
+    collectedSkills.set(name, {
+      info: item.info,
+      scopes: [...item.scopes].sort(),
+      allowIgnore: item.allowIgnore,
+      isLibrary: item.isLibrary,
+      isPrivate: isPriv,
+    });
+  }
+
+  return { reportData, resolvedProjectDir, collectedSkills, policy };
+}
+
+export async function runReportCommand(options: ReportCommandOptions = {}): Promise<void> {
+  let reportData: ReportData;
+  let resolvedProjectDir: string | undefined;
+  try {
+    const collected = await collectReportData(options);
+    reportData = collected.reportData;
+    resolvedProjectDir = collected.resolvedProjectDir;
+  } catch (err) {
+    console.error(pc.red(err instanceof Error ? err.message : String(err)));
+    process.exitCode = 1;
+    return;
+  }
+
   if (options.json) {
     console.log(JSON.stringify(reportData, null, 2));
     return;
@@ -945,7 +1003,7 @@ export async function runReportCommand(options: ReportCommandOptions = {}): Prom
   );
   console.log(
     pc.dim(
-      `  ${reportData.summary.totalSkills} skill(s) · ${reportData.summary.totalDescriptionTokens.toLocaleString("en-US")} always-on tokens · ${auditCritical} critical / ${auditWarn} warn · ${domains.length} domain(s) · ${collisions.length} collision(s)`,
+      `  ${reportData.summary.totalSkills} skill(s) · ${reportData.summary.totalDescriptionTokens.toLocaleString("en-US")} always-on tokens · ${reportData.summary.auditCritical} critical / ${reportData.summary.auditWarn} warn · ${reportData.summary.externalDomains} domain(s) · ${reportData.summary.collisionCount} collision(s)`,
     ),
   );
 
