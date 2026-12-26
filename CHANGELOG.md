@@ -5,6 +5,17 @@ All notable changes to `skillctl` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.1] - 2026-12-26
+
+### Fixed & Improved
+- **Cross-Manager Binary Conflict Guard in `skillctl upgrade` (`src/commands/upgrade.ts`)**:
+  - Added pre-flight binary ownership detection (`inspectBinConflictAtPath`) before running `npm install -g` or `brew upgrade`, preventing raw `EEXIST` crashes when `/opt/homebrew/bin/skillctl` (or another global bin path) is owned by a different package manager. Prints actionable commands to upgrade with the owning manager or cleanly uninstall and switch.
+  - Added `opt/skillctl` recognition to `detectInstallMethod` and improved `EEXIST` fallback guidance when an installer fails on an existing binary.
+  - Note for Homebrew users upgrading from `<= 0.23.0`: run `brew update && brew upgrade rogreyroom/tap/skillctl` once; newer versions automatically detect Homebrew on `skillctl upgrade`.
+- **Homebrew Upgrade Reliability (`src/commands/upgrade.ts`)**:
+  - Runs `brew update` before `brew upgrade rogreyroom/tap/skillctl` and verifies that the installed version actually changed, warning when the Homebrew tap is still lagging behind npm.
+- **Documentation**: Synced `README.md` and interactive `docs/` with v1.1 features.
+
 ## [1.1.0] - 2026-12-25
 
 ### Added

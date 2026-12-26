@@ -28,6 +28,35 @@ export interface UpgradeInstallDetection {
   isLocalCheckout: boolean;
 }
 
+const HOMEBREW_PATH_RE =
+  /(?:^|\/)(?:cellar\/skillctl|homebrew\/cellar\/skillctl|\.linuxbrew\/cellar\/skillctl|opt\/skillctl)(?:\/|$)/;
+const PNPM_PATH_RE = /(?:^|[/.])pnpm(?:\/|$)/;
+const BUN_PATH_RE = /(?:^|[/.])bun(?:\/|$)/;
+const NPM_SKILLCTL_PATH_RE = /(?:^|\/)node_modules\/@rogreyroom\/skillctl(?:\/|$)/;
+
+export interface UpgradeBinConflict {
+  binPath: string;
+  resolvedTarget: string | null;
+  existingManager: PackageManager | "unknown";
+  targetManager: PackageManager;
+}
+
+function classifyManagerFromNormalizedPath(normalized: string): PackageManager | null {
+  if (HOMEBREW_PATH_RE.test(normalized)) {
+    return "brew";
+  }
+  if (PNPM_PATH_RE.test(normalized)) {
+    return "pnpm";
+  }
+  if (BUN_PATH_RE.test(normalized)) {
+    return "bun";
+  }
+  if (NPM_SKILLCTL_PATH_RE.test(normalized)) {
+    return "npm";
+  }
+  return null;
+}
+
 export function detectInstallMethod(
   pkgRoot: string = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../.."),
   argv1: string = process.argv[1] ?? "",
@@ -35,20 +64,175 @@ export function detectInstallMethod(
   const isLocalCheckout = fs.existsSync(path.join(pkgRoot, ".git"));
   const normalized = `${pkgRoot}\0${argv1}`.replace(/\\/g, "/").toLowerCase();
 
-  if (
-    /(?:^|\/)(?:cellar\/skillctl|homebrew\/cellar\/skillctl|\.linuxbrew\/cellar\/skillctl)(?:\/|$)/.test(
-      normalized,
-    )
-  ) {
+  if (HOMEBREW_PATH_RE.test(normalized)) {
     return { manager: "brew", isLocalCheckout };
   }
-  if (/(?:^|[/.])pnpm(?:\/|$)/.test(normalized)) {
+  if (PNPM_PATH_RE.test(normalized)) {
     return { manager: "pnpm", isLocalCheckout };
   }
-  if (/(?:^|[/.])bun(?:\/|$)/.test(normalized)) {
+  if (BUN_PATH_RE.test(normalized)) {
     return { manager: "bun", isLocalCheckout };
   }
   return { manager: "npm", isLocalCheckout };
+}
+
+function getUninstallCommand(manager: PackageManager, pkgName: string = PKG_NAME): string {
+  if (manager === "brew") return "brew uninstall skillctl";
+  if (manager === "pnpm") return `pnpm remove -g ${pkgName}`;
+  if (manager === "bun") return `bun remove -g ${pkgName}`;
+  return `npm uninstall -g ${pkgName}`;
+}
+
+function getManagerDisplayName(manager: PackageManager | "unknown"): string {
+  if (manager === "brew") return "Homebrew";
+  return manager;
+}
+
+export function inspectBinConflictAtPath(
+  binPath: string,
+  targetManager: PackageManager,
+): UpgradeBinConflict | null {
+  let stat: fs.Stats;
+  try {
+    stat = fs.lstatSync(binPath);
+  } catch {
+    return null;
+  }
+
+  let linkTarget: string | null = null;
+  let realPath: string | null = null;
+  if (stat.isSymbolicLink()) {
+    try {
+      linkTarget = fs.readlinkSync(binPath);
+    } catch {
+      linkTarget = null;
+    }
+    try {
+      realPath = fs.realpathSync(binPath);
+    } catch {
+      realPath = linkTarget ? path.resolve(path.dirname(binPath), linkTarget) : null;
+    }
+  } else {
+    try {
+      realPath = fs.realpathSync(binPath);
+    } catch {
+      realPath = binPath;
+    }
+  }
+
+  const probe = [linkTarget, realPath].filter(Boolean).join("\0").replace(/\\/g, "/").toLowerCase();
+  let existingManager: PackageManager | "unknown" =
+    classifyManagerFromNormalizedPath(probe) ?? "unknown";
+
+  if (existingManager === "unknown" && stat.isFile() && /\.(?:cmd|bat|ps1)$/i.test(binPath)) {
+    try {
+      const content = fs
+        .readFileSync(binPath, "utf8")
+        .slice(0, 2048)
+        .replace(/\\/g, "/")
+        .toLowerCase();
+      existingManager = classifyManagerFromNormalizedPath(content) ?? "unknown";
+    } catch {
+      // ignore unreadable shim
+    }
+  }
+
+  if (existingManager === targetManager) {
+    return null;
+  }
+
+  return {
+    binPath,
+    resolvedTarget: realPath ?? linkTarget,
+    existingManager,
+    targetManager,
+  };
+}
+
+function runPrefixQuery(cmd: string, args: string[]): string | null {
+  try {
+    if (process.platform === "win32" && cmd === "npm") {
+      const npmCliJs = path.join(
+        path.dirname(process.execPath),
+        "node_modules",
+        "npm",
+        "bin",
+        "npm-cli.js",
+      );
+      if (fs.existsSync(npmCliJs)) {
+        const out = execFileSync(process.execPath, [npmCliJs, ...args], {
+          encoding: "utf8",
+          stdio: ["ignore", "pipe", "ignore"],
+        }).trim();
+        return out || null;
+      }
+    }
+    const out = execFileSync(cmd, args, {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      shell: process.platform === "win32",
+    }).trim();
+    return out || null;
+  } catch {
+    return null;
+  }
+}
+
+function defaultDetectUpgradeBinConflict(targetManager: PackageManager): UpgradeBinConflict | null {
+  if (targetManager === "npm") {
+    const prefix = runPrefixQuery("npm", ["prefix", "-g"]);
+    if (!prefix) return null;
+    const candidates =
+      process.platform === "win32"
+        ? [path.join(prefix, "skillctl.cmd"), path.join(prefix, "skillctl")]
+        : [path.join(prefix, "bin", "skillctl")];
+    for (const binPath of candidates) {
+      const conflict = inspectBinConflictAtPath(binPath, targetManager);
+      if (conflict) return conflict;
+    }
+    return null;
+  }
+
+  if (targetManager === "brew") {
+    const prefix = runPrefixQuery("brew", ["--prefix"]);
+    if (!prefix) return null;
+    return inspectBinConflictAtPath(path.join(prefix, "bin", "skillctl"), targetManager);
+  }
+
+  return null;
+}
+
+function printUpgradeBinConflict(
+  conflict: UpgradeBinConflict,
+  pkgName: string,
+  upgradeDisplay: string,
+): void {
+  const safeBinPath = sanitizeTerminalText(conflict.binPath);
+  const safeTarget = conflict.resolvedTarget ? sanitizeTerminalText(conflict.resolvedTarget) : null;
+  const targetName = getManagerDisplayName(conflict.targetManager);
+
+  if (conflict.existingManager !== "unknown") {
+    const ownerName = getManagerDisplayName(conflict.existingManager);
+    const ownerUpgrade = getUpgradeCommand(conflict.existingManager, pkgName).display;
+    const ownerUninstall = getUninstallCommand(conflict.existingManager, pkgName);
+    const targetSuffix = safeTarget && safeTarget !== safeBinPath ? ` (→ ${safeTarget})` : "";
+
+    console.error(
+      pc.yellow(
+        `\n! Cannot upgrade via ${targetName}: ${safeBinPath} is already managed by ${ownerName}${targetSuffix}.`,
+      ),
+    );
+    console.error(pc.dim(`  Upgrade with ${ownerName}: ${ownerUpgrade}`));
+    console.error(pc.dim(`  Or switch managers: ${ownerUninstall} && ${upgradeDisplay}`));
+  } else {
+    const targetSuffix = safeTarget && safeTarget !== safeBinPath ? ` (→ ${safeTarget})` : "";
+    console.error(
+      pc.yellow(
+        `\n! Cannot upgrade via ${targetName}: ${safeBinPath} already exists${targetSuffix} and is not managed by ${targetName}.`,
+      ),
+    );
+    console.error(pc.dim(`  Remove or move ${safeBinPath} first, then re-run: ${upgradeDisplay}`));
+  }
 }
 
 export function getUpgradeCommand(
@@ -355,6 +539,7 @@ export interface UpgradeCommandOptions {
   execFn?: (cmd: string, args: string[]) => void;
   runSkillctlFn?: (args: string[]) => void;
   readInstalledVersionFn?: () => string | null;
+  detectBinConflictFn?: (manager: PackageManager) => UpgradeBinConflict | null;
 }
 
 export async function runUpgradeCommand(options: UpgradeCommandOptions = {}): Promise<void> {
@@ -504,6 +689,15 @@ export async function runUpgradeCommand(options: UpgradeCommandOptions = {}): Pr
     return;
   }
 
+  const detectBinConflict =
+    options.detectBinConflictFn ?? (options.execFn ? () => null : defaultDetectUpgradeBinConflict);
+  const binConflict = detectBinConflict(manager);
+  if (binConflict) {
+    printUpgradeBinConflict(binConflict, pkgName, upgradeCmd.display);
+    process.exitCode = 1;
+    return;
+  }
+
   console.log(
     `${pc.cyan("◆")} Upgrading ${pc.bold(pkgName)}: ${pc.dim(`v${currentVersion}`)} → ${pc.green(`v${safeLatest}`)}`,
   );
@@ -554,7 +748,15 @@ export async function runUpgradeCommand(options: UpgradeCommandOptions = {}): Pr
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     console.error(pc.red(`\nUpgrade failed: ${sanitizeTerminalText(msg)}`));
-    console.error(pc.dim(`  Try running manually: ${upgradeCmd.display}`));
+    if (/\bEEXIST\b|file already exists/i.test(msg)) {
+      console.error(
+        pc.dim(
+          "  An existing skillctl binary from another package manager is blocking this install. Uninstall the other installation first (e.g. `brew uninstall skillctl`) or upgrade with the package manager that owns it.",
+        ),
+      );
+    } else {
+      console.error(pc.dim(`  Try running manually: ${upgradeCmd.display}`));
+    }
     process.exitCode = 1;
     return;
   }

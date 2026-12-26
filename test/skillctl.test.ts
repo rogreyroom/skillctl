@@ -40,6 +40,7 @@ import { runPromoteCommand } from "../src/commands/sync-loop.js";
 import {
   detectInstallMethod,
   getUpgradeCommand,
+  inspectBinConflictAtPath,
   runUpgradeCommand,
 } from "../src/commands/upgrade.js";
 import { compareSemver, shouldCheckForUpdates, startUpdateCheck } from "../src/update-check.js";
@@ -1125,6 +1126,126 @@ describe("skillctl core", () => {
       }
     } finally {
       logSpy.mockRestore();
+    }
+  });
+
+  it("detects cross-manager binary conflicts before running upgrade and gives actionable recovery hints", async () => {
+    const prefixRoot = path.join(tmpHome, "fake-prefix");
+    const binDir = path.join(prefixRoot, "bin");
+    const brewBinTarget = path.join(prefixRoot, "Cellar", "skillctl", "0.23.0", "bin", "skillctl");
+    const npmBinTarget = path.join(
+      prefixRoot,
+      "lib",
+      "node_modules",
+      "@rogreyroom",
+      "skillctl",
+      "dist",
+      "cli.js",
+    );
+    await fs.mkdir(binDir, { recursive: true });
+    await fs.mkdir(path.dirname(brewBinTarget), { recursive: true });
+    await fs.mkdir(path.dirname(npmBinTarget), { recursive: true });
+    await fs.writeFile(brewBinTarget, "#!/bin/sh\n", "utf8");
+    await fs.writeFile(npmBinTarget, "#!/usr/bin/env node\n", "utf8");
+
+    const brewSymlink = path.join(binDir, "skillctl-brew");
+    const npmSymlink = path.join(binDir, "skillctl-npm");
+    const strayFile = path.join(binDir, "skillctl-stray");
+    await fs.symlink(brewBinTarget, brewSymlink);
+    await fs.symlink(npmBinTarget, npmSymlink);
+    await fs.writeFile(strayFile, "#!/bin/sh\necho custom\n", "utf8");
+
+    // Non-existent path -> no conflict
+    expect(inspectBinConflictAtPath(path.join(binDir, "missing"), "npm")).toBeNull();
+
+    // Homebrew symlink conflicts with npm, but not with brew
+    const brewVsNpm = inspectBinConflictAtPath(brewSymlink, "npm");
+    expect(brewVsNpm).not.toBeNull();
+    expect(brewVsNpm?.existingManager).toBe("brew");
+    expect(brewVsNpm?.targetManager).toBe("npm");
+    expect(inspectBinConflictAtPath(brewSymlink, "brew")).toBeNull();
+
+    // npm symlink conflicts with brew, but not with npm
+    const npmVsBrew = inspectBinConflictAtPath(npmSymlink, "brew");
+    expect(npmVsBrew).not.toBeNull();
+    expect(npmVsBrew?.existingManager).toBe("npm");
+    expect(npmVsBrew?.targetManager).toBe("brew");
+    expect(inspectBinConflictAtPath(npmSymlink, "npm")).toBeNull();
+
+    // Stray file conflicts with npm as unknown owner
+    const strayConflict = inspectBinConflictAtPath(strayFile, "npm");
+    expect(strayConflict).not.toBeNull();
+    expect(strayConflict?.existingManager).toBe("unknown");
+
+    // Pre-flight check aborts before invoking execFn and prints recovery commands
+    const fakeGlobalPkg = path.join(tmpHome, "fake-global-npm-conflict", "skillctl");
+    await fs.mkdir(fakeGlobalPkg, { recursive: true });
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ version: "1.2.0" }),
+    })) as unknown as typeof fetch;
+    const execMock = vi.fn();
+    const errLogs: string[] = [];
+    const errSpy = vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => {
+      errLogs.push(args.map(String).join(" "));
+    });
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+
+    try {
+      process.exitCode = 0;
+      await runUpgradeCommand({
+        currentVersion: "0.23.0",
+        pkgRoot: fakeGlobalPkg,
+        argv1: "/opt/homebrew/bin/skillctl",
+        fetchFn: fetchMock,
+        execFn: execMock,
+        detectBinConflictFn: () => brewVsNpm,
+      });
+      expect(execMock).not.toHaveBeenCalled();
+      expect(process.exitCode).toBe(1);
+      const output = errLogs.join("\n");
+      expect(output).toContain("already managed by Homebrew");
+      expect(output).toContain("brew update && brew upgrade rogreyroom/tap/skillctl");
+      expect(output).toContain(
+        "brew uninstall skillctl && npm install -g @rogreyroom/skillctl@latest",
+      );
+
+      // Unknown owner conflict prints remove/move guidance
+      errLogs.length = 0;
+      process.exitCode = 0;
+      await runUpgradeCommand({
+        currentVersion: "0.23.0",
+        pkgRoot: fakeGlobalPkg,
+        argv1: "/opt/homebrew/bin/skillctl",
+        fetchFn: fetchMock,
+        execFn: execMock,
+        detectBinConflictFn: () => strayConflict,
+      });
+      expect(execMock).not.toHaveBeenCalled();
+      expect(process.exitCode).toBe(1);
+      expect(errLogs.join("\n")).toContain("Remove or move");
+
+      // Fallback when execFn throws EEXIST gives conflict hint instead of "Try running manually"
+      errLogs.length = 0;
+      process.exitCode = 0;
+      await runUpgradeCommand({
+        currentVersion: "0.23.0",
+        pkgRoot: fakeGlobalPkg,
+        argv1: "/opt/homebrew/bin/skillctl",
+        fetchFn: fetchMock,
+        execFn: () => {
+          throw new Error("EEXIST: file already exists, symlink '/opt/homebrew/bin/skillctl'");
+        },
+        detectBinConflictFn: () => null,
+      });
+      expect(process.exitCode).toBe(1);
+      const eexistOut = errLogs.join("\n");
+      expect(eexistOut).toContain("another package manager is blocking this install");
+      expect(eexistOut).not.toContain("Try running manually:");
+    } finally {
+      errSpy.mockRestore();
+      logSpy.mockRestore();
+      process.exitCode = 0;
     }
   });
 
