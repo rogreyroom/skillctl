@@ -2566,9 +2566,11 @@
         </div>
         <p class="section-lede">
           Serve your skill library directly to <strong>Claude Code</strong>, <strong>Cursor</strong>,
-          <strong>Codex</strong>, <strong>Windsurf</strong>, and <strong>Gemini CLI</strong> over local
-          stdio with progressive disclosure — list metadata first, then read full <code>SKILL.md</code>
-          and <code>references/</code> only when needed. Zero extra dependencies, strictly read-only.
+          <strong>VS Code</strong>, <strong>Codex</strong>, <strong>Windsurf</strong>,
+          <strong>Gemini CLI</strong>, <strong>OpenCode</strong>, and <strong>Cline</strong> over local
+          stdio with progressive disclosure — list metadata first, expose skills as slash-command
+          prompts, and read full <code>SKILL.md</code> + <code>references/</code> only when needed.
+          Zero extra dependencies, strictly read-only.
         </p>
 
         <div class="dl-stats sec-stats" aria-label="Local MCP server properties">
@@ -2579,13 +2581,13 @@
           </div>
           <div class="dl-stat">
             <div class="dl-stat-label">Exposed tools</div>
-            <div class="dl-stat-val">7 Read-Only</div>
-            <div class="dl-stat-sub">LIST · SEARCH · READ · ROUTE · AUDIT</div>
+            <div class="dl-stat-val">9 Read-Only</div>
+            <div class="dl-stat-sub">ANNOTATED · BUDGET · DOCTOR · AUDIT</div>
           </div>
           <div class="dl-stat">
-            <div class="dl-stat-label">Resources</div>
+            <div class="dl-stat-label">Prompts &amp; Resources</div>
             <div class="dl-stat-val">skill://</div>
-            <div class="dl-stat-sub">SKILL://&lt;NAME&gt;/SKILL.MD</div>
+            <div class="dl-stat-sub">PROMPTS · URI TEMPLATES</div>
           </div>
           <div class="dl-stat">
             <div class="dl-stat-label">Isolation</div>
@@ -2605,9 +2607,12 @@
               <div class="cmd-cats" id="mcp-client-tabs" role="tablist" aria-label="MCP client">
                 <button class="cmd-cat" type="button" role="tab" data-client="claude" data-active aria-selected="true">Claude Code</button>
                 <button class="cmd-cat" type="button" role="tab" data-client="cursor" aria-selected="false">Cursor</button>
+                <button class="cmd-cat" type="button" role="tab" data-client="vscode" aria-selected="false">VS Code</button>
                 <button class="cmd-cat" type="button" role="tab" data-client="codex" aria-selected="false">Codex</button>
                 <button class="cmd-cat" type="button" role="tab" data-client="windsurf" aria-selected="false">Windsurf</button>
                 <button class="cmd-cat" type="button" role="tab" data-client="gemini" aria-selected="false">Gemini CLI</button>
+                <button class="cmd-cat" type="button" role="tab" data-client="opencode" aria-selected="false">OpenCode</button>
+                <button class="cmd-cat" type="button" role="tab" data-client="cline" aria-selected="false">Cline</button>
               </div>
               <div class="mcp-flags" role="group" aria-label="MCP server flags">
                 <button class="chip-toggle" type="button" id="mcp-flag-offline" aria-pressed="false"><span class="chip-dot"></span>--offline</button>
@@ -2626,10 +2631,11 @@
           </div>
 
           <div class="sec-pane">
-            <h3>7 read-only tools &amp; progressive disclosure</h3>
+            <h3>9 read-only tools, prompts &amp; URI templates</h3>
             <p>
               The MCP server never mutates files, installs packages, or runs shell commands. Every
-              read is path-contained and respects <code>--no-private</code> and <code>--offline</code>:
+              tool carries MCP <code>readOnlyHint: true</code> annotations, and every read is
+              path-contained and respects <code>--no-private</code> and <code>--offline</code>:
             </p>
             <div class="mcp-tool-list">
               <div class="mcp-tool-row">
@@ -2649,6 +2655,10 @@
                 <span>Inspect active global, project, and monorepo workspace skills plus context token budgets.</span>
               </div>
               <div class="mcp-tool-row">
+                <code>get_budget</code>
+                <span>Compute always-on description and full-body token budgets, split candidates, and global-demotion savings.</span>
+              </div>
+              <div class="mcp-tool-row">
                 <code>suggest_skills</code>
                 <span>Detect uncovered stack deps, bloated <code>CLAUDE.md</code>/<code>AGENTS.md</code> sections, and missing rules.</span>
               </div>
@@ -2657,12 +2667,18 @@
                 <span>Simulate which skills match a user prompt and surface trigger collisions before execution.</span>
               </div>
               <div class="mcp-tool-row">
+                <code>doctor_check</code>
+                <span>Run read-only lint diagnostics on a skill or project plus deterministic offline <code>evals.yaml</code> trigger heuristics.</span>
+              </div>
+              <div class="mcp-tool-row">
                 <code>audit_skill</code>
-                <span>Run the 40-rule static security scanner on any library or project skill and return structured findings.</span>
+                <span>Run the 40-rule static security scanner on any library skill, honoring additive <code>.skillctl-audit.yaml</code> policies.</span>
               </div>
             </div>
             <div class="sec-gates" aria-label="MCP resource and isolation highlights">
-              <span class="sec-gate-pill">skill://&lt;name&gt;/SKILL.md</span>
+              <span class="sec-gate-pill">prompts/list + prompts/get</span>
+              <span class="sec-gate-pill">skill://{name}/SKILL.md</span>
+              <span class="sec-gate-pill">readOnlyHint: true</span>
               <span class="sec-gate-pill">--dir &lt;project&gt;</span>
               <span class="sec-gate-pill">--offline</span>
               <span class="sec-gate-pill">--no-private</span>
@@ -4837,13 +4853,13 @@ jobs:
       },
       {
         base: "skillctl mcp",
-        args: ["[config]", "--client <claude|cursor|codex|windsurf|gemini>", "--dir <path>", "--offline", "--no-private"],
+        args: ["[config]", "--client <claude|cursor|codex|windsurf|gemini|vscode|opencode|cline>", "--dir <path>", "--offline", "--no-private"],
         copy: "skillctl mcp config --client claude",
         cat: "integrations",
-        desc: "Run a zero-dependency local read-only JSON-RPC 2.0 stdio MCP server exposing 7 tools (<code>list_skills</code>, <code>search_skills</code>, <code>read_skill</code>, <code>get_project_status</code>, <code>suggest_skills</code>, <code>route_prompt</code>, <code>audit_skill</code>) and <code>skill://&lt;name&gt;/SKILL.md</code> resources, or print ready-to-paste client config via <code>skillctl mcp config</code>.",
+        desc: "Run a zero-dependency local read-only JSON-RPC 2.0 stdio MCP server exposing 9 <code>readOnlyHint</code>-annotated tools (<code>list_skills</code>, <code>search_skills</code>, <code>read_skill</code>, <code>get_project_status</code>, <code>get_budget</code>, <code>suggest_skills</code>, <code>route_prompt</code>, <code>doctor_check</code>, <code>audit_skill</code>), MCP prompts (<code>prompts/list</code>, <code>prompts/get</code>), and <code>skill://</code> resources &amp; URI templates, or print ready-to-paste client config via <code>skillctl mcp config</code>.",
         examples: [
           { cmd: "skillctl mcp --dir . --no-private", note: "Start read-only stdio MCP server pinned to current project without private skills" },
-          { cmd: "skillctl mcp config --client claude", note: "Print ready-to-paste Claude Code / .mcp.json configuration" },
+          { cmd: "skillctl mcp config --client vscode", note: "Print ready-to-paste .vscode/mcp.json configuration" },
           { cmd: "skillctl mcp config --client codex --offline", note: "Print Codex TOML MCP server snippet with --offline" }
         ]
       },
@@ -5798,9 +5814,12 @@ jobs:
       const TARGET_HINTS = {
         claude: "~/.claude.json (or .mcp.json)",
         cursor: "~/.cursor/mcp.json (or .cursor/mcp.json)",
+        vscode: ".vscode/mcp.json",
         codex: "~/.codex/config.toml",
         windsurf: "~/.codeium/windsurf/mcp_config.json",
-        gemini: "~/.gemini/settings.json"
+        gemini: "~/.gemini/settings.json",
+        opencode: "~/.config/opencode/opencode.json (or opencode.json)",
+        cline: "cline_mcp_settings.json"
       };
 
       let activeClient = "claude";
@@ -5828,6 +5847,39 @@ jobs:
           const escapedArgs = args.map((a) => JSON.stringify(a)).join(", ");
           raw = `[mcp_servers.skillctl]\ncommand = "skillctl"\nargs = [${escapedArgs}]`;
           snippetCodeEl.innerHTML = `<span class="tok-accent">[mcp_servers.skillctl]</span>\n<span class="tok-key">command</span> = <span class="tok-ok">"skillctl"</span>\n<span class="tok-key">args</span> = <span class="tok-ok">[${esc(escapedArgs)}]</span>`;
+        } else if (activeClient === "vscode") {
+          raw = JSON.stringify(
+            {
+              servers: {
+                skillctl: {
+                  type: "stdio",
+                  command: "skillctl",
+                  args
+                }
+              }
+            },
+            null,
+            2
+          );
+          const argsHtml = args.map((a) => `<span class="tok-ok">${esc(JSON.stringify(a))}</span>`).join(", ");
+          snippetCodeEl.innerHTML = `{\n  <span class="tok-key">"servers"</span>: {\n    <span class="tok-key">"skillctl"</span>: {\n      <span class="tok-key">"type"</span>: <span class="tok-ok">"stdio"</span>,\n      <span class="tok-key">"command"</span>: <span class="tok-ok">"skillctl"</span>,\n      <span class="tok-key">"args"</span>: [${argsHtml}]\n    }\n  }\n}`;
+        } else if (activeClient === "opencode") {
+          const cmd = ["skillctl", ...args];
+          raw = JSON.stringify(
+            {
+              mcp: {
+                skillctl: {
+                  type: "local",
+                  command: cmd,
+                  enabled: true
+                }
+              }
+            },
+            null,
+            2
+          );
+          const cmdHtml = cmd.map((a) => `<span class="tok-ok">${esc(JSON.stringify(a))}</span>`).join(", ");
+          snippetCodeEl.innerHTML = `{\n  <span class="tok-key">"mcp"</span>: {\n    <span class="tok-key">"skillctl"</span>: {\n      <span class="tok-key">"type"</span>: <span class="tok-ok">"local"</span>,\n      <span class="tok-key">"command"</span>: [${cmdHtml}],\n      <span class="tok-key">"enabled"</span>: <span class="tok-accent">true</span>\n    }\n  }\n}`;
         } else {
           raw = JSON.stringify(
             {

@@ -309,13 +309,20 @@ try {
     );
   }
 
-  // 6f4. v0.21.0 MCP config, live stdio handshake & named profiles
+  // 6f4. MCP config (claude + vscode), live stdio handshake (tools, prompts, resource templates) & named profiles
   const mcpConfigJson = JSON.parse(runCli(["mcp", "config", "--client", "claude", "--offline"]));
   if (
     mcpConfigJson.mcpServers?.skillctl?.command !== "skillctl" ||
     !mcpConfigJson.mcpServers?.skillctl?.args?.includes("--offline")
   ) {
     throw new Error(`Unexpected mcp config output: ${JSON.stringify(mcpConfigJson)}`);
+  }
+  const vscodeMcpJson = JSON.parse(runCli(["mcp", "config", "--client", "vscode", "--no-private"]));
+  if (
+    vscodeMcpJson.servers?.skillctl?.type !== "stdio" ||
+    !vscodeMcpJson.servers?.skillctl?.args?.includes("--no-private")
+  ) {
+    throw new Error(`Unexpected vscode mcp config output: ${JSON.stringify(vscodeMcpJson)}`);
   }
   const mcpPayload =
     [
@@ -330,6 +337,8 @@ try {
         },
       }),
       JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} }),
+      JSON.stringify({ jsonrpc: "2.0", id: 3, method: "prompts/list", params: {} }),
+      JSON.stringify({ jsonrpc: "2.0", id: 4, method: "resources/templates/list", params: {} }),
     ].join("\n") + "\n";
   const mcpStdout =
     process.platform === "win32"
@@ -354,10 +363,17 @@ try {
     .map((line) => JSON.parse(line));
   const initResp = mcpResponses.find((r) => r.id === 1);
   const toolsResp = mcpResponses.find((r) => r.id === 2);
+  const promptsResp = mcpResponses.find((r) => r.id === 3);
+  const templatesResp = mcpResponses.find((r) => r.id === 4);
   if (
     initResp?.result?.serverInfo?.name !== "skillctl" ||
+    !initResp?.result?.capabilities?.prompts ||
     !Array.isArray(toolsResp?.result?.tools) ||
-    toolsResp.result.tools.length < 7
+    toolsResp.result.tools.length < 9 ||
+    !toolsResp.result.tools.every((t) => t.annotations?.readOnlyHint === true) ||
+    !Array.isArray(promptsResp?.result?.prompts) ||
+    !Array.isArray(templatesResp?.result?.resourceTemplates) ||
+    templatesResp.result.resourceTemplates.length < 2
   ) {
     throw new Error(`Unexpected live MCP handshake output: ${mcpStdout}`);
   }

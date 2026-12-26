@@ -2,16 +2,24 @@ import { constants as fsConstants } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { applyAuditIgnore, auditSkillDir } from "../audit.js";
+import { discoverAuditPolicy } from "../audit-policy.js";
+import { computeBudgetReport } from "../commands/budget.js";
 import { simulatePromptRouting } from "../commands/route.js";
 import { loadConfig, loadMergedProjectManifest, normalizeProjectTargetPath } from "../config.js";
 import { discoverWorkspaceDirs } from "../detect.js";
+import { runDoctor } from "../doctor.js";
+import { evaluateTriggersHeuristic, loadSkillEvals } from "../evals.js";
 import {
   computeDirHash,
   estimateTokens,
+  inspectSkillDir,
+  isValidDoctorIgnoreCode,
   isValidTag,
   listLibrarySkills,
   loadLibraryIndex,
   resolveSkillSourceDir,
+  tryFixSingleLineFrontmatterDescription,
+  VALIDATION_WARN_CODES,
 } from "../library.js";
 import {
   getLibrarySkillsDir,
@@ -22,16 +30,40 @@ import {
   resolveProjectDir,
 } from "../paths.js";
 import { analyzeProjectSuggestions } from "../suggest.js";
+import type { DoctorIssue } from "../types.js";
 import { PKG_VERSION } from "../version.js";
 
 export const MAX_MCP_MESSAGE_BYTES = 1024 * 1024; // 1 MiB per JSON-RPC message
 export const MAX_MCP_READ_BYTES = 256 * 1024; // 256 KiB per file read
+export const MAX_MCP_PROMPT_TASK_CHARS = 32 * 1024; // 32 KiB per prompt task argument
 const MAX_REF_LIST_FILES = 100;
 const MAX_REF_LIST_DEPTH = 4;
 const MAX_CONCURRENT_REQUESTS = 16;
 const MAX_PENDING_LINES = 64;
 
 const SUPPORTED_PROTOCOL_VERSIONS = ["2025-03-26", "2024-11-05"] as const;
+
+export const READ_ONLY_TOOL_ANNOTATIONS = {
+  readOnlyHint: true,
+  destructiveHint: false,
+  idempotentHint: true,
+  openWorldHint: false,
+} as const;
+
+export const MCP_RESOURCE_TEMPLATES = [
+  {
+    uriTemplate: "skill://{name}/SKILL.md",
+    name: "skill-markdown",
+    description: "Read the SKILL.md instructions for any skill in your library or overlays.",
+    mimeType: "text/markdown",
+  },
+  {
+    uriTemplate: "skill://{name}/references/{path}",
+    name: "skill-reference",
+    description: "Read a reference file inside a skill's references/ directory on demand.",
+    mimeType: "text/markdown",
+  },
+] as const;
 
 export interface JsonRpcRequest {
   jsonrpc: "2.0";
@@ -63,6 +95,7 @@ export const MCP_TOOLS = [
     name: "list_skills",
     description:
       "List available AI agent skills from the central library, read-only overlays, global scope, or active project.",
+    annotations: READ_ONLY_TOOL_ANNOTATIONS,
     inputSchema: {
       type: "object",
       properties: {
@@ -88,6 +121,7 @@ export const MCP_TOOLS = [
     name: "search_skills",
     description:
       "Search local library and overlay skills by keyword across names, descriptions, tags, groups, and match rules (100% offline).",
+    annotations: READ_ONLY_TOOL_ANNOTATIONS,
     inputSchema: {
       type: "object",
       properties: {
@@ -108,6 +142,7 @@ export const MCP_TOOLS = [
     name: "read_skill",
     description:
       "Read a skill's SKILL.md or a specific bounded file inside its references/ directory (progressive disclosure, read-only).",
+    annotations: READ_ONLY_TOOL_ANNOTATIONS,
     inputSchema: {
       type: "object",
       properties: {
@@ -128,6 +163,7 @@ export const MCP_TOOLS = [
     name: "get_project_status",
     description:
       "Inspect active global and project skills, token budgets, overlays, active profile, and monorepo workspace manifests.",
+    annotations: READ_ONLY_TOOL_ANNOTATIONS,
     inputSchema: {
       type: "object",
       properties: {
@@ -140,9 +176,31 @@ export const MCP_TOOLS = [
     },
   },
   {
+    name: "get_budget",
+    description:
+      "Compute always-on description and full-body (SKILL.md + references/) token budgets, split candidates, and global-demotion savings.",
+    annotations: READ_ONLY_TOOL_ANNOTATIONS,
+    inputSchema: {
+      type: "object",
+      properties: {
+        scope: {
+          type: "string",
+          enum: ["combined", "global", "project"],
+          description: "Budget scope to evaluate (default: combined).",
+        },
+        dir: {
+          type: "string",
+          description: "Optional project directory path.",
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
     name: "suggest_skills",
     description:
       "Analyze a project for uncovered stack gaps, bloated instruction files, MCP servers without recipes, and missing match rules.",
+    annotations: READ_ONLY_TOOL_ANNOTATIONS,
     inputSchema: {
       type: "object",
       properties: {
@@ -158,6 +216,7 @@ export const MCP_TOOLS = [
     name: "route_prompt",
     description:
       "Simulate prompt routing against active global + project skills (or all library skills) and detect trigger ambiguity.",
+    annotations: READ_ONLY_TOOL_ANNOTATIONS,
     inputSchema: {
       type: "object",
       properties: {
@@ -179,9 +238,40 @@ export const MCP_TOOLS = [
     },
   },
   {
+    name: "doctor_check",
+    description:
+      "Run read-only quality linting and health diagnostics on a skill or project, including offline evals.yaml trigger heuristics (never mutates files or runs commands).",
+    annotations: READ_ONLY_TOOL_ANNOTATIONS,
+    inputSchema: {
+      type: "object",
+      properties: {
+        name: {
+          type: "string",
+          description:
+            "Optional kebab-case skill name to lint individually; omit to check the active project and global setup.",
+        },
+        dir: {
+          type: "string",
+          description: "Optional project directory path (used when name is omitted).",
+        },
+        noAllowlist: {
+          type: "boolean",
+          description: "Bypass per-skill doctorIgnore allowlist in index.yaml (default: false).",
+        },
+        includeEvals: {
+          type: "boolean",
+          description:
+            "Include deterministic offline evals.yaml schema and trigger heuristic checks (default: true).",
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
     name: "audit_skill",
     description:
-      "Run the 100% local static security scanner on a skill directory (read-only, never executes scripts).",
+      "Run the 100% local static security scanner on a skill directory, honoring additive .skillctl-audit.yaml policies (read-only, never executes scripts).",
+    annotations: READ_ONLY_TOOL_ANNOTATIONS,
     inputSchema: {
       type: "object",
       properties: {
@@ -192,6 +282,10 @@ export const MCP_TOOLS = [
         noAllowlist: {
           type: "boolean",
           description: "Bypass per-skill auditIgnore allowlist in index.yaml (default: false).",
+        },
+        dir: {
+          type: "string",
+          description: "Optional project directory path for discovering .skillctl-audit.yaml.",
         },
       },
       required: ["name"],
@@ -416,7 +510,7 @@ async function isResolvedSkillPrivate(
 export async function readSkillFileSafe(
   skillName: string,
   requestedFile?: string,
-  options: { noPrivate?: boolean } = {},
+  options: { noPrivate?: boolean; manifestPrivateNames?: Set<string> } = {},
 ): Promise<{
   name: string;
   file: string;
@@ -445,7 +539,9 @@ export async function readSkillFileSafe(
       throw new Error(`Overlay skill "${skillName}" resolves outside its library root.`);
     }
   }
-  const effectivePrivate = await isResolvedSkillPrivate(config, index, skillName, resolved);
+  const effectivePrivate =
+    (await isResolvedSkillPrivate(config, index, skillName, resolved)) ||
+    Boolean(options.manifestPrivateNames?.has(skillName));
   if (options.noPrivate && effectivePrivate) {
     throw new Error(`Skill "${skillName}" not found in library.`);
   }
@@ -545,6 +641,53 @@ async function resolveToolProjectDir(dirArg: unknown, ctx: McpServerContext): Pr
     return resolved;
   }
   return resolveProjectDir(ctx.defaultProjectDir);
+}
+
+async function collectManifestPrivateNames(
+  ctx: McpServerContext,
+  explicitProjectDir?: string,
+): Promise<Set<string>> {
+  const out = new Set<string>();
+  if (!ctx.noPrivate) return out;
+  try {
+    const projectDir = explicitProjectDir ?? (await resolveProjectDir(ctx.defaultProjectDir));
+    const existing = await loadMergedProjectManifest(projectDir);
+    for (const [k, v] of Object.entries(existing.shared?.skills ?? {})) {
+      if (v?.private) out.add(k);
+    }
+    for (const [k, v] of Object.entries(existing.local?.skills ?? {})) {
+      if (v?.private) out.add(k);
+    }
+  } catch {
+    // ignore missing/unreadable manifest
+  }
+  return out;
+}
+
+async function isOverlayDirContained(sourceLibrary: string, skillDir: string): Promise<boolean> {
+  try {
+    const [realOverlayRoot, realDir] = await Promise.all([
+      fs.realpath(getLibrarySkillsDir(sourceLibrary)),
+      fs.realpath(skillDir),
+    ]);
+    return isPathInside(realDir, realOverlayRoot);
+  } catch {
+    return false;
+  }
+}
+
+async function checkSkillTampered(resolvedDir: string, recordedHash: string): Promise<boolean> {
+  try {
+    const st = await fs.lstat(resolvedDir);
+    if (st.isSymbolicLink() || !st.isDirectory()) {
+      return true;
+    }
+    const actualHash = await computeDirHash(resolvedDir);
+    return actualHash !== recordedHash;
+  } catch {
+    // Fail-closed: unreadable or unhashable tracked skill directory is treated as tampered
+    return true;
+  }
 }
 
 async function handleToolCall(
@@ -666,9 +809,10 @@ async function handleToolCall(
       throw new Error(`Invalid tag "${rawTag}": must be kebab-case.`);
     }
 
+    const manifestPrivateNames = await collectManifestPrivateNames(ctx);
     const skills = (
       await listLibrarySkills(config.libraryPath, privateLibraryPath, config.extraLibraries)
-    ).filter((s) => !ctx.noPrivate || !isSkillPrivate(s));
+    ).filter((s) => !ctx.noPrivate || !isSkillPrivate(s, manifestPrivateNames));
 
     const needle = query.toLowerCase();
     const skillGroups = new Map<string, string[]>();
@@ -719,7 +863,8 @@ async function handleToolCall(
   if (toolName === "read_skill") {
     const name = (readOptionalStringArg(args, "name") ?? "").trim();
     const file = readOptionalStringArg(args, "file");
-    return readSkillFileSafe(name, file, { noPrivate: ctx.noPrivate });
+    const manifestPrivateNames = await collectManifestPrivateNames(ctx);
+    return readSkillFileSafe(name, file, { noPrivate: ctx.noPrivate, manifestPrivateNames });
   }
 
   if (toolName === "get_project_status") {
@@ -816,22 +961,16 @@ async function handleToolCall(
     for (const [k, v] of Object.entries(index.skills)) {
       if (v?.private) privateNames.add(k);
     }
+    if (ctx.noPrivate) {
+      for (const n of await collectManifestPrivateNames(ctx, projectDir)) {
+        privateNames.add(n);
+      }
+    }
     const librarySkills = allLibrarySkills.filter(
       (s) => !ctx.noPrivate || !privateNames.has(s.name),
     );
     const result = await analyzeProjectSuggestions(projectDir, config, librarySkills);
     if (ctx.noPrivate) {
-      try {
-        const existing = await loadMergedProjectManifest(projectDir);
-        for (const [k, v] of Object.entries(existing.shared?.skills ?? {})) {
-          if (v?.private) privateNames.add(k);
-        }
-        for (const [k, v] of Object.entries(existing.local?.skills ?? {})) {
-          if (v?.private) privateNames.add(k);
-        }
-      } catch {
-        // ignore unreadable manifest
-      }
       return {
         ...result,
         activeSkills: result.activeSkills.filter((n) => !privateNames.has(n)),
@@ -847,9 +986,10 @@ async function handleToolCall(
     }
     const useAll = readOptionalBooleanArg(args, "all", false);
     const projectDir = await resolveToolProjectDir(args.dir, ctx);
+    const manifestPrivateNames = await collectManifestPrivateNames(ctx, projectDir);
     const librarySkills = (
       await listLibrarySkills(config.libraryPath, privateLibraryPath, config.extraLibraries)
-    ).filter((s) => !ctx.noPrivate || !isSkillPrivate(s));
+    ).filter((s) => !ctx.noPrivate || !isSkillPrivate(s, manifestPrivateNames));
     const skillMap = new Map(librarySkills.map((s) => [s.name, s]));
 
     const candidates: Array<{
@@ -897,12 +1037,337 @@ async function handleToolCall(
     return simulatePromptRouting(prompt, candidates);
   }
 
+  if (toolName === "get_budget") {
+    const rawScope = readOptionalStringArg(args, "scope");
+    if (
+      rawScope !== undefined &&
+      rawScope !== "combined" &&
+      rawScope !== "global" &&
+      rawScope !== "project"
+    ) {
+      throw new Error(
+        `Invalid "scope" value "${rawScope}". Expected "combined", "global", or "project".`,
+      );
+    }
+    const scope = rawScope ?? "combined";
+    // Always enforce --dir pinning whenever dir is supplied or scope is project/combined
+    const resolvedDir =
+      scope !== "global" || args.dir !== undefined
+        ? await resolveToolProjectDir(args.dir, ctx)
+        : undefined;
+    const manifestPrivateNames = ctx.noPrivate
+      ? await collectManifestPrivateNames(ctx, resolvedDir)
+      : undefined;
+    return computeBudgetReport({
+      scope,
+      ...(scope !== "global" ? { dir: resolvedDir } : {}),
+      noPrivate: Boolean(ctx.noPrivate),
+      ...(manifestPrivateNames ? { extraPrivateNames: manifestPrivateNames } : {}),
+    });
+  }
+
+  if (toolName === "doctor_check") {
+    const rawName = readOptionalStringArg(args, "name")?.trim();
+    const noAllowlist = readOptionalBooleanArg(args, "noAllowlist", false);
+    const includeEvals = readOptionalBooleanArg(args, "includeEvals", true);
+
+    const summarizeOfflineEvals = async (
+      skillDir: string,
+      skillInfo: { name: string; description?: string },
+    ): Promise<{
+      skill: string;
+      hasEvals: boolean;
+      errors: string[];
+      triggerPassed: number;
+      triggerTotal: number;
+      failedTriggers: Array<{ prompt: string; expected: "trigger" | "no-trigger" }>;
+    } | null> => {
+      const loaded = await loadSkillEvals(skillDir);
+      if (!loaded.filePath) return null;
+      if (!loaded.evals || loaded.errors.length > 0) {
+        return {
+          skill: skillInfo.name,
+          hasEvals: true,
+          errors: loaded.errors,
+          triggerPassed: 0,
+          triggerTotal: 0,
+          failedTriggers: [],
+        };
+      }
+      const checks = evaluateTriggersHeuristic(skillInfo, loaded.evals);
+      const failed = checks
+        .filter((c) => !c.passed)
+        .map((c) => ({ prompt: c.prompt, expected: c.expected }));
+      return {
+        skill: skillInfo.name,
+        hasEvals: true,
+        errors: [],
+        triggerPassed: checks.length - failed.length,
+        triggerTotal: checks.length,
+        failedTriggers: failed,
+      };
+    };
+
+    if (rawName !== undefined && rawName !== "") {
+      const projectDirForPriv =
+        args.dir !== undefined ? await resolveToolProjectDir(args.dir, ctx) : undefined;
+      if (!isSafeSkillSegment(rawName)) {
+        throw new Error(`Invalid skill name "${rawName}".`);
+      }
+      const resolved = await resolveSkillSourceDir(config, rawName);
+      if (!resolved) {
+        throw new Error(`Skill "${rawName}" not found in library.`);
+      }
+      if (
+        resolved.isReadOnly &&
+        resolved.sourceLibrary &&
+        !(await isOverlayDirContained(resolved.sourceLibrary, resolved.dir))
+      ) {
+        throw new Error(`Overlay skill "${rawName}" resolves outside its library root.`);
+      }
+      const manifestPrivateNames = await collectManifestPrivateNames(ctx, projectDirForPriv);
+      const effectivePrivate =
+        (await isResolvedSkillPrivate(config, index, rawName, resolved)) ||
+        manifestPrivateNames.has(rawName);
+      if (ctx.noPrivate && effectivePrivate) {
+        throw new Error(`Skill "${rawName}" not found in library.`);
+      }
+
+      const info = await inspectSkillDir(resolved.dir);
+      const ignoreSet = new Set<string>(
+        !noAllowlist && !resolved.isReadOnly && Object.hasOwn(index.skills, rawName)
+          ? (index.skills[rawName]?.doctorIgnore ?? []).filter(
+              (c) => typeof c === "string" && isValidDoctorIgnoreCode(c),
+            )
+          : [],
+      );
+
+      let canAutoFixFrontmatter = false;
+      if (!resolved.isReadOnly && info.issues.some((i) => i.code === "invalid-frontmatter")) {
+        try {
+          const { content: rawMd } = await readBoundedRegularFile(resolved.dir, ["SKILL.md"]);
+          canAutoFixFrontmatter = tryFixSingleLineFrontmatterDescription(rawMd) !== null;
+        } catch {
+          canAutoFixFrontmatter = false;
+        }
+      }
+
+      const issues: Array<{
+        severity: "error" | "warn";
+        scope: "library";
+        code: string;
+        message: string;
+        skill: string;
+        fixable: boolean;
+      }> = [];
+      let ignoredCount = 0;
+
+      for (const issue of info.issues) {
+        const isWarn = VALIDATION_WARN_CODES.has(issue.code);
+        if (isWarn && ignoreSet.has(issue.code)) {
+          ignoredCount++;
+          continue;
+        }
+        issues.push({
+          severity: isWarn ? "warn" : "error",
+          scope: "library",
+          code: issue.code,
+          message: issue.message,
+          skill: rawName,
+          fixable:
+            !resolved.isReadOnly &&
+            (issue.code === "script-not-executable" ||
+              (issue.code === "invalid-frontmatter" && canAutoFixFrontmatter)),
+        });
+      }
+
+      // Check library integrity hash for primary/private library skills (fail-closed)
+      const recordedHash =
+        !resolved.isReadOnly && Object.hasOwn(index.skills, rawName)
+          ? index.skills[rawName]?.hash
+          : undefined;
+      if (recordedHash && (await checkSkillTampered(resolved.dir, recordedHash))) {
+        issues.push({
+          severity: "warn",
+          scope: "library",
+          code: "library-skill-tampered",
+          message: `On-disk hash differs from recorded install hash (${recordedHash}).`,
+          skill: rawName,
+          fixable: false,
+        });
+      }
+
+      const evalSummary = includeEvals ? await summarizeOfflineEvals(resolved.dir, info) : null;
+      const errorCount = issues.filter((i) => i.severity === "error").length;
+      const warnCount = issues.filter((i) => i.severity === "warn").length;
+
+      return {
+        mode: "skill",
+        skill: rawName,
+        isPrivate: effectivePrivate,
+        isReadOnly: Boolean(resolved.isReadOnly),
+        errorCount,
+        warnCount,
+        ignoredCount,
+        issues,
+        ...(includeEvals ? { evals: evalSummary } : {}),
+      };
+    }
+
+    // Project + global read-only doctor check
+    const projectDir = await resolveToolProjectDir(args.dir, ctx);
+    const ignoredOut: DoctorIssue[] = [];
+    const rawIssues = await runDoctor(config, projectDir, { noAllowlist, ignoredOut });
+
+    const allLibrarySkills = await listLibrarySkills(
+      config.libraryPath,
+      privateLibraryPath,
+      config.extraLibraries,
+    );
+    const privateNames = new Set(allLibrarySkills.filter((s) => s.isPrivate).map((s) => s.name));
+    for (const [k, v] of Object.entries(index.skills)) {
+      if (v?.private) privateNames.add(k);
+    }
+    let existingManifest: Awaited<ReturnType<typeof loadMergedProjectManifest>> | null = null;
+    try {
+      existingManifest = await loadMergedProjectManifest(projectDir);
+      for (const [k, v] of Object.entries(existingManifest.shared?.skills ?? {})) {
+        if (v?.private) privateNames.add(k);
+      }
+      for (const [k, v] of Object.entries(existingManifest.local?.skills ?? {})) {
+        if (v?.private) privateNames.add(k);
+      }
+    } catch {
+      // malformed manifest is reported by runDoctor itself
+    }
+
+    let realPrivateRoot: string | null = null;
+    if (ctx.noPrivate) {
+      try {
+        realPrivateRoot = await fs.realpath(privateLibraryPath);
+      } catch {
+        realPrivateRoot = path.resolve(privateLibraryPath);
+      }
+    }
+
+    const hasPrivateGlobal = index.global.some((n) => privateNames.has(n));
+    const hasPrivateProject =
+      hasPrivateGlobal ||
+      Object.keys(existingManifest?.shared?.skills ?? {}).some((n) => privateNames.has(n)) ||
+      Object.keys(existingManifest?.local?.skills ?? {}).some((n) => privateNames.has(n));
+
+    const isPrivateDoctorIssue = (issue: DoctorIssue): boolean => {
+      if (!ctx.noPrivate) return false;
+      if (issue.code === "private-library-not-ignored") return true;
+      if (issue.code === "global-context-budget" && hasPrivateGlobal) return true;
+      if (issue.code === "project-context-budget" && hasPrivateProject) return true;
+      if (issue.skill && privateNames.has(issue.skill)) return true;
+      if (issue.file && realPrivateRoot) {
+        const resolvedFile = path.resolve(issue.file);
+        if (
+          pathsEqual(resolvedFile, realPrivateRoot) ||
+          isPathInside(resolvedFile, realPrivateRoot) ||
+          pathsEqual(resolvedFile, path.resolve(privateLibraryPath)) ||
+          isPathInside(resolvedFile, path.resolve(privateLibraryPath))
+        ) {
+          return true;
+        }
+      }
+      if (
+        issue.message.includes("private-skills") ||
+        issue.message.includes(privateLibraryPath) ||
+        (realPrivateRoot && issue.message.includes(realPrivateRoot))
+      ) {
+        return true;
+      }
+      for (const privName of privateNames) {
+        if (
+          issue.message.includes(`"${privName}"`) ||
+          issue.message.includes(`'${privName}'`) ||
+          issue.message.endsWith(`/${privName}`) ||
+          issue.message.endsWith(`\\${privName}`) ||
+          issue.message.includes(`/${privName}/`) ||
+          issue.message.includes(`\\${privName}\\`)
+        ) {
+          return true;
+        }
+      }
+      return false;
+    };
+
+    const visibleIssues = rawIssues
+      .filter((i) => !isPrivateDoctorIssue(i))
+      .map((i) => ({
+        severity: i.severity,
+        scope: i.scope,
+        code: i.code,
+        message: i.message,
+        ...(i.skill ? { skill: i.skill } : {}),
+        fixable: Boolean(i.fixable),
+      }));
+    const visibleIgnoredCount = ignoredOut.filter((i) => !isPrivateDoctorIssue(i)).length;
+
+    let evalSummaries:
+      | Array<{
+          skill: string;
+          hasEvals: boolean;
+          errors: string[];
+          triggerPassed: number;
+          triggerTotal: number;
+          failedTriggers: Array<{ prompt: string; expected: "trigger" | "no-trigger" }>;
+        }>
+      | undefined;
+
+    if (includeEvals) {
+      const visibleSkills = allLibrarySkills.filter(
+        (s) => !ctx.noPrivate || !privateNames.has(s.name),
+      );
+      const skillMap = new Map(visibleSkills.map((s) => [s.name, s]));
+      const activeNames = [
+        ...new Set([
+          ...index.global,
+          ...Object.keys(existingManifest?.shared?.skills ?? {}),
+          ...Object.keys(existingManifest?.local?.skills ?? {}),
+        ]),
+      ]
+        .filter((n) => isSafeSkillSegment(n) && skillMap.has(n))
+        .sort();
+
+      evalSummaries = [];
+      for (const activeName of activeNames) {
+        const info = skillMap.get(activeName)!;
+        if (
+          info.isReadOnly &&
+          info.sourceLibrary &&
+          !(await isOverlayDirContained(info.sourceLibrary, info.dirPath))
+        ) {
+          continue;
+        }
+        const summary = await summarizeOfflineEvals(info.dirPath, info);
+        if (summary) {
+          evalSummaries.push(summary);
+        }
+      }
+    }
+
+    return {
+      mode: "project",
+      projectDir,
+      errorCount: visibleIssues.filter((i) => i.severity === "error").length,
+      warnCount: visibleIssues.filter((i) => i.severity === "warn").length,
+      ignoredCount: visibleIgnoredCount,
+      issues: visibleIssues,
+      ...(includeEvals ? { evals: evalSummaries ?? [] } : {}),
+    };
+  }
+
   if (toolName === "audit_skill") {
     const name = (readOptionalStringArg(args, "name") ?? "").trim();
     if (!isSafeSkillSegment(name)) {
       throw new Error(`Invalid skill name "${name}".`);
     }
     const noAllowlist = readOptionalBooleanArg(args, "noAllowlist", false);
+    const projectDir = await resolveToolProjectDir(args.dir, ctx);
     const resolved = await resolveSkillSourceDir(config, name);
     if (!resolved) {
       throw new Error(`Skill "${name}" not found in library.`);
@@ -916,28 +1381,23 @@ async function handleToolCall(
         throw new Error(`Overlay skill "${name}" resolves outside its library root.`);
       }
     }
-    const effectivePrivate = await isResolvedSkillPrivate(config, index, name, resolved);
+    const manifestPrivateNames = await collectManifestPrivateNames(ctx, projectDir);
+    const effectivePrivate =
+      (await isResolvedSkillPrivate(config, index, name, resolved)) ||
+      manifestPrivateNames.has(name);
     if (ctx.noPrivate && effectivePrivate) {
       throw new Error(`Skill "${name}" not found in library.`);
     }
-    const raw = await auditSkillDir(resolved.dir, name);
+    // Fail-closed: if a .skillctl-audit.yaml exists and is malformed, discoverAuditPolicy throws
+    const policy = await discoverAuditPolicy([projectDir, config.libraryPath]);
+    const raw = await auditSkillDir(resolved.dir, name, { policy });
 
-    // Tamper check for primary/private library skills (bypasses auditIgnore on mismatch)
-    let isTampered = false;
+    // Tamper check for primary/private library skills (fail-closed: bypasses auditIgnore on mismatch/symlink/error)
     const recordedHash =
       !resolved.isReadOnly && Object.hasOwn(index.skills, name)
         ? index.skills[name]?.hash
         : undefined;
-    if (recordedHash) {
-      try {
-        const actualHash = await computeDirHash(resolved.dir);
-        if (actualHash !== recordedHash) {
-          isTampered = true;
-        }
-      } catch {
-        // ignore unreadable dir
-      }
-    }
+    const isTampered = recordedHash ? await checkSkillTampered(resolved.dir, recordedHash) : false;
 
     // Never apply primary index.yaml auditIgnore to read-only overlay skills or tampered skills
     const allowlist =
@@ -965,6 +1425,7 @@ async function handleToolCall(
       isPrivate: effectivePrivate,
       isReadOnly: Boolean(resolved.isReadOnly),
       tampered: isTampered,
+      policyApplied: policy ? path.basename(policy.filePath) : null,
       criticalCount: report.criticalCount,
       warnCount: report.warnCount + (isTampered ? 1 : 0),
       infoCount: report.infoCount,
@@ -1053,6 +1514,7 @@ export async function handleMcpMessage(
           capabilities: {
             tools: {},
             resources: {},
+            prompts: {},
           },
           serverInfo: {
             name: "skillctl",
@@ -1081,6 +1543,13 @@ export async function handleMcpMessage(
           jsonrpc: "2.0",
           id,
           error: { code: -32602, message: 'Missing required "name" parameter.' },
+        };
+      }
+      if (!Object.hasOwn(ALLOWED_ARGS_BY_TOOL, toolName)) {
+        return {
+          jsonrpc: "2.0",
+          id,
+          error: { code: -32602, message: `Unknown MCP tool "${toolName}".` },
         };
       }
       if (
@@ -1182,6 +1651,186 @@ export async function handleMcpMessage(
       };
     }
 
+    if (method === "resources/templates/list") {
+      return {
+        jsonrpc: "2.0",
+        id,
+        result: {
+          resourceTemplates: MCP_RESOURCE_TEMPLATES,
+        },
+      };
+    }
+
+    if (method === "prompts/list") {
+      const config = await loadConfig();
+      const privateLibraryPath = getPrivateLibraryPath(config);
+      const index = await loadLibraryIndex(config.libraryPath);
+      const librarySkills = await listLibrarySkills(
+        config.libraryPath,
+        privateLibraryPath,
+        config.extraLibraries,
+      );
+
+      const manifestPrivateNames = await collectManifestPrivateNames(ctx);
+      const visibleSkills: typeof librarySkills = [];
+      for (const s of librarySkills) {
+        if (!isSafeSkillSegment(s.name)) continue;
+        if (
+          s.isReadOnly &&
+          s.sourceLibrary &&
+          !(await isOverlayDirContained(s.sourceLibrary, s.dirPath))
+        ) {
+          continue;
+        }
+        if (ctx.noPrivate) {
+          if (manifestPrivateNames.has(s.name)) continue;
+          const priv = await isResolvedSkillPrivate(config, index, s.name, {
+            dir: s.dirPath,
+            isPrivate: Boolean(s.isPrivate),
+            isReadOnly: Boolean(s.isReadOnly),
+            sourceLibrary: s.sourceLibrary,
+          });
+          if (priv) continue;
+        }
+        visibleSkills.push(s);
+      }
+      visibleSkills.sort((a, b) => a.name.localeCompare(b.name));
+
+      return {
+        jsonrpc: "2.0",
+        id,
+        result: {
+          prompts: visibleSkills.map((s) => ({
+            name: s.name,
+            description: s.description ?? `Load instructions from skill "${s.name}".`,
+            arguments: [
+              {
+                name: "task",
+                description: "Optional task or context to apply this skill to.",
+                required: false,
+              },
+            ],
+          })),
+        },
+      };
+    }
+
+    if (method === "prompts/get") {
+      const promptName = typeof params.name === "string" ? params.name.trim() : "";
+      if (!promptName || !isSafeSkillSegment(promptName)) {
+        return {
+          jsonrpc: "2.0",
+          id,
+          error: {
+            code: -32602,
+            message: 'Missing or invalid "name" parameter (expected kebab-case skill name).',
+          },
+        };
+      }
+      if (
+        Object.hasOwn(params, "arguments") &&
+        params.arguments !== undefined &&
+        !isPlainRecord(params.arguments)
+      ) {
+        return {
+          jsonrpc: "2.0",
+          id,
+          error: {
+            code: -32602,
+            message: 'Invalid "arguments": expected a JSON object.',
+          },
+        };
+      }
+      const promptArgs = isPlainRecord(params.arguments) ? params.arguments : {};
+      for (const key of Object.keys(promptArgs)) {
+        if (key !== "task") {
+          return {
+            jsonrpc: "2.0",
+            id,
+            error: {
+              code: -32602,
+              message: `Unknown prompt argument "${key}". Allowed arguments: task.`,
+            },
+          };
+        }
+      }
+      let task: string | undefined;
+      if (Object.hasOwn(promptArgs, "task") && promptArgs.task !== undefined) {
+        if (typeof promptArgs.task !== "string") {
+          return {
+            jsonrpc: "2.0",
+            id,
+            error: {
+              code: -32602,
+              message: 'Prompt argument "task" must be a string.',
+            },
+          };
+        }
+        if (promptArgs.task.length > MAX_MCP_PROMPT_TASK_CHARS) {
+          return {
+            jsonrpc: "2.0",
+            id,
+            error: {
+              code: -32602,
+              message: `Prompt argument "task" exceeds ${MAX_MCP_PROMPT_TASK_CHARS} characters.`,
+            },
+          };
+        }
+        const trimmedTask = promptArgs.task.trim();
+        if (trimmedTask) task = trimmedTask;
+      }
+
+      const manifestPrivateNames = await collectManifestPrivateNames(ctx);
+      let data: Awaited<ReturnType<typeof readSkillFileSafe>>;
+      try {
+        data = await readSkillFileSafe(promptName, "SKILL.md", {
+          noPrivate: ctx.noPrivate,
+          manifestPrivateNames,
+        });
+      } catch (err) {
+        return {
+          jsonrpc: "2.0",
+          id,
+          error: {
+            code: -32602,
+            message: err instanceof Error ? err.message : String(err),
+          },
+        };
+      }
+
+      const parts: string[] = [`# Skill: ${data.name}`, "", data.content];
+      if (data.truncated) {
+        parts.push("", "[Note: SKILL.md was truncated at 256 KiB.]");
+      }
+      if (data.availableReferences && data.availableReferences.length > 0) {
+        parts.push(
+          "",
+          `Available reference files (read on demand via read_skill or skill://${encodeURIComponent(data.name)}/<file>):`,
+          ...data.availableReferences.map((ref) => `- ${ref}`),
+        );
+      }
+      if (task) {
+        parts.push("", "## Task", "", task);
+      }
+
+      return {
+        jsonrpc: "2.0",
+        id,
+        result: {
+          description: `Instructions for skill "${data.name}".`,
+          messages: [
+            {
+              role: "user",
+              content: {
+                type: "text",
+                text: parts.join("\n"),
+              },
+            },
+          ],
+        },
+      };
+    }
+
     if (method === "resources/read") {
       const uri = typeof params.uri === "string" ? params.uri : "";
       const parsed = parseSkillResourceUri(uri);
@@ -1195,8 +1844,10 @@ export async function handleMcpMessage(
           },
         };
       }
+      const manifestPrivateNames = await collectManifestPrivateNames(ctx);
       const data = await readSkillFileSafe(parsed.skillName, parsed.relFile, {
         noPrivate: ctx.noPrivate,
+        manifestPrivateNames,
       });
       return {
         jsonrpc: "2.0",

@@ -1012,7 +1012,10 @@ export function createProgram(): Command {
     .description(
       "Print ready-to-paste MCP client configuration (read-only; never mutates editor config)",
     )
-    .option("--client <claude|cursor|codex|windsurf|gemini>", "Target MCP client format")
+    .option(
+      "--client <claude|cursor|codex|windsurf|gemini|vscode|opencode|cline>",
+      "Target MCP client format",
+    )
     .option("--dir <path>", "Pin default project directory in generated args")
     .option("--offline", "Include --offline flag in generated args")
     .option("--no-private", "Include --no-private flag in generated args")

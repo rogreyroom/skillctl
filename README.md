@@ -51,7 +51,7 @@ flowchart LR
 ## Features
 
 - **Central skill library, read-only overlays & named profiles** (`~/dotfiles/agent-skills` by default, configurable via `skillctl setup`) with project-matching rules and tags kept in `index.yaml` so `SKILL.md` stays untouched and Raycast-compatible. Layer team/secondary libraries via `extraLibraries` (`private-skills` > primary > overlays, strictly read-only) and switch between personal/work setups with `skillctl profile list|create|use|rm`.
-- **Local read-only MCP server (`skillctl mcp`)** — zero-dependency JSON-RPC 2.0 stdio MCP server exposing 7 read-only tools (`list_skills`, `search_skills`, `read_skill`, `get_project_status`, `suggest_skills`, `route_prompt`, `audit_skill`) and `skill://<name>/SKILL.md` resources with progressive disclosure, `--dir` pinning, `--offline`, and `--no-private` isolation, plus `skillctl mcp config --client <claude|cursor|codex|windsurf|gemini>`.
+- **Local read-only MCP server (`skillctl mcp`)** — zero-dependency JSON-RPC 2.0 stdio MCP server exposing 9 read-only annotated tools (`list_skills`, `search_skills`, `read_skill`, `get_project_status`, `get_budget`, `suggest_skills`, `route_prompt`, `doctor_check`, `audit_skill` with `.skillctl-audit.yaml` policy support), MCP Prompts (`prompts/list`, `prompts/get` for slash-command skill loading), and `skill://` resources + resource templates with progressive disclosure, `--dir` pinning, `--offline`, and `--no-private` isolation, plus `skillctl mcp config --client <claude|cursor|codex|windsurf|gemini|vscode|opencode|cline>`.
 - **Private / licensed skills (`~/dotfiles/private-skills`)** — install paid or tokenized npm skill packs (`skillctl install @scope/pkg@latest --token=...`) into an isolated, auto-git-ignored sibling folder. Tokens are never stored, private skills can never be `--copy`ed into repos or exported to plugins, and teammates with their own license can opt in via `--private-ref`.
 - **Smart project & monorepo per-workspace manifests (`skillctl init`, `--workspace`, `--workspaces`)** — scans `package.json`, `composer.json`, `pyproject.toml`, `Cargo.toml`, `go.mod`, `Gemfile`, `pubspec.yaml`, `Package.swift`, config files, and monorepo workspaces (`pnpm-workspace.yaml`, `package.json#workspaces`) to suggest matching skills. Manage isolated nested workspace manifests (`--workspace apps/web`) and sync/status/doctor all workspaces (`--workspaces`) with root↔workspace duplicate detection and combined context budgets.
 - **Token budget diagnostics & trigger routing simulator (`skillctl budget`, `skillctl route`)** — visualize always-on description and full-body (`SKILL.md` + `references/`) token budgets with bar charts, `split` candidates, and global-demotion savings, and simulate prompt routing against active or library skills to catch trigger ambiguity before it hits production.
@@ -254,7 +254,7 @@ Run `skillctl --help` or `skillctl <command> --help` for all flags.
 | `skillctl report` | Generate a self-contained, zero-CDN offline HTML dashboard (token budget, security audit findings, external domains, trigger collisions, and eval summaries; `--html`, `--out <path>`, `--open`, `-p, --project`, `--dir <path>`, `--policy <path>`, `--no-allowlist`, `--no-private`, `--json`) |
 | `skillctl web` | Launch a local read-only Web Inspector strictly on `127.0.0.1` with per-session token, `Host`/`Origin` validation, strict CSP, and safe Markdown rendering (`--port <port>`, `-p, --project`, `--dir <path>`, `--policy <path>`, `--no-allowlist`, `--no-private`, `--no-open`) |
 | `skillctl doctor [skills...] [--all] [--workspaces] [--fix] [--ignore [codes]] [--unignore [codes]] [--no-allowlist] [--offline] [--format text\|json\|github] [--strict\|--ci] [--json]` | Audit current project, all tracked projects (`--all`), or monorepo root + nested workspaces (`--workspaces`, detecting root↔workspace duplicates & combined budgets) for broken symlinks, duplicates, copy drift, quality lints (`doctorIgnore`), `evals.yaml` errors, `AGENTS.md`↔`CLAUDE.md` drift, combined context budgets, and trigger collisions |
-| `skillctl mcp [config]` | Run local read-only JSON-RPC 2.0 stdio MCP server (`list_skills`, `search_skills`, `read_skill`, `get_project_status`, `suggest_skills`, `route_prompt`, `audit_skill`, plus `skill://<name>/SKILL.md` resources; `--dir <path>`, `--offline`, `--no-private`) or print client config via `skillctl mcp config [--client claude\|cursor\|codex\|windsurf\|gemini] [--dir <path>] [--offline] [--no-private]` |
+| `skillctl mcp [config]` | Run local read-only JSON-RPC 2.0 stdio MCP server (9 annotated tools: `list_skills`, `search_skills`, `read_skill`, `get_project_status`, `get_budget`, `suggest_skills`, `route_prompt`, `doctor_check`, `audit_skill`; MCP `prompts/list` + `prompts/get`; `skill://` resources & templates; `--dir <path>`, `--offline`, `--no-private`) or print client config via `skillctl mcp config [--client claude\|cursor\|codex\|windsurf\|gemini\|vscode\|opencode\|cline] [--dir <path>] [--offline] [--no-private]` |
 | `skillctl profile list\|create\|use\|rm` | Manage named profiles for switching between personal/work library sets, read-only `extraLibraries` overlays, and agent targets (`--library`, `--extra-library`, `--use`, `--sync`, `--json`) |
 | `skillctl pack [skill]` | Pack a validated, audited skill into a deterministic `.skill`, `.zip`, or `.tar.gz` archive (strips symlinks & OS junk, blocks private skills unless `--include-private`, `--out`, `--format`, `--allow-unsafe`, `--json`) |
 | `skillctl registry list\|add\|rm` | Configure named custom/team HTTPS skill registries queried by `skillctl find [--registry <name>]` (HTTPS-only, `redirect: "error"`, 2 MB cap, strict schema validation; `--trusted`, `--json`) |
@@ -286,13 +286,14 @@ See the full interactive **40-rule catalog & flag reference** at [rogreyroom.git
 Instead of (or alongside) symlinking skills into every editor folder, expose your library directly to any MCP-compatible AI client over **zero-dependency JSON-RPC 2.0 stdio** with progressive disclosure:
 
 ```bash
-# Print a ready-to-paste client snippet (claude | cursor | codex | windsurf | gemini)
+# Print a ready-to-paste client snippet (claude | cursor | codex | windsurf | gemini | vscode | opencode | cline)
 skillctl mcp config --client cursor
 skillctl mcp config --client claude --offline --no-private
+skillctl mcp config --client vscode
 skillctl mcp config --client codex
 ```
 
-Example JSON snippet (`~/.cursor/mcp.json`, `~/.claude.json`, `.mcp.json`, Windsurf, or Gemini CLI):
+Example JSON snippet (`~/.cursor/mcp.json`, `~/.claude.json`, `.mcp.json`, Windsurf, Gemini CLI, or Cline):
 
 ```json
 {
@@ -306,9 +307,10 @@ Example JSON snippet (`~/.cursor/mcp.json`, `~/.claude.json`, `.mcp.json`, Winds
 ```
 
 **Strictly read-only surface:**
-- **7 tools:** `list_skills` (metadata only — keeps context tiny), `search_skills`, `read_skill` (full `SKILL.md` + optional `references/` on demand), `get_project_status`, `suggest_skills`, `route_prompt`, and `audit_skill`.
-- **Resources:** `skill://<name>/SKILL.md` (with `resources/list` and `resources/read`).
-- **Isolation flags:** `--dir <path>` pins project-scoped tools to a specific repo, `--offline` guarantees zero network calls, and `--no-private` hides `private-skills/` completely from the client.
+- **9 read-only tools** (all annotated with `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: false` under MCP `2025-03-26`): `list_skills` (metadata only — keeps context tiny), `search_skills`, `read_skill` (full `SKILL.md` + optional `references/` on demand), `get_project_status`, `get_budget` (token budgets, split candidates, and global-demotion savings), `suggest_skills`, `route_prompt`, `doctor_check` (read-only lint + offline `evals.yaml` trigger heuristics), and `audit_skill` (honors additive `.skillctl-audit.yaml` policies).
+- **MCP Prompts (`prompts/list`, `prompts/get`):** expose library skills as client slash-commands with an optional `task` argument and `availableReferences` hints.
+- **Resources & Templates:** `skill://<name>/SKILL.md` and `skill://<name>/references/<path>` (`resources/list`, `resources/read`, and `resources/templates/list`).
+- **Isolation flags:** `--dir <path>` pins project-scoped tools to a specific repo, `--offline` guarantees zero network calls, and `--no-private` hides `private-skills/` completely across all tools, prompts, and resources.
 
 ## Context Budgets, Trigger Routing & Live Authoring
 

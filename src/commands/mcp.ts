@@ -4,7 +4,16 @@ import { isOfflineMode } from "../library.js";
 import { startMcpStdioServer } from "../mcp/server.js";
 import { sanitizeTerminalText } from "../ui.js";
 
-export const MCP_CLIENTS = ["claude", "cursor", "codex", "windsurf", "gemini"] as const;
+export const MCP_CLIENTS = [
+  "claude",
+  "cursor",
+  "codex",
+  "windsurf",
+  "gemini",
+  "vscode",
+  "opencode",
+  "cline",
+] as const;
 export type McpClient = (typeof MCP_CLIENTS)[number];
 
 export function isValidMcpClient(val: string): val is McpClient {
@@ -50,11 +59,48 @@ export function buildMcpClientConfig(opts: {
     };
   }
 
+  if (client === "vscode") {
+    const vscodeObj = {
+      servers: {
+        skillctl: {
+          type: "stdio",
+          command: "skillctl",
+          args,
+        },
+      },
+    };
+    return {
+      client,
+      format: "json",
+      targetHint: ".vscode/mcp.json",
+      content: JSON.stringify(vscodeObj, null, 2) + "\n",
+    };
+  }
+
+  if (client === "opencode") {
+    const opencodeObj = {
+      mcp: {
+        skillctl: {
+          type: "local",
+          command: ["skillctl", ...args],
+          enabled: true,
+        },
+      },
+    };
+    return {
+      client,
+      format: "json",
+      targetHint: "~/.config/opencode/opencode.json (or opencode.json)",
+      content: JSON.stringify(opencodeObj, null, 2) + "\n",
+    };
+  }
+
   const targetHintByClient: Record<string, string> = {
     claude: "~/.claude.json (or .mcp.json)",
     cursor: "~/.cursor/mcp.json (or .cursor/mcp.json)",
     windsurf: "~/.codeium/windsurf/mcp_config.json",
     gemini: "~/.gemini/settings.json",
+    cline: "cline_mcp_settings.json",
     generic: "MCP client config (mcpServers)",
   };
 

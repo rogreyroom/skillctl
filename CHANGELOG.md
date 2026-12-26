@@ -5,6 +5,19 @@ All notable changes to `skillctl` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0] - 2026-12-26
+
+### Added
+- **MCP 2.0 — Strictly Read-Only Protocol & Authoring Diagnostics (`skillctl mcp`)**:
+  - **MCP `2025-03-26` Tool Annotations**: Attached `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`, and `openWorldHint: false` to all 9 MCP tools so compatible clients (Claude Code, Cursor, VS Code) can auto-approve read-only inspections.
+  - **MCP Prompts (`prompts/list`, `prompts/get`)**: Advertises `prompts` capability and exposes library/overlay skills as client slash-commands with an optional bounded `task` argument, `availableReferences` hints, and full `--no-private` / path-containment isolation.
+  - **MCP Resource Templates (`resources/templates/list`)**: Advertises `skill://{name}/SKILL.md` and `skill://{name}/references/{path}` URI templates for client autocomplete and `@`-mentions.
+  - **New Read-Only Diagnostic Tools**:
+    - `get_budget`: Computes always-on description and full-body (`SKILL.md` + `references/`) token budgets, `split` candidates, and global-demotion savings with `--dir` pinning and `--no-private` isolation (factored cleanly via `computeBudgetReport` in `src/commands/budget.ts`).
+    - `doctor_check`: Runs strictly read-only skill or project quality/health linting plus deterministic offline `evals.yaml` trigger heuristics (never mutates files or spawns commands; enforces `--dir` pinning and `--no-private` filtering).
+  - **Team Audit Policy in `audit_skill`**: Auto-discovers additive `.skillctl-audit.yaml` policies (failing closed on malformed or rule-weakening policies) and reports `policyApplied` alongside structured findings.
+  - **Expanded `skillctl mcp config` Presets**: Added `vscode` (`.vscode/mcp.json` using `"servers"` schema), `opencode` (`opencode.json` using `"mcp"` local schema), and `cline` (`cline_mcp_settings.json`), with dynamic tab completion across `zsh`, `bash`, `fish`, and `powershell`.
+
 ## [1.1.1] - 2026-12-26
 
 ### Fixed & Improved

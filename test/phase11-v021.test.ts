@@ -166,8 +166,10 @@ describe("Phase 11 (v0.21.0): Local Stdio MCP Server, Multi-Library Overlays, Na
         "search_skills",
         "read_skill",
         "get_project_status",
+        "get_budget",
         "suggest_skills",
         "route_prompt",
+        "doctor_check",
         "audit_skill",
       ]);
 

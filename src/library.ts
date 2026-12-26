@@ -813,8 +813,31 @@ export async function inspectSkillDir(skillDir: string): Promise<SkillInfo> {
   }
 
   let content: string;
+  let skillMdFh: Awaited<ReturnType<typeof fs.open>> | undefined;
   try {
-    content = await fs.readFile(skillMdPath, "utf8");
+    const lstat = await fs.lstat(skillMdPath);
+    if (lstat.isSymbolicLink() || !lstat.isFile()) {
+      throw new Error("Refusing to read symlinked or non-regular SKILL.md");
+    }
+    const [realSkillDir, realSkillMd] = await Promise.all([
+      fs.realpath(skillDir),
+      fs.realpath(skillMdPath),
+    ]);
+    if (!isPathInside(realSkillMd, realSkillDir)) {
+      throw new Error("SKILL.md resolves outside skill directory");
+    }
+    const openFlags =
+      fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0) | (fsConstants.O_NONBLOCK ?? 0);
+    skillMdFh = await fs.open(realSkillMd, openFlags);
+    const st = await skillMdFh.stat();
+    if (!st.isFile() || st.size > 2 * 1024 * 1024) {
+      throw new Error("SKILL.md is not a regular file or exceeds 2 MiB limit");
+    }
+    const buf = await skillMdFh.readFile();
+    if (buf.length > 2 * 1024 * 1024) {
+      throw new Error("SKILL.md exceeds 2 MiB limit");
+    }
+    content = buf.toString("utf8");
   } catch {
     issues.push({
       code: "missing-skill-md",
@@ -830,6 +853,8 @@ export async function inspectSkillDir(skillDir: string): Promise<SkillInfo> {
       hasEvals,
       issues,
     };
+  } finally {
+    await skillMdFh?.close().catch(() => {});
   }
 
   const parsed = parseSkillFrontmatter(content);
@@ -1068,7 +1093,7 @@ export async function listLibrarySkills(
         const info = await inspectSkillDir(fullPath);
         if (opts.isPrivate) {
           info.isPrivate = true;
-        } else if (realPrivateDir && entry.isSymbolicLink()) {
+        } else if (realPrivateDir) {
           try {
             const realEntry = await fs.realpath(fullPath);
             if (pathsEqual(realEntry, realPrivateDir) || isPathInside(realEntry, realPrivateDir)) {

@@ -285,6 +285,8 @@ _skillctl() {
     mcp)
       if (( CURRENT == 3 )); then
         _values 'subcommand' config
+      elif [[ "\${words[CURRENT-1]}" == "--client" ]]; then
+        _values 'client' claude cursor codex windsurf gemini vscode opencode cline
       fi
       ;;
     profile)
@@ -422,6 +424,8 @@ _skillctl_completions() {
     mcp)
       if [[ \${COMP_CWORD} -eq 2 ]]; then
         _skillctl_set_compreply "config"
+      elif [[ "\${COMP_WORDS[COMP_CWORD-1]}" == "--client" ]]; then
+        _skillctl_set_compreply "claude cursor codex windsurf gemini vscode opencode cline"
       fi
       ;;
     profile)
@@ -466,6 +470,7 @@ complete -c skillctl -n "__fish_seen_subcommand_from group; and not __fish_seen_
 complete -c skillctl -n "__fish_seen_subcommand_from group; and __fish_seen_subcommand_from match" -a "(skillctl __complete groups 2>/dev/null)"
 complete -c skillctl -n "__fish_seen_subcommand_from group; and __fish_seen_subcommand_from add rm" -a "(skillctl __complete groups 2>/dev/null) (skillctl __complete skills 2>/dev/null)"
 complete -c skillctl -n "__fish_seen_subcommand_from mcp; and not __fish_seen_subcommand_from config" -a "config"
+complete -c skillctl -n "__fish_seen_subcommand_from mcp; and __fish_seen_subcommand_from config" -l client -r -a "claude cursor codex windsurf gemini vscode opencode cline"
 complete -c skillctl -n "__fish_seen_subcommand_from profile; and not __fish_seen_subcommand_from list ls create use rm" -a "list ls create use rm"
 complete -c skillctl -n "__fish_seen_subcommand_from registry; and not __fish_seen_subcommand_from list ls add rm" -a "list ls add rm"
 complete -c skillctl -n "__fish_seen_subcommand_from completion" -a "zsh bash fish powershell"
@@ -514,7 +519,7 @@ Register-ArgumentCompleter -Native -CommandName skillctl -ScriptBlock {
       'group'      { $candidates = if ($tokens.Count -le 3 -and $wordToComplete -ne '' -or $tokens.Count -eq 2) { @('list','ls','add','rm','match') } elseif ($sub2 -eq 'match') { @(skillctl __complete groups 2>$null) } elseif ($sub2 -in @('add','rm')) { @(skillctl __complete groups 2>$null) + @(skillctl __complete skills 2>$null) } else { @() } }
       'private'    { $candidates = if ($tokens.Count -le 3 -and $wordToComplete -ne '' -or $tokens.Count -eq 2) { @('list','ls','add','rm') } elseif ($sub2 -in @('add','rm')) { @(skillctl __complete skills 2>$null) } else { @() } }
       'library'    { $candidates = if ($tokens.Count -le 3 -and $wordToComplete -ne '' -or $tokens.Count -eq 2) { @('sync','export-plugin','rm') } elseif ($sub2 -eq 'rm') { @(skillctl __complete skills 2>$null) } else { @() } }
-      'mcp'        { $candidates = if ($tokens.Count -le 3 -and $wordToComplete -ne '' -or $tokens.Count -eq 2) { @('config') } else { @() } }
+      'mcp'        { $prev = if ($tokens.Count -ge 2) { $tokens[$tokens.Count - 1] } else { '' }; $candidates = if ($tokens.Count -le 3 -and $wordToComplete -ne '' -or $tokens.Count -eq 2) { @('config') } elseif ($prev -eq '--client' -or ($wordToComplete -ne '' -and $tokens.Count -ge 3 -and $tokens[$tokens.Count - 2] -eq '--client')) { @('claude','cursor','codex','windsurf','gemini','vscode','opencode','cline') } else { @() } }
       'profile'    { $candidates = if ($tokens.Count -le 3 -and $wordToComplete -ne '' -or $tokens.Count -eq 2) { @('list','ls','create','use','rm') } else { @() } }
       'registry'   { $candidates = if ($tokens.Count -le 3 -and $wordToComplete -ne '' -or $tokens.Count -eq 2) { @('list','ls','add','rm') } else { @() } }
       'completion' { $candidates = @('zsh','bash','fish','powershell') }

@@ -212,13 +212,16 @@ export async function loadAuditPolicy(filePath: string): Promise<LoadedAuditPoli
   const openFlags =
     process.platform === "win32"
       ? fsConstants.O_RDONLY
-      : fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW;
+      : fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0) | (fsConstants.O_NONBLOCK ?? 0);
   let raw: string;
   let fh;
   try {
     const lstat = await fs.lstat(resolved);
     if (lstat.isSymbolicLink()) {
       throw new Error(`Refusing to load symlinked audit policy file: ${resolved}`);
+    }
+    if (!lstat.isFile()) {
+      throw new Error(`Audit policy path is not a regular file: ${resolved}`);
     }
     fh = await fs.open(resolved, openFlags);
     const st = await fh.stat();

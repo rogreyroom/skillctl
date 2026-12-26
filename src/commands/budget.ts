@@ -23,6 +23,7 @@ import {
   getProjectTempSkillsDir,
   isPathInside,
   isSafeSkillSegment,
+  pathsEqual,
   resolveProjectDir,
   resolveSafeChildPath,
 } from "../paths.js";
@@ -57,6 +58,38 @@ export interface BudgetCommandOptions {
   json?: boolean;
 }
 
+export interface BudgetReport {
+  scope: "combined" | "global" | "project";
+  projectDir?: string;
+  summary: {
+    skillCount: number;
+    recommendedMaxSkills: number;
+    descriptionChars: number;
+    estimatedDescriptionTokens: number;
+    recommendedDescriptionTokens: number;
+    heavy: boolean;
+    skillMdTokens: number;
+    referencesTokens: number;
+    totalBodyTokens: number;
+  };
+  skills: BudgetSkillEntry[];
+  recommendations: {
+    splitCandidates: Array<{
+      name: string;
+      bodyLines: number;
+      skillMdTokens: number;
+      command: string;
+    }>;
+    demoteFromGlobal: Array<{
+      name: string;
+      descriptionTokens: number;
+      reason: string | null;
+      command: string;
+    }>;
+    potentialGlobalTokenSavings: number;
+  };
+}
+
 export async function measureReferencesDir(
   skillDir: string,
 ): Promise<{ chars: number; fileCount: number }> {
@@ -68,6 +101,17 @@ export async function measureReferencesDir(
     return { chars: 0, fileCount: 0 };
   }
   if (!rootStat.isDirectory() || rootStat.isSymbolicLink()) {
+    return { chars: 0, fileCount: 0 };
+  }
+  try {
+    const [realSkillDir, realRefsDir] = await Promise.all([
+      fs.realpath(skillDir),
+      fs.realpath(refsDir),
+    ]);
+    if (!isPathInside(realRefsDir, realSkillDir)) {
+      return { chars: 0, fileCount: 0 };
+    }
+  } catch {
     return { chars: 0, fileCount: 0 };
   }
 
@@ -110,7 +154,8 @@ export async function measureReferencesDir(
         const remaining = MAX_REF_TOTAL_BYTES - bytesRead;
         const limit = Math.min(MAX_REF_FILE_BYTES, remaining);
         if (limit <= 0) break;
-        const flags = fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0);
+        const flags =
+          fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0) | (fsConstants.O_NONBLOCK ?? 0);
         let fh;
         try {
           fh = await fs.open(full, flags);
@@ -162,34 +207,54 @@ function renderBar(
   }
 }
 
-export async function runBudgetCommand(options: BudgetCommandOptions = {}): Promise<void> {
-  if (options.global && options.project) {
-    console.error(
-      pc.red(
-        "Cannot combine --global with --project on `skillctl budget`. Omit both to view the combined active budget.",
-      ),
-    );
-    process.exitCode = 1;
-    return;
-  }
-
-  const scopeMode: "combined" | "global" | "project" = options.global
-    ? "global"
-    : options.project
-      ? "project"
-      : "combined";
+export async function computeBudgetReport(
+  options: {
+    scope?: "combined" | "global" | "project";
+    dir?: string;
+    noPrivate?: boolean;
+    extraPrivateNames?: Iterable<string>;
+  } = {},
+): Promise<BudgetReport> {
+  const scopeMode: "combined" | "global" | "project" = options.scope ?? "combined";
+  const noPrivate = Boolean(options.noPrivate);
 
   const projectDir = scopeMode === "global" ? undefined : await resolveProjectDir(options.dir);
   const config = await loadConfig();
   const privateLibraryPath = getPrivateLibraryPath(config);
   const index = await loadLibraryIndex(config.libraryPath);
-  const librarySkills = await listLibrarySkills(
+  const allLibrarySkills = await listLibrarySkills(
     config.libraryPath,
     privateLibraryPath,
     config.extraLibraries,
   );
+  const realPrivateRoot = await fs.realpath(privateLibraryPath).catch(() => null);
+  const privateNames = new Set(allLibrarySkills.filter((s) => s.isPrivate).map((s) => s.name));
+  for (const [k, v] of Object.entries(index.skills)) {
+    if (v?.private) privateNames.add(k);
+  }
+  for (const extra of options.extraPrivateNames ?? []) {
+    privateNames.add(extra);
+  }
+
+  let existingManifest: Awaited<ReturnType<typeof loadMergedProjectManifest>> | null = null;
+  if (projectDir) {
+    existingManifest = await loadMergedProjectManifest(projectDir);
+    for (const [k, v] of Object.entries(existingManifest.shared?.skills ?? {})) {
+      if (v?.private) privateNames.add(k);
+    }
+    for (const [k, v] of Object.entries(existingManifest.local?.skills ?? {})) {
+      if (v?.private) privateNames.add(k);
+    }
+  }
+
+  const librarySkills = noPrivate
+    ? allLibrarySkills.filter((s) => !privateNames.has(s.name))
+    : allLibrarySkills;
   const skillByName = new Map(librarySkills.map((s) => [s.name, s]));
-  const globalSet = new Set(index.global);
+  const visibleGlobal = noPrivate
+    ? index.global.filter((name) => !privateNames.has(name))
+    : index.global;
+  const globalSet = new Set(visibleGlobal);
 
   const collected = new Map<string, { info: SkillInfo; scopes: Set<string> }>();
 
@@ -204,7 +269,7 @@ export async function runBudgetCommand(options: BudgetCommandOptions = {}): Prom
   };
 
   if (scopeMode !== "project") {
-    for (const name of index.global) {
+    for (const name of visibleGlobal) {
       const info = skillByName.get(name);
       if (info) {
         addSkill(name, info, "global");
@@ -212,8 +277,33 @@ export async function runBudgetCommand(options: BudgetCommandOptions = {}): Prom
     }
   }
 
-  if (scopeMode !== "global" && projectDir) {
-    const existing = await loadMergedProjectManifest(projectDir);
+  const isSafeContainedDir = async (
+    candidateDir: string,
+    expectedParentDir: string,
+  ): Promise<boolean> => {
+    try {
+      const st = await fs.lstat(candidateDir);
+      if (st.isSymbolicLink() || !st.isDirectory()) return false;
+      const [realParent, realCandidate] = await Promise.all([
+        fs.realpath(expectedParentDir),
+        fs.realpath(candidateDir),
+      ]);
+      if (!isPathInside(realCandidate, realParent)) return false;
+      if (
+        noPrivate &&
+        realPrivateRoot &&
+        (pathsEqual(realCandidate, realPrivateRoot) || isPathInside(realCandidate, realPrivateRoot))
+      ) {
+        return false;
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  if (scopeMode !== "global" && projectDir && existingManifest) {
+    const existing = existingManifest;
     const unmanaged = await discoverProjectUnmanagedSkills(
       projectDir,
       config.libraryPath,
@@ -223,10 +313,14 @@ export async function runBudgetCommand(options: BudgetCommandOptions = {}): Prom
     const projectTempDir = getProjectTempSkillsDir(projectDir);
     const projectAgentsDir = getProjectAgentsSkillsDir(projectDir);
 
+    const isHiddenPrivate = (name: string, entryPrivate?: boolean): boolean =>
+      noPrivate && Boolean(entryPrivate || privateNames.has(name));
+
     for (const [name, entry] of Object.entries(existing.shared?.skills ?? {})) {
+      if (isHiddenPrivate(name, entry?.private)) continue;
       if (entry.mode === "copy" && isSafeSkillSegment(name)) {
         const diskDir = resolveSafeChildPath(projectAgentsDir, name);
-        if (await pathExists(diskDir)) {
+        if ((await pathExists(diskDir)) && (await isSafeContainedDir(diskDir, projectAgentsDir))) {
           addSkill(name, await inspectSkillDir(diskDir), `repo:${entry.mode}`, true);
           continue;
         }
@@ -238,17 +332,18 @@ export async function runBudgetCommand(options: BudgetCommandOptions = {}): Prom
     }
 
     for (const [name, entry] of Object.entries(existing.local?.skills ?? {})) {
+      if (isHiddenPrivate(name, entry?.private)) continue;
       const label = entry.temp ? "temp" : `local:${entry.mode}`;
       if (entry.temp && isSafeSkillSegment(name)) {
         const tempDir = resolveSafeChildPath(projectTempDir, name);
-        if (await pathExists(tempDir)) {
+        if ((await pathExists(tempDir)) && (await isSafeContainedDir(tempDir, projectTempDir))) {
           addSkill(name, await inspectSkillDir(tempDir), label, true);
           continue;
         }
       }
       if (entry.mode === "copy" && !entry.temp && isSafeSkillSegment(name)) {
         const diskDir = resolveSafeChildPath(projectAgentsDir, name);
-        if (await pathExists(diskDir)) {
+        if ((await pathExists(diskDir)) && (await isSafeContainedDir(diskDir, projectAgentsDir))) {
           addSkill(name, await inspectSkillDir(diskDir), label, true);
           continue;
         }
@@ -259,17 +354,35 @@ export async function runBudgetCommand(options: BudgetCommandOptions = {}): Prom
       }
     }
 
+    const realProjectDir = await fs.realpath(projectDir).catch(() => path.resolve(projectDir));
     for (const u of unmanaged) {
+      if (isHiddenPrivate(u.name)) continue;
+      try {
+        const st = await fs.lstat(u.info.dirPath);
+        if (st.isSymbolicLink() || !st.isDirectory()) continue;
+        const realUnmanaged = await fs.realpath(u.info.dirPath);
+        if (!isPathInside(realUnmanaged, realProjectDir)) continue;
+        if (
+          noPrivate &&
+          realPrivateRoot &&
+          (pathsEqual(realUnmanaged, realPrivateRoot) ||
+            isPathInside(realUnmanaged, realPrivateRoot))
+        ) {
+          continue;
+        }
+      } catch {
+        continue;
+      }
       addSkill(u.name, u.info, "unmanaged");
     }
   }
 
-  const globalDescCharsTotal = index.global.reduce(
+  const globalDescCharsTotal = visibleGlobal.reduce(
     (sum, name) => sum + (skillByName.get(name)?.descriptionChars ?? 0),
     0,
   );
   const globalBudgetHeavy =
-    index.global.length > RECOMMENDED_MAX_GLOBAL_SKILLS ||
+    visibleGlobal.length > RECOMMENDED_MAX_GLOBAL_SKILLS ||
     globalDescCharsTotal > RECOMMENDED_MAX_GLOBAL_DESC_CHARS;
 
   const entries: BudgetSkillEntry[] = [];
@@ -345,46 +458,82 @@ export async function runBudgetCommand(options: BudgetCommandOptions = {}): Prom
   const demoteCandidates = byDescTokens.filter((e) => e.demoteCandidate);
   const demoteTokenSavings = demoteCandidates.reduce((s, e) => s + e.descriptionTokens, 0);
 
-  if (options.json) {
-    console.log(
-      JSON.stringify(
-        {
-          scope: scopeMode,
-          ...(projectDir ? { projectDir } : {}),
-          summary: {
-            skillCount: entries.length,
-            recommendedMaxSkills,
-            descriptionChars: totalDescChars,
-            estimatedDescriptionTokens: totalDescTokens,
-            recommendedDescriptionTokens: recommendedDescTokens,
-            heavy: budgetHeavy,
-            skillMdTokens: totalSkillMdTokens,
-            referencesTokens: totalRefsTokens,
-            totalBodyTokens,
-          },
-          skills: byDescTokens,
-          recommendations: {
-            splitCandidates: splitCandidates.map((s) => ({
-              name: s.name,
-              bodyLines: s.bodyLines,
-              skillMdTokens: s.skillMdTokens,
-              command: `skillctl split ${s.name}`,
-            })),
-            demoteFromGlobal: demoteCandidates.map((s) => ({
-              name: s.name,
-              descriptionTokens: s.descriptionTokens,
-              reason: s.demoteReason ?? null,
-              command: `skillctl global rm ${s.name}`,
-            })),
-            potentialGlobalTokenSavings: demoteTokenSavings,
-          },
-        },
-        null,
-        2,
+  return {
+    scope: scopeMode,
+    ...(projectDir ? { projectDir } : {}),
+    summary: {
+      skillCount: entries.length,
+      recommendedMaxSkills,
+      descriptionChars: totalDescChars,
+      estimatedDescriptionTokens: totalDescTokens,
+      recommendedDescriptionTokens: recommendedDescTokens,
+      heavy: budgetHeavy,
+      skillMdTokens: totalSkillMdTokens,
+      referencesTokens: totalRefsTokens,
+      totalBodyTokens,
+    },
+    skills: byDescTokens,
+    recommendations: {
+      splitCandidates: splitCandidates.map((s) => ({
+        name: s.name,
+        bodyLines: s.bodyLines,
+        skillMdTokens: s.skillMdTokens,
+        command: `skillctl split ${s.name}`,
+      })),
+      demoteFromGlobal: demoteCandidates.map((s) => ({
+        name: s.name,
+        descriptionTokens: s.descriptionTokens,
+        reason: s.demoteReason ?? null,
+        command: `skillctl global rm ${s.name}`,
+      })),
+      potentialGlobalTokenSavings: demoteTokenSavings,
+    },
+  };
+}
+
+export async function runBudgetCommand(options: BudgetCommandOptions = {}): Promise<void> {
+  if (options.global && options.project) {
+    console.error(
+      pc.red(
+        "Cannot combine --global with --project on `skillctl budget`. Omit both to view the combined active budget.",
       ),
     );
+    process.exitCode = 1;
     return;
   }
+
+  const scopeMode: "combined" | "global" | "project" = options.global
+    ? "global"
+    : options.project
+      ? "project"
+      : "combined";
+
+  const report = await computeBudgetReport({
+    scope: scopeMode,
+    dir: options.dir,
+  });
+
+  if (options.json) {
+    console.log(JSON.stringify(report, null, 2));
+    return;
+  }
+
+  const { projectDir, summary, skills: byDescTokens, recommendations } = report;
+  const entries = byDescTokens;
+  const byBodyTokens = [...entries].sort(
+    (a, b) => b.totalBodyTokens - a.totalBodyTokens || a.name.localeCompare(b.name),
+  );
+  const {
+    recommendedMaxSkills,
+    estimatedDescriptionTokens: totalDescTokens,
+    recommendedDescriptionTokens: recommendedDescTokens,
+    skillMdTokens: totalSkillMdTokens,
+    referencesTokens: totalRefsTokens,
+    totalBodyTokens,
+  } = summary;
+  const splitCandidates = byBodyTokens.filter((e) => e.splitCandidate);
+  const demoteCandidates = byDescTokens.filter((e) => e.demoteCandidate);
+  const demoteTokenSavings = recommendations.potentialGlobalTokenSavings;
 
   const subtitle =
     scopeMode === "global"

@@ -628,8 +628,8 @@ export async function findEvalsFile(skillDir: string): Promise<string | null> {
   for (const candidate of ["evals.yaml", "evals.yml"]) {
     const full = path.join(skillDir, candidate);
     try {
-      const stat = await fs.stat(full);
-      if (stat.isFile()) return full;
+      const lstat = await fs.lstat(full);
+      if (lstat.isSymbolicLink() || lstat.isFile()) return full;
     } catch {
       // continue
     }
@@ -848,8 +848,40 @@ export async function loadSkillEvals(skillDir: string): Promise<LoadedSkillEvals
   }
 
   let raw: string;
+  let fh: Awaited<ReturnType<typeof fs.open>> | undefined;
   try {
-    const stat = await fs.stat(filePath);
+    const lstat = await fs.lstat(filePath);
+    if (lstat.isSymbolicLink() || !lstat.isFile()) {
+      return {
+        filePath,
+        evals: null,
+        errors: [`Refusing to read symlinked or non-regular ${path.basename(filePath)}.`],
+      };
+    }
+    const [realSkillDir, realEvalPath] = await Promise.all([
+      fs.realpath(skillDir),
+      fs.realpath(filePath),
+    ]);
+    if (!isPathInside(realEvalPath, realSkillDir)) {
+      return {
+        filePath,
+        evals: null,
+        errors: [`${path.basename(filePath)} resolves outside skill directory.`],
+      };
+    }
+    const openFlags =
+      fsSync.constants.O_RDONLY |
+      (fsSync.constants.O_NOFOLLOW ?? 0) |
+      (fsSync.constants.O_NONBLOCK ?? 0);
+    fh = await fs.open(realEvalPath, openFlags);
+    const stat = await fh.stat();
+    if (!stat.isFile()) {
+      return {
+        filePath,
+        evals: null,
+        errors: [`${path.basename(filePath)} is not a regular file.`],
+      };
+    }
     if (stat.size > EVAL_MAX_FILE_BYTES) {
       return {
         filePath,
@@ -859,7 +891,17 @@ export async function loadSkillEvals(skillDir: string): Promise<LoadedSkillEvals
         ],
       };
     }
-    raw = await fs.readFile(filePath, "utf8");
+    const buf = await fh.readFile();
+    if (buf.length > EVAL_MAX_FILE_BYTES) {
+      return {
+        filePath,
+        evals: null,
+        errors: [
+          `${path.basename(filePath)} exceeds ${Math.round(EVAL_MAX_FILE_BYTES / 1024)} KB size limit.`,
+        ],
+      };
+    }
+    raw = buf.toString("utf8");
   } catch (err) {
     return {
       filePath,
@@ -868,6 +910,8 @@ export async function loadSkillEvals(skillDir: string): Promise<LoadedSkillEvals
         `Could not read ${path.basename(filePath)}: ${err instanceof Error ? err.message : String(err)}`,
       ],
     };
+  } finally {
+    await fh?.close().catch(() => {});
   }
 
   const errors: string[] = [];

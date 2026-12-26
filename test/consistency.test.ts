@@ -379,11 +379,13 @@ describe("Contract consistency across CLI, audit rules, schemas, completions, an
       "version",
     ]);
 
-    // Verify MCP tool definitions are unique, well-formed, and documented in README.md & SKILL.md
+    // Verify MCP tool definitions are unique, well-formed, annotated read-only, and documented in README.md & SKILL.md
     const mcpToolNames = MCP_TOOLS.map((t) => t.name);
     expect(new Set(mcpToolNames).size).toBe(mcpToolNames.length);
     expect([...mcpToolNames].sort()).toEqual([
       "audit_skill",
+      "doctor_check",
+      "get_budget",
       "get_project_status",
       "list_skills",
       "read_skill",
@@ -396,6 +398,8 @@ describe("Contract consistency across CLI, audit rules, schemas, completions, an
     for (const tool of MCP_TOOLS) {
       expect(tool.inputSchema.type).toBe("object");
       expect(tool.inputSchema.additionalProperties).toBe(false);
+      expect(tool.annotations.readOnlyHint).toBe(true);
+      expect(tool.annotations.destructiveHint).toBe(false);
       expect(readme, `README.md missing MCP tool "${tool.name}"`).toContain(tool.name);
       expect(bundledSkill, `skills/skillctl/SKILL.md missing MCP tool "${tool.name}"`).toContain(
         tool.name,
