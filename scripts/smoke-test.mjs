@@ -480,6 +480,30 @@ try {
     throw new Error(`Unexpected export --dry-run --json output: ${JSON.stringify(exportDryJson)}`);
   }
 
+  // 6f7. v1.3.0 lock, lock verify, budget --limit-resident, and ci
+  const lockProjectDir = path.join(tmpRoot, "smoke-lock-project");
+  const lockSkillDir = path.join(lockProjectDir, ".agents", "skills", "smoke-lock-skill");
+  fs.mkdirSync(lockSkillDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(lockSkillDir, "SKILL.md"),
+    "---\nname: smoke-lock-skill\ndescription: Clean skill for lockfile and CI smoke testing.\n---\n\n# Smoke Lock Skill\n",
+    "utf8",
+  );
+  const lockGenJson = JSON.parse(runCli(["lock", "--dir", lockProjectDir, "--json"]));
+  if (!lockGenJson.ok || lockGenJson.skillCount !== 1) {
+    throw new Error(`Unexpected lock --json output: ${JSON.stringify(lockGenJson)}`);
+  }
+  const lockVerifyJson = JSON.parse(runCli(["lock", "verify", "--dir", lockProjectDir, "--json"]));
+  if (!lockVerifyJson.ok || lockVerifyJson.skillCount !== 1) {
+    throw new Error(`Unexpected lock verify --json output: ${JSON.stringify(lockVerifyJson)}`);
+  }
+  const ciJson = JSON.parse(
+    runCli(["ci", "--dir", lockProjectDir, "--require-lock", "--limit-resident", "500", "--json"]),
+  );
+  if (!ciJson.passed || ciJson.exitCode !== 0) {
+    throw new Error(`Unexpected ci --json output: ${JSON.stringify(ciJson)}`);
+  }
+
   // 6g. `uninstall --yes --json` removes the skill cleanly from library
   const uninstallJson = JSON.parse(runCli(["uninstall", "smoke-beta", "--yes", "--json"]));
   if (

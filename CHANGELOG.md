@@ -5,6 +5,27 @@ All notable changes to `skillctl` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.0] - 2026-12-31
+
+### Added
+- **Deterministic Lockfile CLI (`skillctl lock` & `skillctl lock verify`)**:
+  - Generates versioned `skillctl.lock` (`lockfileVersion: 1`, schema published in `docs/schemas/lockfile.schema.json`) with LF-normalized per-file SHA-256 hashes, aggregate integrity hashes, and sanitized source/commit metadata (zero timestamps, zero absolute user paths, zero secrets).
+  - Supports `--dry-run`, `--file <path>` (containment-checked inside the project), `--dir <path>`, and `--json` with deterministic exit codes (`0` = clean, `1` = drift or security violation, `2` = usage/schema error).
+  - Enforces atomic temp-file + `rename` writes (`writeFileAtomic`), rejects escaping/dangling symlinks and path-traversal keys, and refreshes an existing `skillctl.lock` automatically after audited `install` / `update` operations.
+- **Unified Offline CI Gate (`skillctl ci`) & Pre-Commit Hooks (`.pre-commit-hooks.yaml`)**:
+  - Runs `doctor --strict`, `audit --strict`, `lock verify`, and optional `--limit-resident <tokens>` in one offline command (`--require-lock`, `--skip-lock`, `--policy <file>`, `--allowlist` / `--no-allowlist`, `--format text|json|sarif`, `--json`), returning the highest-precedence non-zero exit code (`2` > `1` > `0`).
+  - Added `.pre-commit-hooks.yaml` (`skillctl-ci`, `skillctl-audit`, `skillctl-lock-verify`) using the locally installed `skillctl` binary (`language: system`).
+- **SARIF 2.1.0 Suppressions, Credential Redaction & Pinned CI Templates**:
+  - `formatAuditSarif` (`audit --format sarif`) now emits rules silenced via trusted `auditIgnore` as SARIF 2.1.0 `suppressions` (`kind: "external"`, `status: "accepted"`, with justification) instead of omitting them silently.
+  - Added `redactSarifSecrets` to mask API tokens, private keys, and inline credentials in SARIF snippets and messages before upload.
+  - Added ready-to-use, version-pinned, least-privilege CI templates: `examples/ci/github-actions.yml` (SHA-pinned actions) and `examples/ci/gitlab-ci.yml`.
+- **Resident Token Budget Gate (`skillctl budget --limit-resident <tokens>`)**:
+  - Fails with exit code `1` when estimated always-on resident description tokens exceed the configured threshold (exit code `2` on invalid input), reflected in both text and `--json` output.
+- **Offline / Zero-Telemetry Test & 200-Skill Performance Benchmark**:
+  - Added automated Vitest coverage (`test/phase16-v130-wave1.test.ts`) blocking `fetch`, `http.request`, and `https.request` across offline commands, plus `scripts/benchmark.mjs` verifying 200-skill `audit` (< 3 s) and `lock verify` (< 1 s) budgets.
+- **Shell Completions & Docs**:
+  - Added `lock` / `lock verify` and `ci` completions across `zsh`, `bash`, `fish`, and `powershell`, updated `README.md`, `SECURITY.md`, `docs/index.html`, and bundled `skills/skillctl/SKILL.md`.
+
 ## [1.2.0] - 2026-12-26
 
 ### Added

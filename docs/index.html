@@ -2388,7 +2388,7 @@
             <span class="search-kbd" aria-hidden="true">/</span>
           </div>
           <!-- sync-docs:start cmd-count -->
-          <span class="section-kicker tnum" id="cmd-count">49 COMMANDS</span>
+          <span class="section-kicker tnum" id="cmd-count">51 COMMANDS</span>
           <!-- sync-docs:end cmd-count -->
         </div>
 
@@ -4930,6 +4930,26 @@ jobs:
           { cmd: "skillctl web", note: "Open the read-only Web Inspector for your library on an ephemeral 127.0.0.1 port" },
           { cmd: "skillctl web --project", note: "Inspect only skills active in the current project" },
           { cmd: "skillctl web --port 4173 --no-open --no-private", note: "Bind to a fixed local port without auto-opening a browser or exposing private skills" }
+        ]
+      },
+      {
+        base: "skillctl lock",
+        args: ["--dir <path>", "--file <path>", "--dry-run", "--json"],
+        copy: "skillctl lock",
+        cat: "library",
+        desc: "Generate or verify deterministic SHA-256 skillctl.lock integrity hashes",
+        examples: [
+          { cmd: "skillctl lock", note: "Generate or verify deterministic SHA-256 skillctl.lock integrity hashes" }
+        ]
+      },
+      {
+        base: "skillctl ci",
+        args: ["--dir <path>", "--limit-resident <tokens>", "--require-lock", "--skip-lock", "--policy <file>", "--no-allowlist"],
+        copy: "skillctl ci",
+        cat: "library",
+        desc: "Run unified offline CI checks (doctor --strict, audit --strict, lock verify, optional resident budget gate)",
+        examples: [
+          { cmd: "skillctl ci", note: "Run unified offline CI checks (doctor --strict, audit --strict, lock verify, optional resident budget gate)" }
         ]
       }
     ];

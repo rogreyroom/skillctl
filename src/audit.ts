@@ -6,7 +6,11 @@ import {
   type LoadedAuditPolicy,
 } from "./audit-policy.js";
 import { parseSkillFrontmatter } from "./library.js";
-import { isPathInside } from "./paths.js";
+import {
+  isPathInside,
+  redactUrlCredentials,
+  resolvePathThroughExistingAncestorSync,
+} from "./paths.js";
 import { PKG_VERSION } from "./version.js";
 
 export type AuditSeverity = "critical" | "warn" | "info";
@@ -2283,6 +2287,12 @@ export function extractBlockedReasons(
 
 export type SarifLevel = "error" | "warning" | "note";
 
+export interface SarifSuppression {
+  kind: "inSource" | "external";
+  status?: "accepted" | "underReview";
+  justification?: string;
+}
+
 export interface SarifReport {
   $schema: string;
   version: "2.1.0";
@@ -2316,6 +2326,7 @@ export interface SarifReport {
           };
         };
       }>;
+      suppressions?: SarifSuppression[];
     }>;
   }>;
 }
@@ -2324,6 +2335,33 @@ function severityToSarifLevel(severity: AuditSeverity): SarifLevel {
   if (severity === "critical") return "error";
   if (severity === "warn") return "warning";
   return "note";
+}
+
+/**
+ * Redact credential/secret values from SARIF snippets and messages so
+ * security reports uploaded to GitHub Code Scanning or GitLab CI never leak
+ * live API keys, tokens, or private keys.
+ */
+export function redactSarifSecrets(text: string): string {
+  const urlRedacted = redactUrlCredentials(text);
+  return urlRedacted
+    .replace(
+      /-----BEGIN (?:RSA |OPENSSH |EC |DSA |ENCRYPTED |PGP )?PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END (?:RSA |OPENSSH |EC |DSA |ENCRYPTED |PGP )?PRIVATE KEY(?: BLOCK)?-----|$)/g,
+      "[REDACTED PRIVATE KEY]",
+    )
+    .replace(
+      /\b(?:gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{16,}|glpat-[A-Za-z0-9_-]{16,}|sk-ant-[A-Za-z0-9_-]{12,}|sk-proj-[A-Za-z0-9_-]{12,}|sk-[A-Za-z0-9]{20,}|[sr]k_live_[A-Za-z0-9]{12,}|npm_[A-Za-z0-9]{16,}|xox[baprs]-[A-Za-z0-9-]{10,}|A(?:K|S)IA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35})\b/g,
+      "[REDACTED]",
+    )
+    .replace(
+      /(["']?Authorization["']?\s*:\s*["']?(?:Bearer|Basic|Token)\s+)[^\s"'`]+/gi,
+      "$1[REDACTED]",
+    )
+    .replace(/(\bcurl\b[^\n]*?\s(?:-u|--user)\s+["']?)([^\s"'`]+)(["']?)/gi, "$1[REDACTED]$3")
+    .replace(
+      /(\b(?:api[_-]?key|auth[_-]?token|access[_-]?token|client[_-]?secret|aws[_-]?secret[_-]?access[_-]?key|secret[_-]?key|password|passwd|private[_-]?key|token)\b\s*[:=]\s*["']?)([^\s"'`,;]{6,})(["']?)/gi,
+      "$1[REDACTED]$3",
+    );
 }
 
 /**
@@ -2365,9 +2403,11 @@ function toSarifArtifactUri(
   baseDir?: string,
 ): string {
   const relFile = finding.file && finding.file !== "." ? finding.file : "SKILL.md";
-  const fullPath = path.resolve(skillResult.dirPath, relFile);
+  const fullPath = resolvePathThroughExistingAncestorSync(
+    path.resolve(skillResult.dirPath, relFile),
+  );
   if (baseDir) {
-    const resolvedBase = path.resolve(baseDir);
+    const resolvedBase = resolvePathThroughExistingAncestorSync(path.resolve(baseDir));
     if (isPathInside(fullPath, resolvedBase)) {
       return encodeSarifUriPath(path.relative(resolvedBase, fullPath).split(path.sep).join("/"));
     }
@@ -2382,9 +2422,10 @@ function toSarifArtifactUri(
  */
 export function formatAuditSarif(
   results: SkillAuditResult[],
-  options: { baseDir?: string; includeInfo?: boolean } = {},
+  options: { baseDir?: string; includeInfo?: boolean; includeSuppressed?: boolean } = {},
 ): SarifReport {
   const includeInfo = options.includeInfo !== false;
+  const includeSuppressed = options.includeSuppressed !== false;
   const rules: SarifReport["runs"][0]["tool"]["driver"]["rules"] = AUDIT_RULE_CODES.map((code) => ({
     id: code,
     shortDescription: {
@@ -2400,51 +2441,71 @@ export function formatAuditSarif(
   const knownRuleIds = new Set<string>(AUDIT_RULE_CODES);
 
   const sarifResults: SarifReport["runs"][0]["results"] = [];
-  for (const res of results) {
-    for (const f of res.findings) {
-      if (!includeInfo && f.severity === "info") continue;
-      if (!knownRuleIds.has(f.code)) {
-        knownRuleIds.add(f.code);
-        rules.push({
-          id: f.code,
-          shortDescription: {
-            text: `Organization audit policy rule: ${f.code}`,
-          },
-          defaultConfiguration: {
-            level: severityToSarifLevel(f.severity),
-          },
-          properties: {
-            tags: ["security", "agent-skills", "org-policy"],
-          },
-        });
-      }
-      const uri = toSarifArtifactUri(res, f, options.baseDir);
-      const startLine =
-        typeof f.line === "number" && Number.isFinite(f.line) && f.line >= 1
-          ? Math.floor(f.line)
-          : 1;
-      const sanitizedSnippet = f.snippet ? sanitizeSarifText(f.snippet) : undefined;
-      sarifResults.push({
-        ruleId: f.code,
-        level: severityToSarifLevel(f.severity),
-        message: {
-          text: sanitizeSarifText(`[${res.skill}] ${f.message}`, 500),
+  const pushFinding = (res: SkillAuditResult, f: AuditFinding, suppressed: boolean): void => {
+    if (!includeInfo && f.severity === "info") return;
+    if (!knownRuleIds.has(f.code)) {
+      knownRuleIds.add(f.code);
+      rules.push({
+        id: f.code,
+        shortDescription: {
+          text: `Organization audit policy rule: ${f.code}`,
         },
-        locations: [
-          {
-            physicalLocation: {
-              artifactLocation: {
-                uri,
-                uriBaseId: "%SRCROOT%",
-              },
-              region: {
-                startLine,
-                ...(sanitizedSnippet ? { snippet: { text: sanitizedSnippet } } : {}),
-              },
+        defaultConfiguration: {
+          level: severityToSarifLevel(f.severity),
+        },
+        properties: {
+          tags: ["security", "agent-skills", "org-policy"],
+        },
+      });
+    }
+    const uri = toSarifArtifactUri(res, f, options.baseDir);
+    const startLine =
+      typeof f.line === "number" && Number.isFinite(f.line) && f.line >= 1 ? Math.floor(f.line) : 1;
+    const sanitizedSnippet = f.snippet
+      ? sanitizeSarifText(redactSarifSecrets(f.snippet))
+      : undefined;
+    sarifResults.push({
+      ruleId: f.code,
+      level: severityToSarifLevel(f.severity),
+      message: {
+        text: sanitizeSarifText(redactSarifSecrets(`[${res.skill}] ${f.message}`), 500),
+      },
+      locations: [
+        {
+          physicalLocation: {
+            artifactLocation: {
+              uri,
+              uriBaseId: "%SRCROOT%",
+            },
+            region: {
+              startLine,
+              ...(sanitizedSnippet ? { snippet: { text: sanitizedSnippet } } : {}),
             },
           },
-        ],
-      });
+        },
+      ],
+      ...(suppressed
+        ? {
+            suppressions: [
+              {
+                kind: "external" as const,
+                status: "accepted" as const,
+                justification: "Suppressed via trusted auditIgnore allowlist in library index",
+              },
+            ],
+          }
+        : {}),
+    });
+  };
+
+  for (const res of results) {
+    for (const f of res.findings) {
+      pushFinding(res, f, false);
+    }
+    if (includeSuppressed && Array.isArray(res.ignoredFindings)) {
+      for (const f of res.ignoredFindings) {
+        pushFinding(res, f, true);
+      }
     }
   }
 

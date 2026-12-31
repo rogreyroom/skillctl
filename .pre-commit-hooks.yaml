@@ -1,0 +1,26 @@
+- id: skillctl-ci
+  name: skillctl CI check (doctor + audit + lock verify)
+  description: Run local offline skillctl checks (doctor, audit, lockfile verify) on repository Agent Skills
+  entry: skillctl ci --offline
+  language: system
+  pass_filenames: false
+  always_run: false
+  files: '(^|/)(SKILL\.md|\.skillctl\.json|\.skillctl-audit\.ya?ml|skillctl\.lock|\.agents/skills/|\.claude/skills/)'
+
+- id: skillctl-audit
+  name: skillctl security audit
+  description: Audit project Agent Skills for prompt injection, hidden Unicode, and unsafe scripts
+  entry: skillctl audit --project --ci --no-allowlist
+  language: system
+  pass_filenames: false
+  always_run: false
+  files: '(^|/)(SKILL\.md|\.skillctl-audit\.ya?ml|\.agents/skills/|\.claude/skills/)'
+
+- id: skillctl-lock-verify
+  name: skillctl lock verify
+  description: Verify repository Agent Skills match skillctl.lock SHA-256 hashes
+  entry: skillctl lock verify
+  language: system
+  pass_filenames: false
+  always_run: false
+  files: '(^|/)(skillctl\.lock|\.agents/skills/|\.claude/skills/)'

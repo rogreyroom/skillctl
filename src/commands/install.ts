@@ -22,6 +22,7 @@ import {
 import { findSimilarLibrarySkills, type SimilarSkillMatch } from "../collisions.js";
 import { createSkillBackup } from "../backups.js";
 import { loadConfig } from "../config.js";
+import { refreshProjectLockfileIfPresent } from "../lockfile.js";
 import { findProjectDuplicates } from "../duplicates.js";
 import {
   defaultRunNpmSkillInstaller,
@@ -1104,6 +1105,14 @@ export async function runInstallCommand(
           activatedScope = "project";
         }
       }
+      let lockfileUpdated = false;
+      if (activatedScope === "project" && installed.length > 0) {
+        try {
+          lockfileUpdated = await refreshProjectLockfileIfPresent(options.dir, installed);
+        } catch {
+          // Non-fatal
+        }
+      }
       console.log(
         JSON.stringify(
           {
@@ -1124,6 +1133,7 @@ export async function runInstallCommand(
             similarWarnings,
             notFound,
             ...(activatedScope !== "library" ? { activated: activatedScope } : {}),
+            ...(lockfileUpdated ? { lockfileUpdated: true } : {}),
           },
           null,
           2,
@@ -1314,10 +1324,18 @@ export async function runInstallCommand(
 
       if (postScope === "project") {
         const { runProjectAddCommand } = await import("./project.js");
+        const targetProjectDir = options.dir ?? resolvedProjectForPrompt;
         await runProjectAddCommand(installed, {
-          dir: options.dir ?? resolvedProjectForPrompt,
+          dir: targetProjectDir,
           link: true,
         });
+        try {
+          if (await refreshProjectLockfileIfPresent(targetProjectDir, installed)) {
+            console.log(pc.dim("Updated skillctl.lock with verified SHA-256 hashes."));
+          }
+        } catch {
+          // Non-fatal: lockfile refresh can be run explicitly via `skillctl lock`
+        }
       } else if (postScope === "global") {
         const latestIndex = await loadLibraryIndex(config.libraryPath);
         latestIndex.global = [...new Set([...latestIndex.global, ...installed])].sort();

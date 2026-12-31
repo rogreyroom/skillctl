@@ -59,6 +59,8 @@ export const TOP_LEVEL_COMMANDS = [
   "pack",
   "registry",
   "export",
+  "lock",
+  "ci",
   "upgrade",
   "completion",
   "help",
@@ -163,6 +165,8 @@ _skillctl() {
     'pack:Pack a validated skill into a deterministic .skill, .zip, or .tar.gz archive'
     'registry:Manage named custom/team skill registries for find'
     'export:One-way export of skills to Cursor .mdc or GitHub Copilot instructions'
+    'lock:Generate or verify deterministic SHA-256 skillctl.lock integrity hashes'
+    'ci:Run unified offline CI checks (doctor, audit, lock verify, budget)'
     'upgrade:Check for and install the latest version of skillctl'
     'completion:Output shell completion script (zsh, bash, fish, powershell)'
     'help:Display help for command'
@@ -297,6 +301,11 @@ _skillctl() {
     registry)
       if (( CURRENT == 3 )); then
         _values 'subcommand' list ls add rm
+      fi
+      ;;
+    lock)
+      if (( CURRENT == 3 )); then
+        _values 'subcommand' verify
       fi
       ;;
   esac
@@ -438,6 +447,11 @@ _skillctl_completions() {
         _skillctl_set_compreply "list ls add rm"
       fi
       ;;
+    lock)
+      if [[ \${COMP_CWORD} -eq 2 ]]; then
+        _skillctl_set_compreply "verify"
+      fi
+      ;;
   esac
 }
 
@@ -473,6 +487,7 @@ complete -c skillctl -n "__fish_seen_subcommand_from mcp; and not __fish_seen_su
 complete -c skillctl -n "__fish_seen_subcommand_from mcp; and __fish_seen_subcommand_from config" -l client -r -a "claude cursor codex windsurf gemini vscode opencode cline"
 complete -c skillctl -n "__fish_seen_subcommand_from profile; and not __fish_seen_subcommand_from list ls create use rm" -a "list ls create use rm"
 complete -c skillctl -n "__fish_seen_subcommand_from registry; and not __fish_seen_subcommand_from list ls add rm" -a "list ls add rm"
+complete -c skillctl -n "__fish_seen_subcommand_from lock; and not __fish_seen_subcommand_from verify" -a "verify"
 complete -c skillctl -n "__fish_seen_subcommand_from completion" -a "zsh bash fish powershell"
 `;
   }
@@ -522,6 +537,7 @@ Register-ArgumentCompleter -Native -CommandName skillctl -ScriptBlock {
       'mcp'        { $prev = if ($tokens.Count -ge 2) { $tokens[$tokens.Count - 1] } else { '' }; $candidates = if ($tokens.Count -le 3 -and $wordToComplete -ne '' -or $tokens.Count -eq 2) { @('config') } elseif ($prev -eq '--client' -or ($wordToComplete -ne '' -and $tokens.Count -ge 3 -and $tokens[$tokens.Count - 2] -eq '--client')) { @('claude','cursor','codex','windsurf','gemini','vscode','opencode','cline') } else { @() } }
       'profile'    { $candidates = if ($tokens.Count -le 3 -and $wordToComplete -ne '' -or $tokens.Count -eq 2) { @('list','ls','create','use','rm') } else { @() } }
       'registry'   { $candidates = if ($tokens.Count -le 3 -and $wordToComplete -ne '' -or $tokens.Count -eq 2) { @('list','ls','add','rm') } else { @() } }
+      'lock'       { $candidates = if ($tokens.Count -le 3 -and $wordToComplete -ne '' -or $tokens.Count -eq 2) { @('verify') } else { @() } }
       'completion' { $candidates = @('zsh','bash','fish','powershell') }
       default      { $candidates = @() }
     }

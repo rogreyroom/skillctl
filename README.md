@@ -227,7 +227,7 @@ Run `skillctl --help` or `skillctl <command> --help` for all flags.
 | `skillctl ui` (`dashboard`) | Scalable interactive terminal dashboard (also default when running `skillctl` with no args in a TTY) with keyword/`#tag`/`@group` filtering for 100+ skills, `@group` bundle toggles, `link`↔`copy` mode switching, live token budget deltas, and quick access to `budget`, `outdated`/`update -i`, `try`, `info`/`edit`/`split`/`rollback`, `doctor`, `audit`, `suggest`, and `stats` |
 | `skillctl watch [skill]` | Live skill authoring loop watching `SKILL.md`, `references/`, `scripts/`, and `evals.yaml` with debounced lints, description/body token deltas, static security audit, offline eval trigger heuristics (`--no-eval` to skip), and optional scoped `--copy` sync (`--sync --dir <project>`) |
 | `skillctl stats` / `unused` | Show library usage analytics (`stats [--unused] [--json]`), unused skills (`unused [--json]`), and global promote/demote recommendations |
-| `skillctl budget` | Visualize always-on description and full-body (`SKILL.md` + `references/`) token budgets with bar charts, `split` candidates, and global-to-project demotion savings (`--global`, `--project`, `--dir`, `--json`) |
+| `skillctl budget` | Visualize always-on description and full-body (`SKILL.md` + `references/`) token budgets with bar charts, `split` candidates, global-to-project demotion savings, and CI `--limit-resident <tokens>` gate (`--global`, `--project`, `--dir`, `--limit-resident <tokens>`, `--json`) |
 | `skillctl route <prompt>` | Simulate prompt routing against active global + project skills (or `--all` library skills) showing ranked matches, matched keywords, negative-trigger exclusions, and ambiguity/collision warnings (`--dir`, `--json`) |
 | `skillctl edit [skill]` | Open a skill's `SKILL.md` in `$EDITOR` and validate frontmatter on save |
 | `skillctl search <query>` | Search library skills by name, description, `@group`, tags (`--tag <tag>`), or match rules (or pass `--remote` to query `skills.sh`; `--offline` guarantees no network) |
@@ -249,7 +249,9 @@ Run `skillctl --help` or `skillctl <command> --help` for all flags.
 | `skillctl outdated` | Check tracked upstream skills for newer commits via lightweight `git ls-remote` without full clones (`--group @name`, `--offline`, `--json`) |
 | `skillctl pin` / `unpin` | Pin or unpin library skill(s) in `index.yaml` (`--ref <tag\|sha>`, `--list`; interactive pickers in TTY when omitted) so `skillctl update` skips pinned skills |
 | `skillctl migrate` | Import existing skills from `~/.agents/skills`, `~/.claude/skills`, `~/.cursor/skills`, `~/.codegpt/skills` with security audit & symlink stripping (`--overwrite`, `--allow-unsafe`) |
-| `skillctl audit [skills...]` | Scan library, current project (`-p`), or library + unmanaged global agent folders (`-a, --all`) for prompt injection, hidden Unicode, supply-chain loaders, credential exfiltration, and dangerous shell patterns (`--since <git-ref>`, `--domains`, `--policy <path>`, `--format text\|json\|sarif\|github`, `--ignore`, `--unignore`, `--no-allowlist`, `--verbose`, `--strict\|--ci`, `--json`) |
+| `skillctl audit [skills...]` | Scan library, current project (`-p`), or library + unmanaged global agent folders (`-a, --all`) for prompt injection, hidden Unicode, supply-chain loaders, credential exfiltration, and dangerous shell patterns (`--since <git-ref>`, `--domains`, `--policy <path>`, `--format text\|json\|sarif\|github` with SARIF 2.1.0 `suppressions` & credential redaction, `--ignore`, `--unignore`, `--no-allowlist`, `--verbose`, `--strict\|--ci`, `--json`) |
+| `skillctl lock [verify]` | Generate deterministic LF-normalized SHA-256 `skillctl.lock` (`--dry-run`, `--dir <path>`, `--file <path>`, `--json`) or verify on-disk skills against it via `skillctl lock verify` (`0` = clean, `1` = drift/violation, `2` = usage error) |
+| `skillctl ci` | Unified offline CI gate combining `doctor --strict`, `audit --strict`, `lock verify`, and optional `--limit-resident <tokens>` (`--require-lock`, `--skip-lock`, `--policy <file>`, `--no-allowlist`, `--format text\|json\|sarif`, `--json`) |
 | `skillctl eval [skills...]` | Validate `evals.yaml` harnesses (`eval init [skill]`, `--project` for committed/active repo skills, `expect_contains`/`expect_matches` regex & workspace assertions), score trigger heuristics (`--strict\|--ci`), run live tasks via `--agent claude\|codex\|gemini\|opencode` (`--compare baseline\|snapshot:<id>`, `--live-triggers`, `--judge-agent`, `--allow-commands`, `--concurrency <n>`), and export `--format text\|json\|junit\|markdown` |
 | `skillctl report` | Generate a self-contained, zero-CDN offline HTML dashboard (token budget, security audit findings, external domains, trigger collisions, and eval summaries; `--html`, `--out <path>`, `--open`, `-p, --project`, `--dir <path>`, `--policy <path>`, `--no-allowlist`, `--no-private`, `--json`) |
 | `skillctl web` | Launch a local read-only Web Inspector strictly on `127.0.0.1` with per-session token, `Host`/`Origin` validation, strict CSP, and safe Markdown rendering (`--port <port>`, `-p, --project`, `--dir <path>`, `--policy <path>`, `--no-allowlist`, `--no-private`, `--no-open`) |
@@ -478,9 +480,16 @@ skillctl install --bundled --skill extract-skill --global
 
 Projects that list `@rogreyroom/skillctl` in `package.json` can also expose them automatically via `skillctl sync --from-packages` (or import from `rogreyroom/skillctl`).
 
-### GitHub Actions CI Integration
+### CI in 2 Minutes (GitHub Actions, GitLab CI & Pre-Commit)
 
-Run `skillctl doctor --ci` and `skillctl audit --project --ci` on every pull request with the built-in composite action (`action.yml`):
+Run `skillctl ci` locally or in any CI pipeline with zero network calls:
+
+```bash
+skillctl lock                                      # generate deterministic SHA-256 skillctl.lock
+skillctl ci --require-lock --limit-resident 1500   # doctor + audit + lock verify + resident token gate
+```
+
+- **GitHub Actions (composite action `action.yml`):**
 
 ```yaml
 - uses: rogreyroom/skillctl@v1
@@ -489,7 +498,7 @@ Run `skillctl doctor --ci` and `skillctl audit --project --ci` on every pull req
     audit: "true"
     strict: "true"
     annotations: "true"                 # optional: inline PR annotations via --format github
-    sarif: "skillctl-audit.sarif"       # optional: write SARIF 2.1.0 report
+    sarif: "skillctl-audit.sarif"       # optional: write SARIF 2.1.0 report (with auditIgnore suppressions & redacted secrets)
     upload-sarif: "true"                # optional: upload to GitHub Code Scanning (requires security-events: write)
     eval: "true"                        # optional: run evals.yaml heuristic checks
     eval-summary: "true"                # optional: write Markdown eval report to $GITHUB_STEP_SUMMARY
@@ -498,11 +507,14 @@ Run `skillctl doctor --ci` and `skillctl audit --project --ci` on every pull req
     report-html: "skillctl-report.html" # optional: generate self-contained offline HTML report artifact
 ```
 
+- **Pinned templates:** ready-to-copy SHA-pinned [GitHub Actions (`examples/ci/github-actions.yml`)](./examples/ci/github-actions.yml) and [GitLab CI (`examples/ci/gitlab-ci.yml`)](./examples/ci/gitlab-ci.yml) templates pin `@rogreyroom/skillctl` to an exact release version and upload SARIF 2.1.0 artifacts.
+- **Pre-commit hooks (`.pre-commit-hooks.yaml`):** exposes `skillctl-ci`, `skillctl-audit`, and `skillctl-lock-verify` using your locally installed, pinned `skillctl` binary (`language: system`).
+
 ## Stability & SemVer (`1.x`)
 
 Starting with `v1.0.0`, `@rogreyroom/skillctl` follows strict [Semantic Versioning](https://semver.org/):
 
-- **Stable public surface (`1.x`):** CLI commands, flags, exit-code semantics, `--json` output fields, the 4 published JSON Schemas ([`manifest.schema.json`](./docs/schemas/manifest.schema.json), [`index.schema.json`](./docs/schemas/index.schema.json), [`evals.schema.json`](./docs/schemas/evals.schema.json), [`audit-policy.schema.json`](./docs/schemas/audit-policy.schema.json)), the read-only local MCP server tools/resources, and the composite GitHub Action (`rogreyroom/skillctl@v1`).
+- **Stable public surface (`1.x`):** CLI commands, flags, exit-code semantics, `--json` output fields, the 5 published JSON Schemas ([`manifest.schema.json`](./docs/schemas/manifest.schema.json), [`index.schema.json`](./docs/schemas/index.schema.json), [`evals.schema.json`](./docs/schemas/evals.schema.json), [`audit-policy.schema.json`](./docs/schemas/audit-policy.schema.json), [`lockfile.schema.json`](./docs/schemas/lockfile.schema.json)), the read-only local MCP server tools/resources, and the composite GitHub Action (`rogreyroom/skillctl@v1`).
 - **Additive-only minor updates:** New fields, commands, or audit rules may be added in `1.x` minor releases without breaking existing configs, manifests, or scripts.
 - **CLI-only package:** `package.json` locks `"exports": {}`; internal TypeScript modules are not a public JS API.
 - **Security policy:** Security fixes ship on the latest `1.x` release. See [SECURITY.md](./SECURITY.md) for the threat model and private vulnerability reporting.

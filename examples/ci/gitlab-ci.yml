@@ -1,0 +1,26 @@
+# Ready-to-use GitLab CI template for auditing Agent Skills and verifying skillctl.lock.
+# Pin SKILLCTL_VERSION to an exact release version (never `latest`) for supply-chain safety.
+# Recommended: pin the base image by digest (e.g. node:22-alpine@sha256:<digest>).
+
+variables:
+  SKILLCTL_VERSION: "1.3.0"
+  SKILLCTL_OFFLINE: "1"
+
+skillctl_audit:
+  stage: test
+  image: node:22-alpine
+  before_script:
+    - npm install -g --ignore-scripts "@rogreyroom/skillctl@${SKILLCTL_VERSION}"
+  script:
+    - skillctl lock verify
+    - |
+      set +e
+      skillctl audit --project --ci --no-allowlist --format sarif > skillctl-audit.sarif
+      AUDIT_RC=$?
+      set -e
+      exit "$AUDIT_RC"
+  artifacts:
+    when: always
+    expire_in: 30 days
+    paths:
+      - skillctl-audit.sarif

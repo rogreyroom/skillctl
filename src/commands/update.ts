@@ -17,6 +17,7 @@ import {
 } from "../audit.js";
 import { createSkillBackup } from "../backups.js";
 import { loadConfig } from "../config.js";
+import { refreshProjectLockfileIfPresent } from "../lockfile.js";
 import {
   defaultRunNpmSkillInstaller,
   findInstalledSkillsInSandbox,
@@ -1272,6 +1273,15 @@ export async function runUpdateCommand(
     await saveLibraryIndex(config.libraryPath, index);
   }
 
+  let lockfileUpdated = false;
+  if (!dryRun && updated.length > 0) {
+    try {
+      lockfileUpdated = await refreshProjectLockfileIfPresent(undefined, updated);
+    } catch {
+      // Non-fatal: lockfile refresh can be run explicitly via `skillctl lock`
+    }
+  }
+
   if (options.json) {
     console.log(
       JSON.stringify(
@@ -1282,6 +1292,7 @@ export async function runUpdateCommand(
           unchanged: unchanged.sort(),
           blocked: blocked.sort(),
           pinned: pinnedSkipped.sort(),
+          ...(lockfileUpdated ? { lockfileUpdated: true } : {}),
           details,
         },
         null,
@@ -1368,6 +1379,9 @@ export async function runUpdateCommand(
       console.log(
         pc.dim("Tip: run `skillctl sync --all` if any projects use --copy mode for these skills."),
       );
+      if (lockfileUpdated) {
+        console.log(pc.dim("Updated skillctl.lock with verified SHA-256 hashes."));
+      }
     }
   } else if (unchanged.length > 0) {
     console.log(pc.green(`All ${unchanged.length} tracked skill(s) are already up to date.`));

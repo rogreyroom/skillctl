@@ -55,6 +55,7 @@ export interface BudgetCommandOptions {
   global?: boolean;
   project?: boolean;
   dir?: string;
+  limitResident?: number;
   json?: boolean;
 }
 
@@ -67,6 +68,8 @@ export interface BudgetReport {
     descriptionChars: number;
     estimatedDescriptionTokens: number;
     recommendedDescriptionTokens: number;
+    residentLimit?: number;
+    residentLimitExceeded?: boolean;
     heavy: boolean;
     skillMdTokens: number;
     referencesTokens: number;
@@ -508,13 +511,41 @@ export async function runBudgetCommand(options: BudgetCommandOptions = {}): Prom
       ? "project"
       : "combined";
 
+  if (options.limitResident !== undefined) {
+    if (
+      typeof options.limitResident !== "number" ||
+      !Number.isSafeInteger(options.limitResident) ||
+      options.limitResident < 0
+    ) {
+      const msg = "Invalid --limit-resident value: expected a non-negative integer.";
+      if (options.json) {
+        console.log(JSON.stringify({ ok: false, error: msg }, null, 2));
+      } else {
+        console.error(pc.red(`${icons.err} ${msg}`));
+      }
+      process.exitCode = 2;
+      return;
+    }
+  }
+
   const report = await computeBudgetReport({
     scope: scopeMode,
     dir: options.dir,
   });
 
+  const residentLimitExceeded =
+    options.limitResident !== undefined &&
+    report.summary.estimatedDescriptionTokens > options.limitResident;
+  if (options.limitResident !== undefined) {
+    report.summary.residentLimit = options.limitResident;
+    report.summary.residentLimitExceeded = residentLimitExceeded;
+  }
+
   if (options.json) {
     console.log(JSON.stringify(report, null, 2));
+    if (residentLimitExceeded) {
+      process.exitCode = 1;
+    }
     return;
   }
 
@@ -547,7 +578,14 @@ export async function runBudgetCommand(options: BudgetCommandOptions = {}): Prom
   console.log(sectionHeader("skillctl budget", subtitle));
 
   if (entries.length === 0) {
-    console.log(pc.dim("  (no active skills in this scope)\n"));
+    console.log(pc.dim("  (no active skills in this scope)"));
+    if (options.limitResident !== undefined) {
+      console.log(
+        `  ${icons.ok} ${pc.green(`Resident token limit OK: ~0 <= ${options.limitResident} tokens.`)}\n`,
+      );
+    } else {
+      console.log("");
+    }
     return;
   }
 
@@ -632,6 +670,18 @@ export async function runBudgetCommand(options: BudgetCommandOptions = {}): Prom
     console.log(
       `\n  ${icons.ok} ${pc.green("Token budget looks healthy — no heavy skills or global bloat detected.")}`,
     );
+  }
+  if (options.limitResident !== undefined) {
+    if (residentLimitExceeded) {
+      console.log(
+        `  ${icons.err} ${pc.red(`Resident token limit exceeded: ~${totalDescTokens} > ${options.limitResident} tokens (--limit-resident).`)}`,
+      );
+      process.exitCode = 1;
+    } else {
+      console.log(
+        `  ${icons.ok} ${pc.green(`Resident token limit OK: ~${totalDescTokens} <= ${options.limitResident} tokens.`)}`,
+      );
+    }
   }
   console.log("");
 }

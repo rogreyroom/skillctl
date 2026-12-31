@@ -362,6 +362,11 @@ export function createProgram(): Command {
     .option("-g, --global", "Inspect only global always-on skills")
     .option("-p, --project", "Inspect only project-specific skills (excluding global)")
     .option("--dir <path>", "Target project directory")
+    .option(
+      "--limit-resident <tokens>",
+      "Fail with exit code 1 if estimated always-on resident description tokens exceed this limit",
+      (v) => (/^\d+$/.test(v.trim()) ? Number.parseInt(v.trim(), 10) : Number.NaN),
+    )
     .option("--json", "Output machine-readable JSON")
     .action(lazy(() => import("./commands/budget.js").then((m) => m.runBudgetCommand)));
 
@@ -1140,6 +1145,76 @@ export function createProgram(): Command {
     .option("--json", "Output machine-readable JSON")
     .action(lazy(() => import("./commands/export.js").then((m) => m.runExportCommand)));
 
+  const lockCmd = program
+    .command("lock")
+    .enablePositionalOptions()
+    .description("Generate or verify deterministic SHA-256 skillctl.lock integrity hashes")
+    .option("--dir <path>", "Target project directory")
+    .option("--file <path>", "Custom lockfile path inside the project (default: skillctl.lock)")
+    .option("--dry-run", "Preview lockfile entries without writing to disk")
+    .option("--json", "Output machine-readable JSON")
+    .action(lazy(() => import("./commands/lock.js").then((m) => m.runLockGenerateCommand)));
+
+  lockCmd
+    .command("verify")
+    .description(
+      "Verify on-disk project skills against skillctl.lock (0=ok, 1=drift, 2=usage error)",
+    )
+    .option("--dir <path>", "Target project directory")
+    .option("--file <path>", "Custom lockfile path inside the project (default: skillctl.lock)")
+    .option("--json", "Output machine-readable JSON")
+    .action(async (opts: { dir?: string; file?: string; json?: boolean }, cmd: Command) => {
+      const parentOpts = (cmd.parent?.opts?.() ?? {}) as {
+        dir?: string;
+        file?: string;
+        dryRun?: boolean;
+        json?: boolean;
+      };
+      if (parentOpts.dryRun) {
+        const msg = "Unknown option '--dry-run' for `skillctl lock verify`.";
+        if (opts.json || parentOpts.json) {
+          console.log(JSON.stringify({ ok: false, error: msg }, null, 2));
+        } else {
+          console.error(msg);
+        }
+        process.exitCode = 2;
+        return;
+      }
+      const { runLockVerifyCommand } = await import("./commands/lock.js");
+      await runLockVerifyCommand({
+        dir: opts.dir ?? parentOpts.dir,
+        file: opts.file ?? parentOpts.file,
+        json: Boolean(opts.json || parentOpts.json),
+      });
+    });
+
+  program
+    .command("ci")
+    .description(
+      "Run unified offline CI checks (doctor --strict, audit --strict, lock verify, optional resident budget gate)",
+    )
+    .option("--dir <path>", "Target project directory")
+    .option(
+      "--limit-resident <tokens>",
+      "Fail with exit code 1 if estimated resident description tokens exceed this limit",
+      (v) => (/^\d+$/.test(v.trim()) ? Number.parseInt(v.trim(), 10) : Number.NaN),
+    )
+    .option("--require-lock", "Fail with exit code 2 if skillctl.lock is missing")
+    .option("--skip-lock", "Skip skillctl.lock verification")
+    .option(
+      "--policy <file>",
+      "Path to an additive organization audit policy (.skillctl-audit.yaml)",
+    )
+    .option(
+      "--allowlist",
+      "Honor local index.yaml doctorIgnore/auditIgnore suppressions (off by default in CI)",
+    )
+    .option("--no-allowlist", "Bypass index.yaml doctorIgnore/auditIgnore suppressions (default)")
+    .option("--offline", "Strict no-network mode (ci is already 100% local/offline)")
+    .option("--format <text|json|sarif>", "Output format: text (default), json, or sarif")
+    .option("--json", "Output machine-readable JSON")
+    .action(lazy(() => import("./commands/ci.js").then((m) => m.runCiCommand)));
+
   program
     .command("completion <shell>")
     .description("Print shell autocompletion script (zsh, bash, fish, or powershell)")
@@ -1192,9 +1267,10 @@ function isCliEntrypoint(): boolean {
 
 if (isCliEntrypoint()) {
   const program = createProgram();
-  const isMcpInvocation = process.argv[2] === "mcp";
+  const isOfflineCommand =
+    process.argv[2] === "mcp" || process.argv[2] === "ci" || process.argv[2] === "lock";
   const isOfflineInvocation =
-    isMcpInvocation || process.argv.includes("--offline") || process.env.SKILLCTL_OFFLINE === "1";
+    isOfflineCommand || process.argv.includes("--offline") || process.env.SKILLCTL_OFFLINE === "1";
   const updateNotifier = isOfflineInvocation ? { notifyIfAvailable: () => {} } : startUpdateCheck();
 
   const isBareInteractiveRun =

@@ -121,6 +121,12 @@ skillctl eval init [skill] [--overwrite] [--json]
 skillctl eval [skills...] [--strict|--ci] [--format text|json|junit|markdown] [--json]
 skillctl eval <skill> --agent <claude|codex|gemini|opencode> [--compare baseline|snapshot:<id>] [--live-triggers] [--judge-agent <agent>] [--allow-commands] [--concurrency <n>] [--timeout <seconds>]
 
+# Lockfile integrity, unified CI gate & resident token budget
+skillctl lock [--dir <path>] [--file <path>] [--dry-run] [--json]
+skillctl lock verify [--dir <path>] [--file <path>] [--json]          # exit 0=ok, 1=drift, 2=usage error
+skillctl ci [--dir <path>] [--limit-resident <n>] [--require-lock|--skip-lock] [--policy <file>] [--format text|json|sarif] [--json]
+skillctl budget [--global|--project] [--dir <path>] [--limit-resident <n>] [--json]
+
 # Static offline HTML report & local read-only Web Inspector (127.0.0.1)
 skillctl report [--html] [--out <path>] [--open] [--project] [--dir <path>] [--policy <path>] [--json]
 skillctl web [--port <port>] [--project] [--dir <path>] [--policy <path>] [--no-private] [--no-open]
