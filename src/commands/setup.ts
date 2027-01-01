@@ -6,7 +6,7 @@ import { auditSkillDir } from "../audit.js";
 import { configExists, loadConfig, normalizeProjectTargetPath, saveConfig } from "../config.js";
 import { ensureLibraryScaffold, importSkillDirToLibrary, loadLibraryIndex } from "../library.js";
 import { pathExists, syncGlobal } from "../linker.js";
-import { getBundledSkillsDir } from "../install/sources.js";
+import { listBundledSkillNames } from "../install/sources.js";
 import { runInstallCommand } from "./install.js";
 import {
   expandHome,
@@ -430,12 +430,16 @@ export async function runSetupCommand(options: SetupOptions): Promise<void> {
     }
   }
 
-  // Offer to install skillctl's built-in companion skills (`skillctl`, `extract-skill`) if not already present
-  const bundledDir = getBundledSkillsDir();
-  if (await pathExists(bundledDir)) {
+  // Offer to install skillctl's built-in companion skills if not already present (public or private)
+  const bundledNames = await listBundledSkillNames();
+  if (bundledNames.length > 0) {
     const missingBundled: string[] = [];
-    for (const bundledName of ["skillctl", "extract-skill"]) {
-      if (!(await pathExists(path.join(librarySkillsDir, bundledName)))) {
+    for (const bundledName of bundledNames) {
+      const existsInPublic = await pathExists(path.join(librarySkillsDir, bundledName));
+      const existsInPrivate =
+        privateIndexNames.has(bundledName) ||
+        (await pathExists(path.join(privateLibraryDir, bundledName)));
+      if (!existsInPublic && !existsInPrivate) {
         missingBundled.push(bundledName);
       }
     }
@@ -461,6 +465,6 @@ export async function runSetupCommand(options: SetupOptions): Promise<void> {
 
   p.outro(
     `${pc.green("Setup complete!")} Library: ${pc.dim(libraryPath)}\n` +
-      `  Next: run ${pc.cyan("skillctl global add")} to pick global skills (e.g. ${pc.cyan("skillctl")}, ${pc.cyan("extract-skill")}), or ${pc.cyan("skillctl init")} inside a project.`,
+      `  Next: run ${pc.cyan("skillctl global add")} to pick global skills (e.g. ${pc.cyan("skillctl")}, ${pc.cyan("extract-skill")}, ${pc.cyan("write-skill")}), or ${pc.cyan("skillctl init")} inside a project.`,
   );
 }

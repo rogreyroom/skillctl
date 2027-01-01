@@ -243,7 +243,7 @@ Run `skillctl --help` or `skillctl <command> --help` for all flags.
 | `skillctl global list\|add\|rm\|sync` | Manage global skills in `~/.agents/skills` (plus `~/.claude/skills`, `~/.gemini/config/skills`, and any `extraTargets.global`; `--json` on `list`) |
 | `skillctl raycast use\|clear\|add\|rm\|status\|hook` | Switch active project, pin skills in `~/.config/raycast/skills` (`--json` on `status`), or print a `chpwd` auto-switch hook (`zsh\|bash\|fish`) |
 | `skillctl hook install\|uninstall\|status` | Install/manage fenced git `post-checkout` and `post-merge` hooks that auto-run `skillctl sync` |
-| `skillctl install [source]` | Import skill(s) from GitHub (`owner/repo`, tree URL, git URL, `skills.sh` URL), GitLab (`/-/tree/<branch>/<subpath>`, nested groups & self-hosted), Bitbucket (`/src/<branch>/<subpath>`), portable archives (`.skill`, `.zip`, `.tar.gz`), npm CLI installer (`@scope/pkg@latest --token=...`), local folder, or `--bundled` (built-in `skillctl` & `extract-skill`) with automatic security scanning and GitHub provenance checks (`--list`, `--plugin`, `--group`, `--pin <ref>`, `--project`, `--global`, `--yes`, `--offline`, `--private`, `--skill`, `--exclude`, `--select`, `--all`, `--strict`, `--allow-unsafe`, `--save-ignore`) |
+| `skillctl install [source]` | Import skill(s) from GitHub (`owner/repo`, tree URL, git URL, `skills.sh` URL), GitLab (`/-/tree/<branch>/<subpath>`, nested groups & self-hosted), Bitbucket (`/src/<branch>/<subpath>`), portable archives (`.skill`, `.zip`, `.tar.gz`), npm CLI installer (`@scope/pkg@latest --token=...`), local folder, or `--bundled` (built-in `skillctl`, `extract-skill` & `write-skill`) with automatic security scanning and GitHub provenance checks (`--list`, `--plugin`, `--group`, `--pin <ref>`, `--project`, `--global`, `--yes`, `--offline`, `--private`, `--skill`, `--exclude`, `--select`, `--all`, `--strict`, `--allow-unsafe`, `--save-ignore`) |
 | `skillctl private list\|add\|rm` | Manage private/licensed skills stored in git-ignored `~/dotfiles/private-skills/` |
 | `skillctl update [skills...]` | Re-pull installed skill(s) (or `--group @name`) from upstream with pre-update snapshots, file-level diff, security scan, & commit tracking (`-i, --interactive` for `git ls-remote` review with GitHub/GitLab/Bitbucket compare links, diff preview, update/pin/skip; `--dry-run`, `--force` to override pins, `--offline`, `--token`, `--strict`, `--allow-unsafe`, `--save-ignore`, `--json`) |
 | `skillctl outdated` | Check tracked upstream skills for newer commits via lightweight `git ls-remote` without full clones (`--group @name`, `--offline`, `--json`) |
@@ -456,16 +456,17 @@ For inline validation and autocomplete in VS Code / Cursor:
   # yaml-language-server: $schema=https://rogreyroom.github.io/skillctl/schemas/audit-policy.schema.json
   ```
 
-### Bundled Companion Skills (`skillctl` & `extract-skill`)
+### Bundled Companion Skills (`skillctl`, `extract-skill` & `write-skill`)
 
-`@rogreyroom/skillctl` ships two built-in companion skills right inside the npm package:
+`@rogreyroom/skillctl` ships three built-in companion skills right inside the npm package:
 
 | Skill | What it teaches your AI agent | When to use |
 |---|---|---|
 | `skillctl` | How to operate `skillctl` cleanly (`--json` flags, `.skillctl.local.json` vs `.skillctl.json`, `audit`, `eval`, `extract`, `doctor`) | Whenever you ask an agent to manage, audit, or sync skills |
 | `extract-skill` | Session-retrospective playbook: decides `AGENTS.md` vs `SKILL.md`, checks duplicates via `list`/`suggest`, scaffolds with `skillctl new`, and verifies via `doctor --strict` + `audit --strict` | At the end of a coding session: *"Save this workflow as a reusable skill"* |
+| `write-skill` | Authoring, refactoring, and diagnostic playbook: decision procedures, progressive disclosure (`split`), safety gates, prompt routing (`route`), token budgets (`budget`), and `eval --compare` validation | When designing a new `SKILL.md` from scratch, tightening a bloated skill, or fixing one agents ignore |
 
-Install both offline directly from your installed CLI (no git clone required):
+Install all three offline directly from your installed CLI (no git clone required):
 
 ```bash
 # Install into your central library and enable globally (recommended)
@@ -475,7 +476,7 @@ skillctl install --bundled --global
 skillctl install --bundled
 
 # Or install only one of them
-skillctl install --bundled --skill extract-skill --global
+skillctl install --bundled --skill write-skill --global
 ```
 
 Projects that list `@rogreyroom/skillctl` in `package.json` can also expose them automatically via `skillctl sync --from-packages` (or import from `rogreyroom/skillctl`).

@@ -5,6 +5,19 @@ All notable changes to `skillctl` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.0] - 2027-01-01
+
+### Added
+- **Bundled `write-skill` Companion Skill (`skills/write-skill/`)**:
+  - Ships a third built-in companion skill alongside `skillctl` and `extract-skill` for authoring, refactoring, and diagnosing portable `SKILL.md` skills with strict decision procedures, progressive disclosure (`skillctl split`), safety gates, prompt routing (`skillctl route`), token budget checks (`skillctl budget`), and `skillctl eval --compare` validation.
+  - Includes bundled `skills/write-skill/evals.yaml` trigger evaluation cases verified automatically in unit tests and the packaged CLI smoke test.
+- **Dynamic Bundled Skill Discovery & Upgrade Safety (`src/install/sources.ts`, `src/commands/setup.ts`, `src/commands/upgrade.ts`)**:
+  - Added `listBundledSkillNames()` to discover bundled companion skills dynamically from `skills/` instead of hardcoding skill names.
+  - `skillctl setup` now checks both public and private libraries before offering to install missing bundled skills.
+  - `skillctl upgrade --bundled` now probes the newly upgraded binary's bundled skill catalog before building `--exclude`, preventing newly introduced bundled skills from overwriting existing private, pinned, or third-party skills.
+- **Tests & Documentation**:
+  - Added bundled `evals.yaml` heuristic validation and cross-skill trigger collision checks in `test/consistency.test.ts`, upgraded binary catalog collision tests in `test/skillctl.test.ts`, and bundled `write-skill` coverage in `scripts/smoke-test.mjs`, `README.md`, `docs/index.html`, and bundled `SKILL.md` files.
+
 ## [1.3.0] - 2026-12-31
 
 ### Added

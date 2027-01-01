@@ -4,7 +4,9 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { AUDIT_RULE_CODES, AUDIT_RULE_SEVERITIES, auditSkillDir } from "../src/audit.js";
 import { createProgram } from "../src/cli.js";
+import { detectTriggerCollisions } from "../src/collisions.js";
 import { generateCompletionScript, TOP_LEVEL_COMMANDS } from "../src/commands/completion.js";
+import { evaluateTriggersHeuristic, loadSkillEvals } from "../src/evals.js";
 import { DOCTOR_IGNORE_CODES, inspectSkillDir } from "../src/library.js";
 import { MCP_TOOLS } from "../src/mcp/server.js";
 
@@ -413,16 +415,34 @@ describe("Contract consistency across CLI, audit rules, schemas, completions, an
       .filter((d) => d.isDirectory() && !d.name.startsWith("."))
       .map((d) => d.name)
       .sort();
-    expect(bundledDirs.length).toBeGreaterThanOrEqual(2);
+    expect(bundledDirs).toEqual(["extract-skill", "skillctl", "write-skill"]);
 
+    const bundledInfos = [];
     for (const bundled of bundledDirs) {
       const dir = path.join(skillsRoot, bundled);
       const info = await inspectSkillDir(dir);
       expect(info.issues, `${bundled} inspectSkillDir issues`).toEqual([]);
+      bundledInfos.push(info);
+
+      if (info.hasEvals) {
+        const loaded = await loadSkillEvals(dir);
+        expect(loaded.errors, `${bundled} evals.yaml schema errors`).toEqual([]);
+        expect(loaded.evals, `${bundled} loaded evals`).not.toBeNull();
+        const checks = evaluateTriggersHeuristic(info, loaded.evals!);
+        expect(
+          checks.filter((c) => !c.passed),
+          `${bundled} failed evals.yaml trigger checks`,
+        ).toEqual([]);
+      }
 
       const audit = await auditSkillDir(dir, bundled);
       expect(audit.criticalCount, `${bundled} critical audit findings`).toBe(0);
       expect(audit.warnCount, `${bundled} warn audit findings`).toBe(0);
     }
+
+    expect(
+      detectTriggerCollisions(bundledInfos),
+      "bundled skills should have zero cross-skill trigger collisions",
+    ).toEqual([]);
   });
 });

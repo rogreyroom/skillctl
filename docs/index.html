@@ -3652,32 +3652,32 @@ jobs:
         id: "bundled-skills",
         idx: "Recipe 10",
         title: "Built-in companion skills",
-        tag: "install --bundled · skillctl · extract-skill",
+        tag: "install --bundled · skillctl · extract-skill · write-skill",
         summary:
-          "skillctl ships two companion skills offline inside the npm package: `skillctl` (teaches agents to run skillctl cleanly with --json and manifest guardrails) and `extract-skill` (a session-retrospective playbook for turning debugging workflows into reusable skills).",
+          "skillctl ships three companion skills offline inside the npm package: skillctl (teaches agents to run skillctl cleanly with --json and manifest guardrails), extract-skill (a session-retrospective playbook for turning debugging workflows into reusable skills), and write-skill (an authoring and refactoring playbook using decision procedures, progressive disclosure, route, budget, and eval).",
         steps: [
           {
             cmd: "skillctl install --bundled --global",
-            note: "Installs both `skillctl` and `extract-skill` offline from the package into your library and enables them globally."
+            note: "Installs skillctl, extract-skill, and write-skill offline from the package into your library and enables them globally."
           },
           {
-            cmd: "skillctl install --bundled --skill extract-skill",
-            note: "Install just the session-retrospective meta-skill and pick its scope (library, project, or global) interactively."
+            cmd: "skillctl install --bundled --skill write-skill",
+            note: "Install just the skill-authoring meta-skill (or --skill extract-skill) and pick its scope (library, project, or global) interactively."
           },
           {
-            cmd: "skillctl info extract-skill",
+            cmd: "skillctl info write-skill",
             note: "Inspect its triggers, context token cost, and tracked project usage."
           },
           {
             cmd: "skillctl doctor --strict && skillctl audit --strict",
-            note: "After an agent extracts a new skill at the end of a session, verify frontmatter, budgets, collisions, and security."
+            note: "After an agent authors or extracts a new skill, verify frontmatter, budgets, collisions, and security."
           }
         ],
-        artifactTitle: "Using extract-skill at the end of an agent session",
+        artifactTitle: "Using bundled companion skills across an agent session",
         artifactCopy: `skillctl install --bundled --global`,
         artifactHtml: `<span class="tok-muted">$</span> <span class="tok-accent">skillctl install --bundled --global</span>
-<span class="tok-ok">Installed 2 skill(s) into library:</span> <span class="tok-key">extract-skill, skillctl</span>
-<span class="tok-accent">Enabled 2 skill(s) globally:</span> <span class="tok-key">extract-skill, skillctl</span>
+<span class="tok-ok">Installed 3 skill(s) into library:</span> <span class="tok-key">extract-skill, skillctl, write-skill</span>
+<span class="tok-accent">Enabled 3 skill(s) globally:</span> <span class="tok-key">extract-skill, skillctl, write-skill</span>
 
 <span class="tok-muted"># Later, at the end of a tricky debugging or release session in your AI agent:</span>
 <span class="tok-key">You:</span> "Save this migration debugging workflow as a reusable skill."
@@ -4653,9 +4653,9 @@ jobs:
         args: ["[source]", "--bundled", "--list", "--plugin", "--group", "--pin <ref>", "--project|--global", "--yes", "--private", "--token", "--allow-unsafe", "--save-ignore"],
         copy: "skillctl install owner/repo --list",
         cat: "library",
-        desc: "Import skills from GitHub (<code>owner/repo</code>, tree URLs, <code>skills.sh</code> URLs), plugin repos, local folders, tokenized npm installers, or offline built-in skills (<code>--bundled</code>: <code>skillctl</code> &amp; <code>extract-skill</code>) with automatic security auditing, version pinning, and scope activation.",
+        desc: "Import skills from GitHub (<code>owner/repo</code>, tree URLs, <code>skills.sh</code> URLs), plugin repos, local folders, tokenized npm installers, or offline built-in skills (<code>--bundled</code>: <code>skillctl</code>, <code>extract-skill</code> &amp; <code>write-skill</code>) with automatic security auditing, version pinning, and scope activation.",
         examples: [
-          { cmd: "skillctl install --bundled --global", note: "Install built-in skillctl & extract-skill offline and enable globally" },
+          { cmd: "skillctl install --bundled --global", note: "Install built-in skillctl, extract-skill & write-skill offline and enable globally" },
           { cmd: "skillctl install owner/repo --list", note: "Preview available skills without installing" },
           { cmd: "skillctl install owner/repo --pin v1.3.0 --project", note: "Install pinned version and link into current project" },
           { cmd: "skillctl install @scope/pack@latest --token=$TOKEN", note: "Install paid pack into private-skills/" }

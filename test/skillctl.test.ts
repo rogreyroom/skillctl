@@ -1409,6 +1409,41 @@ describe("skillctl core", () => {
         "extract-skill",
         "--global",
       ]);
+
+      // 7. When the newly upgraded binary ships a brand-new bundled skill that collides with an
+      // existing local/third-party skill, probing the upgraded binary excludes it instead of overwriting it
+      await writeSkill(
+        libraryPath,
+        "future-bundled",
+        "future-bundled",
+        "User's custom local skill before upstream bundled it.",
+      );
+      skillctlMock.mockClear();
+      await runUpgradeCommand({
+        currentVersion: "0.5.0",
+        bundled: true,
+        global: true,
+        pkgRoot: fakeGlobalPkg,
+        argv1: "/opt/homebrew/bin/skillctl",
+        fetchFn: fetchMock,
+        execFn: execMock,
+        runSkillctlFn: skillctlMock,
+        readInstalledBundledNamesFn: () => [
+          "extract-skill",
+          "future-bundled",
+          "skillctl",
+          "write-skill",
+        ],
+      });
+      expect(skillctlMock).toHaveBeenCalledWith([
+        "install",
+        "--bundled",
+        "--overwrite",
+        "--yes",
+        "--exclude",
+        "extract-skill,future-bundled",
+        "--global",
+      ]);
     } finally {
       logSpy.mockRestore();
     }

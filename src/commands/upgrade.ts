@@ -1,11 +1,10 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
-import fsp from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import pc from "picocolors";
 import { configExists, loadConfig } from "../config.js";
-import { getBundledSkillsDir } from "../install/sources.js";
+import { listBundledSkillNames } from "../install/sources.js";
 import { isOfflineMode, loadLibraryIndex } from "../library.js";
 import { pathExists } from "../linker.js";
 import {
@@ -288,26 +287,17 @@ interface InstalledBundledState {
 
 async function discoverInstalledBundledState(
   force: boolean,
+  extraBundledNames: readonly string[] = [],
 ): Promise<InstalledBundledState | null> {
   const hasConfig = await configExists();
   const config = await loadConfig();
   const librarySkillsDir = getLibrarySkillsDir(config.libraryPath);
   if (!hasConfig && !(await pathExists(librarySkillsDir))) return null;
 
-  const bundledDir = getBundledSkillsDir();
-  let allBundled: string[] = [];
-  try {
-    const entries = await fsp.readdir(bundledDir, { withFileTypes: true });
-    for (const entry of entries) {
-      if (!entry.isDirectory() || !isSafeSkillSegment(entry.name)) continue;
-      if (await pathExists(path.join(bundledDir, entry.name, "SKILL.md"))) {
-        allBundled.push(entry.name);
-      }
-    }
-  } catch {
-    return null;
-  }
-  allBundled = allBundled.sort();
+  const localBundled = await listBundledSkillNames();
+  const allBundled = [
+    ...new Set([...localBundled, ...extraBundledNames.filter((n) => isSafeSkillSegment(n))]),
+  ].sort();
   if (allBundled.length === 0) return null;
 
   const index = await loadLibraryIndex(config.libraryPath);
@@ -417,14 +407,52 @@ function defaultReadInstalledSkillctlVersion(): string | null {
   }
 }
 
+function defaultReadInstalledSkillctlBundledNames(): string[] | null {
+  try {
+    const resolved = resolveInstalledSkillctlBinary();
+    const out = execFileSync(
+      resolved.command,
+      [...resolved.prefixArgs, "install", "--bundled", "--list", "--json"],
+      {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "ignore"],
+      },
+    ).trim();
+    const parsed = JSON.parse(out) as { skills?: Array<{ name?: unknown }> };
+    if (!Array.isArray(parsed.skills)) return null;
+    const names = parsed.skills
+      .map((s) => (typeof s?.name === "string" ? s.name : ""))
+      .filter((name) => Boolean(name) && isSafeSkillSegment(name));
+    return names.length > 0 ? [...new Set(names)].sort() : null;
+  } catch {
+    return null;
+  }
+}
+
 async function refreshBundledSkillsAfterUpgrade(options: {
   explicitBundled: boolean;
   global?: boolean;
   force?: boolean;
   useSubprocess: boolean;
   runSkillctlFn?: (args: string[]) => void;
+  readInstalledBundledNamesFn?: () => string[] | null;
 }): Promise<void> {
-  const state = await discoverInstalledBundledState(Boolean(options.force));
+  // When invoking the newly upgraded binary in a subprocess (e.g. Homebrew/pnpm versioned dirs),
+  // probe its bundled skill catalog first so newly added bundled skills are also checked against
+  // existing private, pinned, or third-party skills before building `--exclude`.
+  const subprocessBundledNames =
+    options.useSubprocess && options.explicitBundled
+      ? options.readInstalledBundledNamesFn
+        ? options.readInstalledBundledNamesFn()
+        : options.runSkillctlFn
+          ? null
+          : defaultReadInstalledSkillctlBundledNames()
+      : null;
+
+  const state = await discoverInstalledBundledState(
+    Boolean(options.force),
+    subprocessBundledNames ?? [],
+  );
 
   // If library isn't configured yet and --bundled wasn't explicitly requested, do nothing
   if (!state && !options.explicitBundled) {
@@ -462,10 +490,14 @@ async function refreshBundledSkillsAfterUpgrade(options: {
   let excludeSkills: string[] | null = null;
   if (options.explicitBundled) {
     if (excludedList.length > 0) {
+      const subprocessAllExcluded =
+        Array.isArray(subprocessBundledNames) &&
+        subprocessBundledNames.length > 0 &&
+        subprocessBundledNames.every((n) => excludedList.includes(n));
       if (
         state &&
-        state.allBundled.every((n) => excludedList.includes(n)) &&
-        !options.useSubprocess
+        ((state.allBundled.every((n) => excludedList.includes(n)) && !options.useSubprocess) ||
+          subprocessAllExcluded)
       ) {
         logSkippedNotes("");
         return;
@@ -539,6 +571,7 @@ export interface UpgradeCommandOptions {
   execFn?: (cmd: string, args: string[]) => void;
   runSkillctlFn?: (args: string[]) => void;
   readInstalledVersionFn?: () => string | null;
+  readInstalledBundledNamesFn?: () => string[] | null;
   detectBinConflictFn?: (manager: PackageManager) => UpgradeBinConflict | null;
 }
 
@@ -802,6 +835,7 @@ export async function runUpgradeCommand(options: UpgradeCommandOptions = {}): Pr
       force: options.force,
       useSubprocess: true,
       runSkillctlFn: options.runSkillctlFn,
+      readInstalledBundledNamesFn: options.readInstalledBundledNamesFn,
     });
   }
 }

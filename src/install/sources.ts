@@ -543,3 +543,23 @@ export async function resolveLocalSkillSource(source: string): Promise<string | 
 export function getBundledSkillsDir(): string {
   return path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "skills");
 }
+
+export async function listBundledSkillNames(): Promise<string[]> {
+  const bundledDir = getBundledSkillsDir();
+  const names: string[] = [];
+  try {
+    const entries = await fs.readdir(bundledDir, { withFileTypes: true });
+    for (const entry of entries) {
+      if (!entry.isDirectory() || !isSafeSkillSegment(entry.name)) continue;
+      try {
+        await fs.access(path.join(bundledDir, entry.name, "SKILL.md"));
+        names.push(entry.name);
+      } catch {
+        // skip directories without SKILL.md
+      }
+    }
+  } catch {
+    return [];
+  }
+  return names.sort();
+}

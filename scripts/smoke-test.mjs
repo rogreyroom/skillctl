@@ -77,7 +77,7 @@ try {
   if (!fs.existsSync(installedEntry)) {
     throw new Error(`Expected installed CLI entrypoint at ${installedEntry}`);
   }
-  for (const bundled of ["skillctl", "extract-skill"]) {
+  for (const bundled of ["skillctl", "extract-skill", "write-skill"]) {
     const bundledSkillMd = path.join(installedPkgRoot, "skills", bundled, "SKILL.md");
     if (!fs.existsSync(bundledSkillMd)) {
       throw new Error(`Expected bundled skill in tarball: ${bundledSkillMd}`);
@@ -520,6 +520,20 @@ try {
     throw new Error("Expected archive install to restore smoke-beta/SKILL.md");
   }
   runCli(["uninstall", "smoke-beta", "--yes", "--json"]);
+
+  // 6i. Install built-in bundled companion skills offline & validate bundled evals.yaml
+  runCli(["install", "--bundled", "--yes"]);
+  for (const bundled of ["skillctl", "extract-skill", "write-skill"]) {
+    if (!fs.existsSync(path.join(smokeLibrary, "skills", bundled, "SKILL.md"))) {
+      throw new Error(`Expected bundled install to populate ${bundled}/SKILL.md`);
+    }
+  }
+  const bundledEvalJson = JSON.parse(runCli(["eval", "write-skill", "--strict", "--json"]));
+  if (!bundledEvalJson.passed || bundledEvalJson.evaluated !== 1) {
+    throw new Error(
+      `Expected bundled write-skill eval --strict to pass: ${JSON.stringify(bundledEvalJson)}`,
+    );
+  }
 
   console.log(`✓ Packaged CLI smoke test passed (${pkg.name}@${pkg.version}, ${tgzName})`);
 } finally {

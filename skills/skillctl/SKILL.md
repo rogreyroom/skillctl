@@ -107,7 +107,7 @@ skillctl try --keep <name> [--project|--global|--library] [--overwrite] [--allow
 skillctl try --clean
 
 # Import, pin, and update upstream skills
-skillctl install --bundled --global  # install built-in skillctl & extract-skill offline
+skillctl install --bundled --global  # install built-in skillctl, extract-skill & write-skill offline
 skillctl install owner/repo --list
 skillctl install owner/repo --plugin <name> --group <name> [--pin <tag|sha>] [--project|--global|--yes]
 skillctl install @scope/pkg@latest --token=<YOUR_TOKEN>

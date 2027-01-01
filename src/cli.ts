@@ -571,7 +571,7 @@ export function createProgram(): Command {
     )
     .option(
       "--bundled",
-      "Install skillctl's built-in companion skills (skillctl, extract-skill) offline from this package",
+      "Install skillctl's built-in companion skills (skillctl, extract-skill, write-skill) offline from this package",
     )
     .option("--overwrite", "Overwrite existing skills with the same name")
     .option("--select", "Interactively pick which skills to install from a multi-skill repo")

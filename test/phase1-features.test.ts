@@ -77,9 +77,9 @@ describe("Phase 1 features: audit, linting, collisions, suggest, new templates, 
     await fs.rm(tmpHome, { recursive: true, force: true });
   });
 
-  it("validates bundled skillctl and extract-skill skills with zero lint or audit findings", async () => {
+  it("validates bundled skillctl, extract-skill, and write-skill skills with zero lint or audit findings", async () => {
     const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-    for (const skillName of ["skillctl", "extract-skill"]) {
+    for (const skillName of ["skillctl", "extract-skill", "write-skill"]) {
       const dir = path.join(repoRoot, "skills", skillName);
       const info = await inspectSkillDir(dir);
       expect(info.issues).toEqual([]);

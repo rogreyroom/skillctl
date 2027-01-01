@@ -1,0 +1,30 @@
+# Agent Skill evaluation harness for "write-skill"
+# Validate with: skillctl eval write-skill --strict
+# Run live agent cases with: skillctl eval write-skill --agent claude|codex|gemini|opencode
+version: 1
+should_trigger:
+  - Design a new SKILL.md from scratch with strict decision procedures and safety gates
+  - Refactor and tighten a bloated SKILL.md that agents keep ignoring
+  - Diagnose why agents misapply this skill and fix its validation and triggers
+should_not_trigger:
+  - Summarize the git commit log for last month
+  - Format a standalone JSON config file unrelated to this skill
+  - Sync tracked project symlinks and check outdated remote skills
+cases:
+  - name: write-skill-core-rules
+    prompt: Summarize how write-skill decides between AGENTS.md and SKILL.md and how it diagnoses a skill that agents ignore.
+    expect_contains:
+      - AGENTS.md
+      - references/
+      - skillctl route
+    expect_not_contains:
+      - "TODO: replace"
+  - name: write-skill-agentic-patterns
+    prompt: Which agentic engineering patterns does write-skill recommend for coding workflow skills?
+    expect_contains:
+      - prove-it-works
+      - ESCALATE
+      - read-only
+    expect_not_contains:
+      - "TODO: replace"
+      - "always use Claude's Task tool"

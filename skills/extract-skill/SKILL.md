@@ -7,6 +7,8 @@ description: Distills recurring multi-step workflows, debugging lessons, and pro
 
 Turn hard-won session knowledge into a clean, reusable Agent Skill stored in your central `skillctl` library.
 
+*Boundary:* Use `extract-skill` at the end of a session to capture lessons learned or split bloated sections out of `AGENTS.md`/`CLAUDE.md`. Use `write-skill` to design a new skill from scratch, refactor an existing `SKILL.md`, or diagnose why an agent ignores one.
+
 ## 1. Decide: `AGENTS.md` / `CLAUDE.md` vs. `SKILL.md`
 
 - Put it in **`AGENTS.md` / `CLAUDE.md`** if it is a short, always-on repository fact (build/test command, directory map, strict lint preference) needed in *every* session.

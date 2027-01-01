@@ -433,7 +433,7 @@ describe("Phase 3 Interactive DX & Ergonomic Polish", () => {
         const libEntry = libListJson.skills.find((s: { name: string }) => s.name === "safe-one");
         expect(libEntry.description).toBe("Safe skill. Use when testing.");
 
-        // 7. `install --bundled --global` installs both built-in companion skills offline
+        // 7. `install --bundled --global` installs all built-in companion skills offline
         process.exitCode = 0;
         await runInstallCommand(undefined, { bundled: true, global: true });
         expect(process.exitCode).toBe(0);
@@ -443,10 +443,15 @@ describe("Phase 3 Interactive DX & Ergonomic Polish", () => {
         await expect(
           fs.access(path.join(getLibrarySkillsDir(libraryPath), "extract-skill", "SKILL.md")),
         ).resolves.toBeUndefined();
+        await expect(
+          fs.access(path.join(getLibrarySkillsDir(libraryPath), "write-skill", "SKILL.md")),
+        ).resolves.toBeUndefined();
         const idxAfterBundled = await loadLibraryIndex(libraryPath);
         expect(idxAfterBundled.global).toContain("skillctl");
         expect(idxAfterBundled.global).toContain("extract-skill");
+        expect(idxAfterBundled.global).toContain("write-skill");
         expect(idxAfterBundled.skills["extract-skill"]?.source).toBe("rogreyroom/skillctl");
+        expect(idxAfterBundled.skills["write-skill"]?.source).toBe("rogreyroom/skillctl");
 
         // Conflicting `--bundled` + explicit source, and missing source without `--bundled`, both fail cleanly
         process.exitCode = 0;
