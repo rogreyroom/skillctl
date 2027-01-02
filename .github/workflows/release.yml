@@ -208,15 +208,15 @@ jobs:
           PKG_VERSION: ${{ steps.ver.outputs.version }}
         run: |
           TARBALL_URL="https://registry.npmjs.org/@rogreyroom/skillctl/-/skillctl-${PKG_VERSION}.tgz"
-          for attempt in $(seq 1 18); do
-            if curl -fsSL --proto '=https' --tlsv1.2 -o skillctl.tgz "$TARBALL_URL"; then
+          for attempt in $(seq 1 30); do
+            if curl -fsSL --proto '=https' --tlsv1.2 -H 'Cache-Control: no-cache' -o skillctl.tgz "$TARBALL_URL"; then
               break
             fi
-            if [ "$attempt" -eq 18 ]; then
-              echo "::error::Failed to download ${TARBALL_URL} after 18 attempts."
+            if [ "$attempt" -eq 30 ]; then
+              echo "::error::Failed to download ${TARBALL_URL} after 30 attempts."
               exit 1
             fi
-            sleep 10
+            sleep 15
           done
           SHA256="$(sha256sum skillctl.tgz | awk '{print $1}')"
           if [[ ! "$SHA256" =~ ^[0-9a-f]{64}$ ]]; then
