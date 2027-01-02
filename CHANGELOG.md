@@ -5,6 +5,21 @@ All notable changes to `skillctl` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.5.0] - 2027-01-02
+
+### Added
+- **Zero-WASM Shiki Syntax Highlighting (`src/highlight.ts`)**:
+  - Added a lazy-initialized Shiki highlighter powered by `@shikijs/core`, `@shikijs/engine-javascript` (zero WASM), and curated grammars from `@shikijs/langs` with a custom CSS-variables theme (`skillctl-dark`) aligned with the CLI/UI palette and strict offline CSP (`script-src 'none'`).
+  - Enforced defensive bounds against hostile skill files: per-line tokenization cap (`tokenizeMaxLineLength: 1000`), per-document 64 KiB highlighting budget, ReDoS-safe link and block regexes, NUL-byte sanitization, and strict HTML escaping.
+- **Web Inspector (`skillctl web`)**:
+  - `GET /api/skill` now returns server-rendered, Shiki-highlighted `renderedHtml` for `SKILL.md` (YAML frontmatter + fenced code blocks) and `references/*` code files while preserving raw `content`, offline zero-CDN operation, and isolated error handling so render errors never hide audit findings.
+- **Static Offline HTML Reports (`skillctl report --html`)**:
+  - Highlights security audit finding snippets offline using file-extension detection and targeted `SKILL.md` shell/YAML/JSON excerpt inference without mis-coloring prose files, keeping `script-src 'none'` CSP and backward-compatible synchronous `renderStaticHtmlReport()`.
+- **Documentation (`docs/index.html`)**:
+  - Added progressive-enhancement Shiki inline highlighting (`structure: "inline"`) for the Config & Schema Builder (`index.yaml`, `.skillctl.json`, `.skillctl.local.json`, `SKILL.md`), MCP Server Config Generator (JSON/TOML), and YAML Playbook artifacts with graceful offline fallback.
+- **Tests (`test/highlight.test.ts`, `test/phase14-v110-web.test.ts`)**:
+  - Added coverage for language normalization, XSS escaping, formatted link labels, Web Inspector `renderedHtml`, report snippet highlighting, and timing-bounded DoS/ReDoS/NUL regression checks.
+
 ## [1.4.0] - 2027-01-01
 
 ### Added

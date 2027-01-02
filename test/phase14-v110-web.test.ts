@@ -92,6 +92,10 @@ describe("Phase 14 (v1.1.0): Local Read-Only Web Inspector (`skillctl web`)", ()
         "",
         "# Vitest Helper",
         "",
+        "```bash",
+        "pnpm test",
+        "```",
+        "",
         '<script>alert("xss")</script>',
         "[bad](javascript:alert(1))",
         "See [docs](references/guide.md).",
@@ -220,9 +224,13 @@ describe("Phase 14 (v1.1.0): Local Read-Only Web Inspector (`skillctl web`)", ()
     expect(skillRes.status).toBe(200);
     const skillJson = JSON.parse(skillRes.body) as {
       content: string;
+      renderedHtml: string;
       availableReferences: string[];
     };
     expect(skillJson.content).toContain("# Vitest Helper");
+    expect(skillJson.renderedHtml).toContain('class="shiki');
+    expect(skillJson.renderedHtml).toContain("--shiki-token-");
+    expect(skillJson.renderedHtml).not.toContain('<script>alert("xss")</script>');
     expect(skillJson.availableReferences).toEqual(["references/guide.md"]);
 
     const refRes = await rawHttpRequest({
@@ -231,7 +239,9 @@ describe("Phase 14 (v1.1.0): Local Read-Only Web Inspector (`skillctl web`)", ()
       headers: { Cookie: cookiePair },
     });
     expect(refRes.status).toBe(200);
-    expect(JSON.parse(refRes.body).content).toContain("Detailed Vitest guide.");
+    const refJson = JSON.parse(refRes.body) as { content: string; renderedHtml: string };
+    expect(refJson.content).toContain("Detailed Vitest guide.");
+    expect(refJson.renderedHtml).toContain("<h1>Guide</h1>");
 
     const privRes = await rawHttpRequest({
       port: handle.port,

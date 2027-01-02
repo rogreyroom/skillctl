@@ -13,6 +13,7 @@ import { discoverAuditPolicy, loadAuditPolicy, type LoadedAuditPolicy } from "..
 import { detectTriggerCollisions, type TriggerCollision } from "../collisions.js";
 import { loadConfig, loadMergedProjectManifest } from "../config.js";
 import { evaluateTriggersHeuristic, loadSkillEvals, type SkillEvalReport } from "../evals.js";
+import { highlightInlineSnippet, SHIKI_INLINE_CSS } from "../highlight.js";
 import {
   computeDirHash,
   discoverProjectUnmanagedSkills,
@@ -117,7 +118,27 @@ function safeHtmlText(raw: string, maxLen = 400): string {
   return escapeHtml(sanitizeSarifText(raw, maxLen));
 }
 
-export function renderStaticHtmlReport(data: ReportData): string {
+export async function highlightReportSnippets(data: ReportData): Promise<Map<number, string>> {
+  const highlighted = new Map<number, string>();
+  const jobs: Array<Promise<void>> = [];
+  for (let i = 0; i < data.audit.findings.length; i++) {
+    const f = data.audit.findings[i]!;
+    if (!f.snippet) continue;
+    const sanitized = sanitizeSarifText(f.snippet, 160);
+    jobs.push(
+      highlightInlineSnippet(sanitized, f.file).then((html) => {
+        highlighted.set(i, html);
+      }),
+    );
+  }
+  await Promise.all(jobs);
+  return highlighted;
+}
+
+export function renderStaticHtmlReport(
+  data: ReportData,
+  highlightedSnippets?: Map<number, string>,
+): string {
   const maxDescTokens = Math.max(1, ...data.budget.map((b) => b.descriptionTokens));
   const maxBodyTokens = Math.max(1, ...data.budget.map((b) => b.totalBodyTokens));
 
@@ -188,7 +209,7 @@ export function renderStaticHtmlReport(data: ReportData): string {
           </thead>
           <tbody>
             ${data.audit.findings
-              .map((f) => {
+              .map((f, idx) => {
                 const sevClass =
                   f.severity === "critical"
                     ? "badge-crit"
@@ -196,8 +217,11 @@ export function renderStaticHtmlReport(data: ReportData): string {
                       ? "badge-warn"
                       : "badge-info";
                 const loc = f.line ? `${f.file}:${f.line}` : f.file;
-                const snippetBlock = f.snippet
-                  ? `<div class="snippet mono">${safeHtmlText(f.snippet, 160)}</div>`
+                const snippetInner = f.snippet
+                  ? (highlightedSnippets?.get(idx) ?? safeHtmlText(f.snippet, 160))
+                  : "";
+                const snippetBlock = snippetInner
+                  ? `<div class="snippet mono">${snippetInner}</div>`
                   : "";
                 return `<tr>
                   <td><span class="badge ${sevClass}">${safeHtmlText(f.severity.toUpperCase(), 16)}</span></td>
@@ -427,6 +451,12 @@ export function renderStaticHtmlReport(data: ReportData): string {
       padding: 1px 5px;
       border-radius: 4px;
     }
+    .snippet code.shiki-inline {
+      background: transparent;
+      padding: 0;
+      border-radius: 0;
+    }
+${SHIKI_INLINE_CSS}
   </style>
 </head>
 <body>
@@ -995,7 +1025,8 @@ export async function runReportCommand(options: ReportCommandOptions = {}): Prom
   }
 
   await fs.mkdir(path.dirname(outPath), { recursive: true });
-  const html = renderStaticHtmlReport(reportData);
+  const highlightedSnippets = await highlightReportSnippets(reportData);
+  const html = renderStaticHtmlReport(reportData, highlightedSnippets);
   await writeFileAtomic(outPath, html);
 
   console.log(

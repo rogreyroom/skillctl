@@ -9,6 +9,7 @@ import pc from "picocolors";
 import { applyAuditIgnore, auditSkillDir } from "../audit.js";
 import { loadConfig } from "../config.js";
 import { computeDirHash, listLibrarySkills, loadLibraryIndex } from "../library.js";
+import { renderSafeMarkdownWithShiki, SHIKI_THEME_CSS } from "../highlight.js";
 import { MAX_MCP_READ_BYTES } from "../mcp/server.js";
 import { getPrivateLibraryPath, isPathInside, isSafeSkillSegment } from "../paths.js";
 import { badge, icons, isInteractiveTty, sanitizeTerminalText } from "../ui.js";
@@ -486,7 +487,7 @@ function renderInspectorHtml(
     overflow-x: auto;
     font-size: 12px;
   }
-  .md h1, .md h2, .md h3 { margin: 14px 0 8px; }
+  .md h1, .md h2, .md h3, .md h4 { margin: 14px 0 8px; }
   .md p { margin: 6px 0; }
   .md ul { padding-left: 20px; margin: 6px 0; }
   .md code { background: #262626; padding: 1px 5px; border-radius: 4px; font-size: 12px; }
@@ -494,6 +495,7 @@ function renderInspectorHtml(
   .muted { color: var(--muted); }
   .hidden { display: none !important; }
   .meta-row { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0 12px; }
+${SHIKI_THEME_CSS}
 </style>
 </head>
 <body>
@@ -608,22 +610,26 @@ function renderInspectorHtml(
   // Strictly escape-first Markdown renderer: zero raw HTML execution, https?:// links only,
   // preserving inline code spans cleanly before link/bold formatting.
   function renderSafeMarkdown(raw) {
-    const lines = String(raw ?? "").replace(/\\r\\n/g, "\\n").split("\\n");
+    const lines = String(raw ?? "").replace(/\\r\\n/g, "\\n").replace(/\\x00/g, "\\uFFFD").split("\\n");
     const out = [];
     let inFence = false;
     let fenceBuf = [];
     let inList = false;
 
     function formatInline(escaped) {
-      const codeSpans = [];
-      const withPlaceholders = escaped.replace(/\`([^\`]+)\`/g, (_, code) => {
-        const idx = codeSpans.push("<code>" + code + "</code>") - 1;
-        return "\\x00CODE" + idx + "\\x00";
-      });
-      const formatted = withPlaceholders
-        .replace(/\\[([^\\]]+)\\]\\((https?:\\/\\/[^\\s)<>]+)\\)/g, '<a href="$2" target="_blank" rel="noreferrer noopener">$1</a>')
-        .replace(/\\*\\*([^*]+)\\*\\*/g, "<strong>$1</strong>");
-      return formatted.replace(/\\x00CODE(\\d+)\\x00/g, (_, idx) => codeSpans[Number(idx)] || "");
+      if (escaped.length > 8192) return escaped;
+      const placeholders = [];
+      const stash = (html) => {
+        const idx = placeholders.push(html) - 1;
+        return "\\x00TOK" + idx + "\\x00";
+      };
+      const withCode = escaped.replace(/\`([^\`]+)\`/g, (_, code) => stash("<code>" + code + "</code>"));
+      const withLinks = withCode.replace(
+        /\\[([^\\[\\]]{1,500})\\]\\((https?:\\/\\/[^\\s)<>\\x00]{1,2048})\\)/g,
+        (_, label, url) => stash('<a href="' + url + '" target="_blank" rel="noreferrer noopener">') + label + "</a>",
+      );
+      const formatted = withLinks.replace(/\\*\\*([^*]+)\\*\\*/g, "<strong>$1</strong>");
+      return formatted.replace(/\\x00TOK(\\d+)\\x00/g, (_, idx) => placeholders[Number(idx)] || "");
     }
 
     for (const line of lines) {
@@ -648,14 +654,14 @@ function renderInspectorHtml(
         if (inList) { out.push("</ul>"); inList = false; }
         continue;
       }
-      const hMatch = /^(#{1,3})\\s+(.*)$/.exec(trimmed);
+      const hMatch = /^(#{1,3})\\s+(.*)$/s.exec(trimmed);
       if (hMatch) {
         if (inList) { out.push("</ul>"); inList = false; }
         const lvl = hMatch[1].length;
         out.push("<h" + lvl + ">" + formatInline(esc(hMatch[2])) + "</h" + lvl + ">");
         continue;
       }
-      const liMatch = /^[-*]\\s+(.*)$/.exec(trimmed);
+      const liMatch = /^[-*]\\s+(.*)$/s.exec(trimmed);
       if (liMatch) {
         if (!inList) { out.push("<ul>"); inList = true; }
         out.push("<li>" + formatInline(esc(liMatch[1])) + "</li>");
@@ -799,7 +805,7 @@ function renderInspectorHtml(
       detail.innerHTML =
         '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;"><h2 style="margin:0"><code>' +
         esc(name) + '</code></h2><span class="pill">' + esc(targetFile) + (data.truncated ? " (truncated)" : "") +
-        "</span></div>" + refButtons + findingsHtml + '<div class="md">' + renderSafeMarkdown(data.content) + "</div>";
+        "</span></div>" + refButtons + findingsHtml + '<div class="md">' + (data.renderedHtml || renderSafeMarkdown(data.content)) + "</div>";
       detail.querySelectorAll("[data-open-file]").forEach((btn) => {
         btn.addEventListener("click", () => loadSkillDetail(name, btn.getAttribute("data-open-file")));
       });
@@ -1168,6 +1174,12 @@ export async function startWebInspectorServer(
               readBoundedFileInDirSafe(skillEntry.info.dirPath, normalizedFile),
               listDirReferencesSafe(skillEntry.info.dirPath),
             ]);
+            let renderedHtml: string | null = null;
+            try {
+              renderedHtml = await renderSafeMarkdownWithShiki(fileData.content, normalizedFile);
+            } catch {
+              renderedHtml = null;
+            }
 
             // Audit only the requested skill directory (fast, no full-library rescan)
             const config = await loadConfig();
@@ -1210,6 +1222,7 @@ export async function startWebInspectorServer(
               isPrivate: skillEntry.isPrivate,
               isReadOnly: Boolean(skillEntry.info.isReadOnly),
               content: fileData.content,
+              renderedHtml,
               truncated: fileData.truncated,
               availableReferences,
               findings: finalAudit.findings,

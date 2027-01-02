@@ -560,6 +560,20 @@
     .tok-muted { color: var(--muted); }
     .tok-key { color: var(--ink); font-weight: var(--weight-medium); }
 
+    :root {
+      --shiki-foreground: var(--ink);
+      --shiki-background: transparent;
+      --shiki-token-constant: var(--orange-bright);
+      --shiki-token-string: var(--ok);
+      --shiki-token-comment: var(--muted);
+      --shiki-token-keyword: var(--orange);
+      --shiki-token-parameter: #e2c08d;
+      --shiki-token-function: #7dd3fc;
+      --shiki-token-string-expression: var(--ok);
+      --shiki-token-punctuation: #9e988e;
+      --shiki-token-link: var(--warn);
+    }
+
     .console-foot {
       display: flex;
       align-items: center;
@@ -3342,6 +3356,7 @@
           }
         ],
         artifactTitle: ".github/workflows/skills-check.yml",
+        artifactLang: "yaml",
         artifactCopy: `name: Skills Check
 on: [pull_request]
 jobs:
@@ -3623,6 +3638,7 @@ eval "$(skillctl raycast hook zsh)"`,
           }
         ],
         artifactTitle: ".github/workflows/skills-ci.yml",
+        artifactLang: "yaml",
         artifactCopy: `name: Agent Skills CI
 on: [pull_request]
 jobs:
@@ -3783,6 +3799,10 @@ jobs:
         btn.setAttribute("aria-selected", String(on));
       });
       const allCmds = p.steps.map((s) => s.cmd).join("\n");
+      const artifactRendered =
+        p.artifactLang && typeof window.__skillctlHighlight === "function"
+          ? window.__skillctlHighlight(p.artifactCopy, p.artifactLang) || p.artifactHtml
+          : p.artifactHtml;
       playbookDetailEl.innerHTML = `
         <div class="playbook-head">
           <div>
@@ -3809,13 +3829,16 @@ jobs:
             <span>Result · <b>${esc(p.artifactTitle)}</b></span>
             <button class="copy-sm" type="button" data-copy="${esc(p.artifactCopy)}">Copy snippet</button>
           </div>
-          <pre class="code-scroll">${p.artifactHtml}</pre>
+          <pre class="code-scroll">${artifactRendered}</pre>
         </div>
       `;
     }
 
     renderPlaybookNav();
     renderPlaybookDetail(activePlaybookId);
+    window.addEventListener("skillctl:shiki-ready", () => {
+      renderPlaybookDetail(activePlaybookId);
+    });
     playbookNavEl.addEventListener("click", (e) => {
       const btn = e.target.closest(".play-tab");
       if (btn) renderPlaybookDetail(btn.dataset.play);
@@ -4288,18 +4311,22 @@ jobs:
       return {
         index: {
           path: "~/dotfiles/agent-skills/index.yaml",
+          lang: "yaml",
           content: yLines.join("\n")
         },
         repo: {
           path: "project/.skillctl.json  (committed to git)",
+          lang: "json",
           content: JSON.stringify(repoObj, null, 2)
         },
         local: {
           path: "project/.skillctl.local.json  (git-excluded)",
+          lang: "json",
           content: JSON.stringify(localObj, null, 2)
         },
         skill: {
           path: `~/dotfiles/agent-skills/skills/${primarySkill.name}/SKILL.md`,
+          lang: "markdown",
           content: skillMd
         }
       };
@@ -4309,10 +4336,20 @@ jobs:
       syncBuilderChips();
       const files = generateConfigs();
       const cur = files[builderState.activeFile] || files.index;
-      builderCodeEl.textContent = cur.content;
+      const highlighted =
+        typeof window.__skillctlHighlight === "function"
+          ? window.__skillctlHighlight(cur.content, cur.lang)
+          : null;
+      if (highlighted) {
+        builderCodeEl.innerHTML = highlighted;
+      } else {
+        builderCodeEl.textContent = cur.content;
+      }
       builderPathEl.textContent = cur.path;
       builderCopyEl.setAttribute("data-copy", cur.content);
     }
+
+    window.addEventListener("skillctl:shiki-ready", renderBuilder);
 
     initTablist(document.getElementById("builder-tabs"), (tab) => {
       builderState.activeFile = tab.dataset.file;
@@ -5917,7 +5954,16 @@ jobs:
           snippetCodeEl.innerHTML = `{\n  <span class="tok-key">"mcpServers"</span>: {\n    <span class="tok-key">"skillctl"</span>: {\n      <span class="tok-key">"command"</span>: <span class="tok-ok">"skillctl"</span>,\n      <span class="tok-key">"args"</span>: [${argsHtml}]\n    }\n  }\n}`;
         }
         snippetCopyEl.setAttribute("data-copy", raw);
+        if (typeof window.__skillctlHighlight === "function") {
+          const lang = activeClient === "codex" ? "toml" : "json";
+          const highlighted = window.__skillctlHighlight(raw, lang);
+          if (highlighted) {
+            snippetCodeEl.innerHTML = highlighted;
+          }
+        }
       }
+
+      window.addEventListener("skillctl:shiki-ready", renderMcpConfig);
 
       initTablist(tabsEl, (tab) => {
         activeClient = tab.dataset.client || "claude";
@@ -5940,6 +5986,59 @@ jobs:
       }
 
       renderMcpConfig();
+    })();
+  </script>
+  <script type="module">
+    // Progressive-enhancement Shiki syntax highlighting (zero-WASM JS engine)
+    // Falls back gracefully to plain text / .tok-* classes if offline or blocked.
+    (async () => {
+      try {
+        const [
+          { createHighlighterCore, createCssVariablesTheme },
+          { createJavaScriptRegexEngine },
+          yamlLang,
+          jsonLang,
+          markdownLang,
+          tomlLang
+        ] = await Promise.all([
+          import("https://esm.sh/@shikijs/core@4.8.3"),
+          import("https://esm.sh/@shikijs/engine-javascript@4.8.3"),
+          import("https://esm.sh/@shikijs/langs@4.8.3/yaml"),
+          import("https://esm.sh/@shikijs/langs@4.8.3/json"),
+          import("https://esm.sh/@shikijs/langs@4.8.3/markdown"),
+          import("https://esm.sh/@shikijs/langs@4.8.3/toml")
+        ]);
+        const theme = createCssVariablesTheme({
+          name: "skillctl-dark",
+          variablePrefix: "--shiki-",
+          variableDefaults: {},
+          fontStyle: true
+        });
+        const hl = await createHighlighterCore({
+          themes: [theme],
+          langs: [
+            yamlLang.default,
+            jsonLang.default,
+            markdownLang.default,
+            tomlLang.default
+          ],
+          engine: createJavaScriptRegexEngine({ forgiving: true })
+        });
+        window.__skillctlHighlight = (code, lang) => {
+          try {
+            return hl.codeToHtml(code, {
+              lang,
+              theme: "skillctl-dark",
+              structure: "inline"
+            });
+          } catch {
+            return null;
+          }
+        };
+        window.dispatchEvent(new CustomEvent("skillctl:shiki-ready"));
+      } catch {
+        // Offline or CDN unavailable — keep static fallback intact
+      }
     })();
   </script>
 </body>
