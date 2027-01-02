@@ -332,7 +332,9 @@ function renderInspectorHtml(
     background: var(--bg);
     color: var(--text);
     font-family: var(--sans);
+    font-size: 14px;
     line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
   }
   header {
     display: flex;
@@ -416,6 +418,7 @@ function renderInspectorHtml(
     border-radius: 8px;
     padding: 16px;
     margin-bottom: 16px;
+    min-width: 0;
   }
   .card h2 { margin: 0 0 12px; font-size: 15px; }
   .toolbar {
@@ -448,11 +451,11 @@ function renderInspectorHtml(
   button.btn:hover { opacity: 0.9; }
   .split {
     display: grid;
-    grid-template-columns: 360px 1fr;
+    grid-template-columns: 360px minmax(0, 1fr);
     gap: 16px;
     align-items: start;
   }
-  @media (max-width: 900px) { .split { grid-template-columns: 1fr; } }
+  @media (max-width: 900px) { .split { grid-template-columns: minmax(0, 1fr); } }
   .skill-list {
     max-height: 70vh;
     overflow-y: auto;
@@ -487,11 +490,40 @@ function renderInspectorHtml(
     overflow-x: auto;
     font-size: 12px;
   }
-  .md h1, .md h2, .md h3, .md h4 { margin: 14px 0 8px; }
-  .md p { margin: 6px 0; }
-  .md ul { padding-left: 20px; margin: 6px 0; }
-  .md code { background: #262626; padding: 1px 5px; border-radius: 4px; font-size: 12px; }
-  .md a { color: var(--accent); }
+  .md {
+    font-size: 13.5px;
+    line-height: 1.65;
+    color: #d6d6d6;
+    font-weight: 400;
+    min-width: 0;
+    overflow-wrap: break-word;
+  }
+  .md h1, .md h2, .md h3, .md h4 {
+    color: var(--text);
+    font-weight: 600;
+    line-height: 1.35;
+    letter-spacing: -0.01em;
+  }
+  .md h1 { font-size: 1.35em; margin: 20px 0 10px; padding-bottom: 6px; border-bottom: 1px solid var(--border); }
+  .md h2 { font-size: 1.15em; margin: 18px 0 8px; }
+  .md h3 { font-size: 1.02em; margin: 14px 0 6px; }
+  .md h4 { font-size: 0.95em; margin: 12px 0 6px; color: var(--muted); }
+  .md > :first-child { margin-top: 4px; }
+  .md p { margin: 8px 0; }
+  .md ul, .md ol { padding-left: 22px; margin: 8px 0; }
+  .md li { margin: 3px 0; }
+  .md strong { font-weight: 600; color: var(--text); }
+  .md em { font-style: italic; color: #e5e5e5; }
+  .md code { background: #242424; color: #ece6d8; padding: 1px 5px; border-radius: 4px; font-size: 0.88em; }
+  .md a { color: var(--accent); text-decoration: none; }
+  .md a:hover { text-decoration: underline; }
+  .md blockquote { margin: 10px 0; padding: 4px 12px; border-left: 3px solid var(--border); color: var(--muted); }
+  .md hr { border: none; border-top: 1px solid var(--border); margin: 16px 0; }
+  .md .md-table-wrap { margin: 12px 0; overflow-x: auto; max-width: 100%; border: 1px solid var(--border); border-radius: 6px; }
+  .md table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  .md th { background: var(--panel-2); color: var(--text); font-weight: 600; text-transform: none; letter-spacing: normal; font-size: 12px; }
+  .md th, .md td { padding: 7px 10px; border-bottom: 1px solid var(--border); }
+  .md tr:last-child td { border-bottom: none; }
   .muted { color: var(--muted); }
   .hidden { display: none !important; }
   .meta-row { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0 12px; }
@@ -608,13 +640,56 @@ ${SHIKI_THEME_CSS}
   }
 
   // Strictly escape-first Markdown renderer: zero raw HTML execution, https?:// links only,
-  // preserving inline code spans cleanly before link/bold formatting.
+  // preserving inline code spans cleanly before link/bold/italic formatting.
   function renderSafeMarkdown(raw) {
     const lines = String(raw ?? "").replace(/\\r\\n/g, "\\n").replace(/\\x00/g, "\\uFFFD").split("\\n");
     const out = [];
     let inFence = false;
     let fenceBuf = [];
-    let inList = false;
+    let listTag = null;
+    let inQuote = false;
+
+    function flushList() {
+      if (listTag) { out.push("</" + listTag + ">"); listTag = null; }
+    }
+    function flushQuote() {
+      if (inQuote) { out.push("</blockquote>"); inQuote = false; }
+    }
+    function flushBlocks() { flushList(); flushQuote(); }
+
+    function splitTableRow(line) {
+      const cells = [];
+      let cur = "";
+      let inCode = false;
+      for (let i = 0; i < line.length; i++) {
+        const ch = line[i];
+        if (ch === "\\\\" && !inCode && i + 1 < line.length && line[i + 1] === "|") {
+          cur += "|";
+          i++;
+          continue;
+        }
+        if (ch === "\`") { inCode = !inCode; cur += ch; continue; }
+        if (ch === "|" && !inCode) { cells.push(cur.trim()); cur = ""; continue; }
+        cur += ch;
+      }
+      cells.push(cur.trim());
+      if (cells.length > 0 && line.startsWith("|") && cells[0] === "") cells.shift();
+      if (cells.length > 0 && line.endsWith("|") && !line.endsWith("\\\\|") && cells[cells.length - 1] === "") cells.pop();
+      return cells;
+    }
+
+    function parseTableSep(line) {
+      if (!line.includes("|")) return null;
+      const cells = splitTableRow(line);
+      if (cells.length === 0) return null;
+      const aligns = [];
+      for (const cell of cells) {
+        if (!/^:?-{1,}:?$/.test(cell)) return null;
+        const l = cell.startsWith(":"), r = cell.endsWith(":");
+        aligns.push(l && r ? "center" : r ? "right" : l ? "left" : null);
+      }
+      return aligns;
+    }
 
     function formatInline(escaped) {
       if (escaped.length > 8192) return escaped;
@@ -628,13 +703,15 @@ ${SHIKI_THEME_CSS}
         /\\[([^\\[\\]]{1,500})\\]\\((https?:\\/\\/[^\\s)<>\\x00]{1,2048})\\)/g,
         (_, label, url) => stash('<a href="' + url + '" target="_blank" rel="noreferrer noopener">') + label + "</a>",
       );
-      const formatted = withLinks.replace(/\\*\\*([^*]+)\\*\\*/g, "<strong>$1</strong>");
+      const withBold = withLinks.replace(/\\*\\*([^*]+)\\*\\*/g, (_, inner) => stash("<strong>") + inner + stash("</strong>"));
+      const formatted = withBold.replace(/\\*([^\\s*](?:[^*]{0,500}[^\\s*])?)\\*/g, "<em>$1</em>");
       return formatted.replace(/\\x00TOK(\\d+)\\x00/g, (_, idx) => placeholders[Number(idx)] || "");
     }
 
-    for (const line of lines) {
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
       if (/^ {0,3}\`{3,}/.test(line)) {
-        if (inList) { out.push("</ul>"); inList = false; }
+        flushBlocks();
         if (!inFence) {
           inFence = true;
           fenceBuf = [];
@@ -651,29 +728,76 @@ ${SHIKI_THEME_CSS}
       }
       const trimmed = line.trim();
       if (!trimmed) {
-        if (inList) { out.push("</ul>"); inList = false; }
+        flushBlocks();
         continue;
       }
-      const hMatch = /^(#{1,3})\\s+(.*)$/s.exec(trimmed);
+      if (trimmed.includes("|") && i + 1 < lines.length) {
+        const aligns = parseTableSep((lines[i + 1] || "").trim());
+        if (aligns !== null) {
+          const headerCells = splitTableRow(trimmed);
+          if (headerCells.length > 0 && headerCells.length === aligns.length) {
+            flushBlocks();
+            const headHtml = headerCells.map((c, col) =>
+              "<th" + (aligns[col] ? ' style="text-align:' + aligns[col] + '"' : "") + ">" + formatInline(esc(c)) + "</th>"
+            ).join("");
+            const bodyRows = [];
+            let j = i + 2;
+            while (j < lines.length) {
+              const rowLine = lines[j] || "";
+              const rowTrimmed = rowLine.trim();
+              if (!rowTrimmed || !rowTrimmed.includes("|") || /^ {0,3}\`{3,}/.test(rowLine)) break;
+              const cells = splitTableRow(rowTrimmed);
+              bodyRows.push("<tr>" + aligns.map((a, col) =>
+                "<td" + (a ? ' style="text-align:' + a + '"' : "") + ">" + formatInline(esc(cells[col] || "")) + "</td>"
+              ).join("") + "</tr>");
+              j++;
+            }
+            out.push('<div class="md-table-wrap"><table><thead><tr>' + headHtml + "</tr></thead>" +
+              (bodyRows.length > 0 ? "<tbody>" + bodyRows.join("") + "</tbody>" : "") + "</table></div>");
+            i = j - 1;
+            continue;
+          }
+        }
+      }
+      if (/^(?:---+|\\*\\*\\*+|___+)$/.test(trimmed)) {
+        flushBlocks();
+        out.push("<hr>");
+        continue;
+      }
+      const bqMatch = /^>\\s?(.*)$/s.exec(trimmed);
+      if (bqMatch) {
+        flushList();
+        if (!inQuote) { out.push("<blockquote>"); inQuote = true; }
+        out.push("<p>" + formatInline(esc(bqMatch[1])) + "</p>");
+        continue;
+      }
+      flushQuote();
+      const hMatch = /^(#{1,4})\\s+(.*)$/s.exec(trimmed);
       if (hMatch) {
-        if (inList) { out.push("</ul>"); inList = false; }
+        flushList();
         const lvl = hMatch[1].length;
         out.push("<h" + lvl + ">" + formatInline(esc(hMatch[2])) + "</h" + lvl + ">");
         continue;
       }
-      const liMatch = /^[-*]\\s+(.*)$/s.exec(trimmed);
-      if (liMatch) {
-        if (!inList) { out.push("<ul>"); inList = true; }
-        out.push("<li>" + formatInline(esc(liMatch[1])) + "</li>");
+      const ulMatch = /^[-*]\\s+(.*)$/s.exec(trimmed);
+      if (ulMatch) {
+        if (listTag !== "ul") { flushList(); out.push("<ul>"); listTag = "ul"; }
+        out.push("<li>" + formatInline(esc(ulMatch[1])) + "</li>");
         continue;
       }
-      if (inList) { out.push("</ul>"); inList = false; }
+      const olMatch = /^\\d+\\.\\s+(.*)$/s.exec(trimmed);
+      if (olMatch) {
+        if (listTag !== "ol") { flushList(); out.push("<ol>"); listTag = "ol"; }
+        out.push("<li>" + formatInline(esc(olMatch[1])) + "</li>");
+        continue;
+      }
+      flushList();
       out.push("<p>" + formatInline(esc(trimmed)) + "</p>");
     }
     if (inFence) {
       out.push("<pre><code>" + esc(fenceBuf.join("\\n")) + "</code></pre>");
     }
-    if (inList) out.push("</ul>");
+    flushBlocks();
     return out.join("\\n");
   }
 

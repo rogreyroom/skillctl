@@ -158,6 +158,40 @@ describe("Shiki syntax highlighting (src/highlight.ts)", () => {
     expect(goRef).not.toContain("<h1>");
   });
 
+  it("renders GFM tables, ordered lists, italics, blockquotes, and horizontal rules safely", async () => {
+    const md = [
+      "## Summary",
+      "",
+      "1. First *emphasized* item",
+      "2. Second **bold** item",
+      "",
+      "> Quoted note with `code`",
+      "",
+      "---",
+      "",
+      "| Rule | Severity | Example |",
+      "| :--- | :---: | ---: |",
+      "| `pipe-in-code` | **high** | `a|b` and foo\\|bar |",
+      "| <script>alert(1)</script> | warn | [link](https://example.com) |",
+    ].join("\n");
+
+    const rendered = await renderSafeMarkdownWithShiki(md, "SKILL.md");
+    expect(rendered).toContain("<ol>");
+    expect(rendered).toContain("<li>First <em>emphasized</em> item</li>");
+    expect(rendered).toContain("<li>Second <strong>bold</strong> item</li>");
+    expect(rendered).toContain(
+      "<blockquote>\n<p>Quoted note with <code>code</code></p>\n</blockquote>",
+    );
+    expect(rendered).toContain("<hr>");
+    expect(rendered).toContain('<div class="md-table-wrap"><table><thead><tr>');
+    expect(rendered).toContain('<th style="text-align:left">Rule</th>');
+    expect(rendered).toContain('<th style="text-align:center">Severity</th>');
+    expect(rendered).toContain('<th style="text-align:right">Example</th>');
+    expect(rendered).toContain('<td style="text-align:right"><code>a|b</code> and foo|bar</td>');
+    expect(rendered).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
+    expect(rendered).not.toContain("<script>alert(1)</script>");
+  });
+
   it("defends against Shiki long-line DoS, inline link ReDoS, and NUL placeholder amplification", async () => {
     // 1. Long hostile markdown line inside a fenced block stays fast (< 500ms)
     const hostileMdBlock = `\`\`\`md\n${"*a ".repeat(11_000)}\n\`\`\``;

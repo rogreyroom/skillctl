@@ -1255,7 +1255,7 @@
     .cmd-arg {
       color: rgba(255, 136, 77, 0.88);
       font-size: 12px;
-      white-space: nowrap;
+      min-width: 0;
       max-width: 100%;
       overflow-wrap: anywhere;
     }
@@ -5024,7 +5024,7 @@ jobs:
         .map((item) => {
           const isOpen = openCmds.has(item.base);
           const argsHtml = item.args
-            .map((a) => `<span class="cmd-arg">${esc(a)}</span>`)
+            .map((a) => `<span class="cmd-arg">${esc(a).replace(/\|/g, "|<wbr>")}</span>`)
             .join("");
           const fmtExCmd = (cmd) =>
             ["$", ...cmd.split(" ")]

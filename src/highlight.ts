@@ -62,6 +62,7 @@ pre.shiki {
   border-radius: 6px;
   background: var(--shiki-background) !important;
   color: var(--shiki-foreground);
+  max-width: 100%;
   overflow-x: auto;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 12.5px;
@@ -78,6 +79,8 @@ pre.shiki code {
 }
 .code-block-wrap {
   margin: 10px 0;
+  max-width: 100%;
+  min-width: 0;
   border: 1px solid #262626;
   border-radius: 6px;
   overflow: hidden;
@@ -423,8 +426,70 @@ function formatInlineSafeMarkdown(escaped: string): string {
     (_, label: string, url: string) =>
       `${stash(`<a href="${url}" target="_blank" rel="noreferrer noopener">`)}${label}</a>`,
   );
-  const withBold = withLinks.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
-  return withBold.replace(/\x00TOK(\d+)\x00/g, (_, idx: string) => placeholders[Number(idx)] ?? "");
+  const withBold = withLinks.replace(
+    /\*\*([^*]+)\*\*/g,
+    (_, inner: string) => `${stash("<strong>")}${inner}${stash("</strong>")}`,
+  );
+  const withItalic = withBold.replace(/\*([^\s*](?:[^*]{0,500}[^\s*])?)\*/g, "<em>$1</em>");
+  return withItalic.replace(
+    /\x00TOK(\d+)\x00/g,
+    (_, idx: string) => placeholders[Number(idx)] ?? "",
+  );
+}
+
+function splitMarkdownTableRow(line: string): string[] {
+  const cells: string[] = [];
+  let cur = "";
+  let inCode = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i]!;
+    if (ch === "\\" && !inCode && i + 1 < line.length && line[i + 1] === "|") {
+      cur += "|";
+      i++;
+      continue;
+    }
+    if (ch === "`") {
+      inCode = !inCode;
+      cur += ch;
+      continue;
+    }
+    if (ch === "|" && !inCode) {
+      cells.push(cur.trim());
+      cur = "";
+      continue;
+    }
+    cur += ch;
+  }
+  cells.push(cur.trim());
+  if (cells.length > 0 && line.startsWith("|") && cells[0] === "") {
+    cells.shift();
+  }
+  if (
+    cells.length > 0 &&
+    line.endsWith("|") &&
+    !line.endsWith("\\|") &&
+    cells[cells.length - 1] === ""
+  ) {
+    cells.pop();
+  }
+  return cells;
+}
+
+function parseTableSeparator(line: string): Array<"left" | "center" | "right" | null> | null {
+  if (!line.includes("|")) return null;
+  const cells = splitMarkdownTableRow(line);
+  if (cells.length === 0) return null;
+  const aligns: Array<"left" | "center" | "right" | null> = [];
+  for (const cell of cells) {
+    if (!/^:?-{1,}:?$/.test(cell)) return null;
+    const left = cell.startsWith(":");
+    const right = cell.endsWith(":");
+    if (left && right) aligns.push("center");
+    else if (right) aligns.push("right");
+    else if (left) aligns.push("left");
+    else aligns.push(null);
+  }
+  return aligns;
 }
 
 /**
@@ -488,13 +553,26 @@ export async function renderSafeMarkdownWithShiki(
   let fenceLen = 3;
   let fenceLang = "";
   let fenceBuf: string[] = [];
-  let inList = false;
+  let listTag: "ul" | "ol" | null = null;
+  let inQuote = false;
 
   const flushList = () => {
-    if (inList) {
-      out.push("</ul>");
-      inList = false;
+    if (listTag) {
+      out.push(`</${listTag}>`);
+      listTag = null;
     }
+  };
+
+  const flushQuote = () => {
+    if (inQuote) {
+      out.push("</blockquote>");
+      inQuote = false;
+    }
+  };
+
+  const flushBlocks = () => {
+    flushList();
+    flushQuote();
   };
 
   for (let i = startIdx; i < lines.length; i++) {
@@ -502,7 +580,7 @@ export async function renderSafeMarkdownWithShiki(
     if (!inFence) {
       const openMatch = /^ {0,3}(?:(`{3,})([^`]*)|(~{3,})(.*))$/s.exec(line);
       if (openMatch) {
-        flushList();
+        flushBlocks();
         inFence = true;
         if (openMatch[1]) {
           fenceChar = "`";
@@ -533,9 +611,76 @@ export async function renderSafeMarkdownWithShiki(
 
     const trimmed = line.trim();
     if (!trimmed) {
-      flushList();
+      flushBlocks();
       continue;
     }
+
+    // GFM pipe tables: header row + separator row + 0..N body rows
+    if (trimmed.includes("|") && i + 1 < lines.length) {
+      const nextTrimmed = (lines[i + 1] ?? "").trim();
+      const aligns = parseTableSeparator(nextTrimmed);
+      if (aligns !== null) {
+        const headerCells = splitMarkdownTableRow(trimmed);
+        if (headerCells.length > 0 && headerCells.length === aligns.length) {
+          flushBlocks();
+          const headHtml = headerCells
+            .map((cell, col) => {
+              const align = aligns[col];
+              const styleAttr = align ? ` style="text-align:${align}"` : "";
+              return `<th${styleAttr}>${formatInlineSafeMarkdown(escapeHtmlBasic(cell))}</th>`;
+            })
+            .join("");
+          const bodyRows: string[] = [];
+          let j = i + 2;
+          while (j < lines.length) {
+            const rowLine = lines[j] ?? "";
+            const rowTrimmed = rowLine.trim();
+            if (
+              !rowTrimmed ||
+              !rowTrimmed.includes("|") ||
+              /^ {0,3}(?:`{3,}|~{3,})/.test(rowLine)
+            ) {
+              break;
+            }
+            const cells = splitMarkdownTableRow(rowTrimmed);
+            const rowHtml = aligns
+              .map((align, col) => {
+                const styleAttr = align ? ` style="text-align:${align}"` : "";
+                return `<td${styleAttr}>${formatInlineSafeMarkdown(escapeHtmlBasic(cells[col] ?? ""))}</td>`;
+              })
+              .join("");
+            bodyRows.push(`<tr>${rowHtml}</tr>`);
+            j++;
+          }
+          out.push(
+            `<div class="md-table-wrap"><table><thead><tr>${headHtml}</tr></thead>` +
+              (bodyRows.length > 0 ? `<tbody>${bodyRows.join("")}</tbody>` : "") +
+              `</table></div>`,
+          );
+          i = j - 1;
+          continue;
+        }
+      }
+    }
+
+    if (/^(?:---+|\*\*\*+|___+)$/.test(trimmed)) {
+      flushBlocks();
+      out.push("<hr>");
+      continue;
+    }
+
+    const bqMatch = /^>\s?(.*)$/s.exec(trimmed);
+    if (bqMatch) {
+      flushList();
+      if (!inQuote) {
+        out.push("<blockquote>");
+        inQuote = true;
+      }
+      out.push(`<p>${formatInlineSafeMarkdown(escapeHtmlBasic(bqMatch[1]!))}</p>`);
+      continue;
+    }
+    flushQuote();
+
     const hMatch = /^(#{1,4})\s+(.*)$/s.exec(trimmed);
     if (hMatch) {
       flushList();
@@ -543,13 +688,24 @@ export async function renderSafeMarkdownWithShiki(
       out.push(`<h${lvl}>${formatInlineSafeMarkdown(escapeHtmlBasic(hMatch[2]!))}</h${lvl}>`);
       continue;
     }
-    const liMatch = /^[-*]\s+(.*)$/s.exec(trimmed);
-    if (liMatch) {
-      if (!inList) {
+    const ulMatch = /^[-*]\s+(.*)$/s.exec(trimmed);
+    if (ulMatch) {
+      if (listTag !== "ul") {
+        flushList();
         out.push("<ul>");
-        inList = true;
+        listTag = "ul";
       }
-      out.push(`<li>${formatInlineSafeMarkdown(escapeHtmlBasic(liMatch[1]!))}</li>`);
+      out.push(`<li>${formatInlineSafeMarkdown(escapeHtmlBasic(ulMatch[1]!))}</li>`);
+      continue;
+    }
+    const olMatch = /^\d+\.\s+(.*)$/s.exec(trimmed);
+    if (olMatch) {
+      if (listTag !== "ol") {
+        flushList();
+        out.push("<ol>");
+        listTag = "ol";
+      }
+      out.push(`<li>${formatInlineSafeMarkdown(escapeHtmlBasic(olMatch[1]!))}</li>`);
       continue;
     }
     flushList();
@@ -561,7 +717,7 @@ export async function renderSafeMarkdownWithShiki(
     const preHtml = await highlightBounded(fenceBuf.join("\n"), fenceLang);
     out.push(wrapCodeBlock(preHtml, label));
   }
-  flushList();
+  flushBlocks();
 
   return out.join("\n");
 }
