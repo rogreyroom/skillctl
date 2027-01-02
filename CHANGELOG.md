@@ -5,6 +5,16 @@ All notable changes to `skillctl` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.5.1] - 2027-01-02
+
+### Fixed
+- **Web Inspector (`skillctl web`)**:
+  - Fixed horizontal overflow of `#skill-detail` caused by `grid-template-columns: 360px 1fr` expanding to long frontmatter/code lines; switched `.split` to `minmax(0, 1fr)` with `min-width: 0` containment and scrollable code/table wrappers.
+  - Refined Markdown typography (base font size, line height, heading scale/weight, and contrast) for cleaner readability.
+  - Added escape-first GFM pipe table rendering (with column alignment, escaped pipes `\|`, and pipes inside inline code spans) plus ordered lists (`<ol>`), italics (`<em>`), blockquotes (`<blockquote>`), and horizontal rules (`<hr>`) in both server-side `renderSafeMarkdownWithShiki()` and the client fallback renderer.
+- **Documentation (`docs/index.html`)**:
+  - Fixed command signature overflow on pipe-separated option lists (e.g. `skillctl mcp --client <claude|cursor|...>`) by removing `white-space: nowrap` on `.cmd-arg` and inserting `<wbr>` break opportunities after `|`.
+
 ## [1.5.0] - 2027-01-02
 
 ### Added
